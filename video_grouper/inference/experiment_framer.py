@@ -85,6 +85,13 @@ class TrackConfig:
     play_center_m: float = 0.0
     # Only a find outside the field outline can be "far from the players"; one on the field never is.
     play_only_beside: bool = False
+    # Above 0, and only with ``play_only_beside``: a find on the field is "far from the players" too, if something has
+    # stayed within ``play_alone_px`` of one place for this many seconds and was far from them, by these two
+    # distances on the ground, at every look all that time (``staying_alone``).
+    play_alone_s: float = 0.0
+    play_alone_px: float = 24.0
+    play_alone_m: float = 15.0
+    play_alone_center_m: float = 35.0
     restart_deg_cost: float = 0.0
     # Angles the tracker links and zones in (only with angular_link). Empty: the ideal
     # equirectangular panorama (pixel_to_yaw_pitch), which is also the adopted camera model
@@ -395,6 +402,80 @@ def away_from_play(
     return np.where(known, alone & (along > cfg.play_center_m), away)
 
 
+def alone_on_the_field(
+    rows,
+    angles,
+    player_angles,
+    player_feet,
+    geometry,
+    cfg,
+    outline,
+    field_yaw_span_deg=None,
+):
+    """For every look, which finds within ``outline`` are far from the players on the ground (``play_alone_m``)."""
+    import cv2  # noqa: PLC0415
+
+    field_px = np.asarray(outline, dtype=np.float32).reshape(-1, 1, 2)
+    ground = replace(
+        cfg,
+        play_only_beside=False,
+        play_lonely_m=cfg.play_alone_m,
+        play_center_m=cfg.play_alone_center_m,
+    )
+    out = []
+    for k, r in enumerate(rows):
+        within = [
+            cv2.pointPolygonTest(field_px, (float(x), float(y)), False) >= 0
+            for x, y in r[:, :2]
+        ]
+        out.append(
+            np.array(within, dtype=bool)
+            & away_from_play(
+                r[:, :2],
+                angles[k],
+                player_angles[k],
+                geometry,
+                ground,
+                field_yaw_span_deg,
+                player_feet[k],
+            )
+        )
+    return out
+
+
+def lasting_stays(times, rows, alone, cfg):
+    """Every stay of ``play_alone_s`` or longer, as ``[(look, its finds)]``, from each find it can begin with.
+
+    Something stays while a next find within ``play_alone_px`` of the first one comes at most a second later.
+    A look at which it is found there and is not ``alone`` ends it."""
+    for k, first in enumerate(alone):
+        for i in np.flatnonzero(first):
+            held, last = [(k, np.array([i]))], k
+            for j in range(k + 1, len(rows)):
+                if times[j] - times[last] > 1.0:
+                    break
+                away = np.linalg.norm(rows[j][:, :2] - rows[k][i, :2], axis=1)
+                there = away <= cfg.play_alone_px
+                if not there.any():
+                    continue
+                if not (there & alone[j]).any():
+                    break
+                held.append((j, np.flatnonzero(there & alone[j])))
+                last = j
+            if times[last] - times[k] >= cfg.play_alone_s:
+                yield held
+
+
+def staying_alone(times, rows, alone, cfg):
+    """For every look, which finds belong to something that stays in one place, alone, for ``play_alone_s``
+    or longer. The seconds after a look count like those before it."""
+    out = [np.zeros(len(r), dtype=bool) for r in rows]
+    for held in lasting_stays(times, rows, alone, cfg):
+        for j, which in held:
+            out[j][which] = True
+    return out
+
+
 def track_ball(
     times,
     rows,
@@ -454,6 +535,21 @@ def track_ball(
             for r in rows
         ]
         gap_support = [np.zeros(len(r), dtype=int) for r in rows]
+    lasting = None
+    if cfg.play_alone_s > 0.0 and cfg.play_zone_cost > 0.0:
+        if not (use_angular and cfg.play_only_beside) or player_feet is None:
+            raise ValueError("play_alone_s needs angles, play_only_beside and the feet")
+        alone = alone_on_the_field(
+            rows,
+            pts,
+            player_angles,
+            player_feet,
+            geometry,
+            cfg,
+            outline,
+            field_yaw_span_deg,
+        )
+        lasting = staying_alone(times, rows, alone, cfg)
     emit = []
     for k, r in enumerate(rows):
         e = -np.log(np.clip(r[:, 2], 1e-3, 1.0)) if len(r) else np.zeros(0)
@@ -483,6 +579,8 @@ def track_ball(
                 None if player_feet is None else player_feet[k],
                 outline,
             )
+            if lasting is not None:
+                out_of_play |= lasting[k]
             if play_zone_support is not None:
                 out_of_play &= ~play_zone_support[k]
             e = e + cfg.play_zone_cost * out_of_play
@@ -1229,7 +1327,8 @@ def plan_clip(
     )
     p_feet = (
         infield_player_feet(span_boxes, width, height, polygon)
-        if p_angles is not None and track_cfg.play_lonely_m > 0.0
+        if p_angles is not None
+        and (track_cfg.play_lonely_m > 0.0 or track_cfg.play_alone_s > 0.0)
         else None
     )
     f_yaw_span = None

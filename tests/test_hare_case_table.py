@@ -3,6 +3,7 @@
 import csv
 import json
 
+import numpy as np
 import pytest
 
 from training.experiments.hare import case_table as c
@@ -167,3 +168,38 @@ def test_a_list_must_be_whole(tmp_path):
 def test_seconds_that_overlap_count_once():
     assert c.covered([(5, 9), (0, 6), (20, 21.5)]) == 10.5
     assert c.covered([]) == 0
+
+
+def test_a_judged_place_asks_where_the_middle_of_the_picture_lies(monkeypatch):
+    square = json.dumps([[3000, 500], [4500, 500], [4500, 1500], [3000, 1500]])
+    case = {"kind": "judged", "frame": "7", "picture": square, "truth": "judged"}
+
+    class View:
+        def __init__(self, *_):
+            pass
+
+        def maps(self, command, t):
+            assert t == 7
+            x, y, _ = command
+            return None, None, np.full((9, 16), x), np.full((9, 16), y)
+
+    monkeypatch.setattr("training.cli.cohort_measure.RenderedView", View)
+
+    def way(x, ball_only=False):
+        return {"polygon": FIELD, "size": SIZE, "camera": [(x, 1000, 40.0)] * 8, "ball_only": ball_only}  # fmt: skip
+
+    assert c.middle_in(way(3800), case) == "in"
+    assert c.middle_in(way(5000), case) == "out"
+    assert c.middle_in(way(3800, ball_only=True), case) == "no camera"
+    assert [c.verdict(case, r) for r in ("in", "out", "no camera")] == ["right", "wrong", "no verdict"]  # fmt: skip
+    assert c.against(case, "in", "out") == "better"
+    listed = [case | {"id": "j", "release@abc": "in"}]
+    assert c.differences(listed, {"j": {"release": "no camera"}}, "abc") == []
+    assert len(c.differences(listed, {"j": {"release": "out"}}, "abc")) == 1
+
+
+def test_a_judged_place_needs_its_moment_and_picture(tmp_path):
+    file = tmp_path / "cases.csv"
+    file.write_text("id,game,kind,start_s,end_s,truth,frame,picture\nj,g,judged,1,2,x,,\n")  # fmt: skip
+    with pytest.raises(SystemExit, match="no moment"):
+        c.read_cases(file)

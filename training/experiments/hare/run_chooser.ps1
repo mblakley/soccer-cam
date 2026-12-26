@@ -188,7 +188,7 @@ function Get-Play($info) {
 # the rule for dropping the charge far from the players (charge_rule.py)
 function Test-Charge([string]$name, [string[]]$players) {
   if ($BallOnly) { return }
-  foreach ($w in 'release-off', 'release-metres', 'release-beside') {
+  foreach ($w in 'release-off', 'release-metres', 'release-beside', 'release-alone') {
     $to = if ($w -eq 'release-off') { "$Work\charge-$name.json" } else { "$Work\charge-$($w.Substring(8))-$name.json" }
     if ('release' -notin $names -or $w -notin $names -or (Test-Path $to)) { continue }
     $a = @('-m', 'training.experiments.hare.charge_rule', '--table', "$Work\table-$name.json", '--out-dirs', "$Work\out\$name",

@@ -3,7 +3,7 @@
 A case is a stretch of a whole game in which something must be right. The list is a CSV file outside the repository, one
 row a case (lines that start with ``#`` are notes): ``id``, ``game``, ``kind``, ``start_s``, ``end_s``, ``truth``, and any other
 column, such as what a person would see there, which is passed on. ``truth`` starts with "not confirmed" where nobody has said
-what is right. Columns named ``way@commit`` hold results written before. Four kinds, each with a result a version gets:
+what is right. Columns named ``way@commit`` hold results written before. Each kind has a result a version gets:
 
 - ``marks``: a passage of a person's marks. ``r/n``: the path is right at r of its n marks in play. Right if r = n.
 - ``marks-stopped``: the same for a passage while play is stopped, where the other counts leave the marks out: ``r/n`` over all
@@ -11,6 +11,10 @@ what is right. Columns named ``way@commit`` hold results written before. Four ki
 - ``no-position``: seconds in stretches of over 5 s without a position that touch the case. Right if 0.
 - ``beside``: seconds in passages of 10 s or more beside the field that touch the case, while the marks put the ball
   elsewhere, or while the release is on the field (for the release: while any other version is). Right if 0.
+- ``judged``, ``judged-by-players``: a place where the cameras of two versions pointed apart and a judge that had passed a test
+  said which picture had the ball (``cameras_apart cases``). ``frame`` is the moment, ``picture`` the border of that picture in the
+  recording. ``in`` if the middle of the version's own picture lies inside it, else ``out``; ``no camera`` for a path chosen
+  without one. In the second kind the judge did not see the ball itself: it is shown and is no reason to stop a version.
 
 Seconds are taken as the tables of ``game_table rows`` write them, to one decimal, overlaps counted once. The paths come from
 whole games, chosen anew by ``run_cases.ps1`` from saved finds; nothing is chosen or searched here.
@@ -30,9 +34,12 @@ import json
 from collections import Counter
 from pathlib import Path
 
+import numpy as np
+
 from training.experiments.hare import run_version
 from training.experiments.hare.charge_rule import beside_alone
 from training.experiments.hare.common import active_ranges, sha256_bytes
+from training.experiments.hare.field_score import edge_px
 from training.experiments.hare.game_table import (
     beside_field,
     empty,
@@ -45,7 +52,8 @@ from training.experiments.hare.path_score import judge
 SCHEMA = "hare_case_table/1"
 GAP_S = 5.0  # longer than this without a position
 MARKS = ("marks", "marks-stopped")
-KINDS = (*MARKS, "no-position", "beside")
+JUDGED = ("judged", "judged-by-players")
+KINDS = (*MARKS, "no-position", "beside", *JUDGED)
 NEEDED = ("id", "game", "kind", "start_s", "end_s", "truth")
 
 
@@ -60,6 +68,8 @@ def read_cases(path) -> list[dict]:
     for c in cases:
         if c["kind"] not in KINDS or not float(c["start_s"]) <= float(c["end_s"]):
             raise SystemExit(f"refused: {c['id']} has no known kind or no stretch")
+        if c["kind"] in JUDGED and not (c.get("frame") and c.get("picture")):
+            raise SystemExit(f"refused: {c['id']} has no moment or no picture")
     return cases
 
 
@@ -99,6 +109,19 @@ def stretches(ways: dict, marks: dict, play, base: str) -> dict[str, dict[str, l
     return out
 
 
+def middle_in(way: dict, case: dict) -> str:
+    """Whether the middle of the version's picture lies inside the picture that had the ball."""
+    if way["ball_only"]:
+        return "no camera"
+    from training.cli.cohort_measure import RenderedView, clip_command  # noqa: PLC0415
+
+    t = int(case["frame"])
+    view = way.setdefault("view", RenderedView(way["polygon"], *way["size"]))
+    _, _, xs, ys = view.maps(clip_command(way["camera"][t]), t)
+    middle = xs[xs.shape[0] // 2, xs.shape[1] // 2], ys[ys.shape[0] // 2, ys.shape[1] // 2]  # fmt: skip
+    return "in" if edge_px(np.asarray(json.loads(case["picture"]), np.float32), middle) >= 0 else "out"  # fmt: skip
+
+
 def results(cases: list[dict], ways: dict, play, base: str) -> tuple[dict, list]:
     """``{case: {way: result}}`` for the cases of one game, and the stretches no case covers."""
     head = ways[base]
@@ -116,6 +139,8 @@ def results(cases: list[dict], ways: dict, play, base: str) -> tuple[dict, list]
                 w: f"{sum(state[w][t] == 'right' for t in mine)}/{len(mine)}"
                 for w in ways
             }
+        elif c["kind"] in JUDGED:
+            out[c["id"]] = {w: middle_in(ways[w], c) for w in ways}
         else:
             out[c["id"]] = {
                 w: f"{covered([s for s in spans[c['kind']][w] if touches(s, c)]):g} s"
@@ -136,6 +161,8 @@ def verdict(case: dict, result: str) -> str:
     if case["kind"] in MARKS:
         right, of = map(int, result.split("/"))
         return "no verdict" if not of else "right" if right == of else "wrong"
+    if case["kind"] in JUDGED:
+        return {"in": "right", "out": "wrong"}.get(result, "no verdict")
     if case["truth"].startswith("not confirmed"):
         return "not confirmed"
     return "wrong" if float(result.split()[0]) else "right"
@@ -145,6 +172,8 @@ def against(case: dict, result: str, base: str) -> str:
     def good(r):
         if case["kind"] in MARKS:
             return int(r.split("/")[0])
+        if case["kind"] in JUDGED:
+            return int(r == "in")
         return -float(r.split()[0])
 
     a, b = good(result), good(base)
@@ -152,14 +181,15 @@ def against(case: dict, result: str, base: str) -> str:
 
 
 def differences(cases, found: dict, commit: str) -> list[str]:
-    """Where the results are not those the list has for this commit; every way must have been written before."""
+    """Where the results are not those the list has for this commit; every way must have been written before.
+    A path chosen without a camera says nothing about a judged place."""
     out = []
     for c in cases:
         for w, r in found[c["id"]].items():
             was = c.get(f"{w}@{commit}")
             if was is None:
                 raise SystemExit(f"refused: the list has no results of {w}@{commit}")
-            if was != r:
+            if was != r and r != "no camera":
                 out.append(f"{c['id']}: {w} was {was or 'blank'} and is {r}")
     return out
 
@@ -213,6 +243,9 @@ def main(argv=None):
         if not mine:
             raise SystemExit(f"refused: the list has no case of {name}")
         ways = {w: load(Path(dirs) / w, ball_only=True) for w in a.ways}
+        for w, way in ways.items():
+            receipt = json.loads((Path(dirs) / w / "cpu-receipt.json").read_bytes())
+            way["ball_only"] = bool(receipt.get("ball_only"))
         head = ways[a.base]
         for w, way in ways.items():
             if way["source"] != head["source"] or way["samples"] != head["samples"]:

@@ -366,3 +366,45 @@ def test_the_path_leaves_a_second_ball_beside_the_field_but_follows_the_ball_far
     assert follow(on_the_field) == follow(beside_it) == {0}  # as in the product
     assert follow(on_the_field, play_only_beside=True) == {1}
     assert follow(beside_it, play_only_beside=True) == {0}
+
+
+def test_only_what_stays_alone_in_one_place_is_far_from_the_players_on_the_field():
+    size, field = (7680, 2160), [[500, 600], [7200, 600], [7200, 1700], [500, 1700]]
+    times = np.arange(24) * 0.2
+    crowd = [(1000.0 + 20 * i, 900.0) for i in range(12)]
+    cfg = TrackConfig(angular_link=True, great_circle=True, play_zone_cost=2.5, play_zone_kth=4, play_only_beside=True)  # fmt: skip
+
+    def follow(places, seconds, feet=None):
+        """Which find the path takes at each look: 0 beside the players, 1 the stronger one at ``places``."""
+        rows = [np.array([[1100.0, 900.0, 0.35], [*at, 0.85]]) for at in places]
+        feet = feet or [crowd] * len(times)
+        choice, _ = track_ball(
+            times,
+            rows,
+            MetreField(),
+            cfg=replace(cfg, play_alone_s=seconds),
+            image_size=size,
+            player_angles=[track_angles(f, *size) for f in feet],
+            player_feet=feet,
+            outline=field,
+        )
+        return set(choice.tolist())
+
+    still = [(6500.0, 1500.0)] * len(times)
+    moving = [(5000.0 + 40 * i, 1500.0) for i in range(len(times))]
+    assert follow(still, 0.0) == {1}  # as without it
+    assert follow(still, 2.0) == {0}
+    assert follow(moving, 2.0) == {1}  # a run along the wing, a long ball
+    assert follow(still, 6.0) == {1}  # not there for that long
+    # players come near in the middle of it: neither part lasts three seconds
+    near = [(x + 5500.0, 1500.0) for x, _ in crowd]
+    visited = [crowd] * 11 + [near] * 2 + [crowd] * 11
+    assert follow(still, 3.0, visited) == {1}
+    assert follow([(7300.0, 1650.0)] * len(times), 2.0) == {0}  # beside the field
+
+
+def test_the_charge_for_staying_alone_needs_the_charge_beside_the_field():
+    rows = [np.array([[1100.0, 900.0, 0.5]])] * 3
+    cfg = TrackConfig(angular_link=True, play_zone_cost=2.5, play_alone_s=2.0)
+    with pytest.raises(ValueError, match="play_only_beside"):
+        track_ball(np.arange(3) * 0.2, rows, MetreField(), cfg=cfg, image_size=(7680, 2160))  # fmt: skip

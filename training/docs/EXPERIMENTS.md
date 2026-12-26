@@ -2,11 +2,11 @@
 
 Each experiment has: hypothesis, method, result, conclusion. Failures are as valuable as successes.
 
-## 2026-12-25 — Draft: a charge for what stays alone. Not counted yet; closed when the review has seen it
+## 2026-12-25 — Planned: a charge for what stays alone. Rule closed before anything was counted, after a second session had read it
 
 **What was found.** In the 10 places where the new version is worse than the release (entry "the cameras apart"), it holds something inside the outline in 9. On the pictures no ball is there in those 9: in 7 it is an idle goalkeeper
 (gloves or boots), in 2 another standing player. The tenth is the corner with the second ball. Nearly always the third nearest player is 13 to 42 degrees away and the middle of the players 35 to 104. The charge in degrees strikes that, and `beside` gave it up
-inside the outline because it also strikes the real ball near the camera. The charge in metres goes with the release in all 10, but on Fairport 05.30 it loses 25 far marks (159 against 184), because it strikes every look at once, long balls and runs along the
+inside the outline because it also strikes the real ball near the camera. The charge in metres goes with the release in 9 of the 10 (in the tenth it has almost no position), but on Fairport 05.30 it loses 25 far marks (159 against 184), because it strikes every look at once, long balls and runs along the
 wing included.
 
 **The one attempt, `alone`:** `beside` as it is, and inside the outline the charge in metres (fourth nearest player over 15 m away, the middle of the players over 35 m along the field, 2.5 a look, twelve players or more: all as they were) only for a find that has stayed
@@ -15,12 +15,19 @@ in one place for `T` seconds and was alone in this sense all that time. A find s
 **How it differs from the charge in metres that failed:** a ball that moves is never struck, however far from everybody it is; only what lies or stands still, alone, for seconds.
 
 - *Long ball:* it moves, so it is not struck. *Keeper with the ball in the hands:* struck only if they stand still for `T` seconds, and then the path leaves them only for a better find elsewhere. *Goal kick:* the same; play is stopped, and the kick ends the charge.
-  These are the risks, and the marks must show them.
+  These are the risks. The marks may not cover them, so the kicks are counted on their own (below).
 - **`T` is the only new constant.** Lakefront 06.07 chooses it from 1, 2, 3, 4 and 6 s: the shortest at which at most 1 in 100 looks with the right ball in play are struck. If none does, it ends there.
 - The path is chosen after the whole game is searched, so the seconds before and after a look both count.
 
 **Order:** Lakefront chooses `T`; then the paths of all three games are chosen once. **It passes only if on each game, against `beside`:** not fewer marks right in play, near and far each; not more gaps over 5 s without a position and not more stretches over 5 s with a lost
-ball; not more time on a wrong object; not more passages beside the field; no hard case lost that `beside` has right; and together at least 3 of the 7 places with the goalkeeper right.
+ball; not more time on a wrong object; not more passages beside the field; the ball in the picture in play at not fewer marks; no hard case lost that `beside` has right; and together at least 3 of the 7 places with the goalkeeper right.
+
+**Kicks,** from the saved finds, without marks: of the stays the charge strikes, those that end with the thing moving off within 1 s, a ball that waited for a goal kick, a corner or a free kick. At the first two looks after it moves, `alone` must have the path on it
+wherever `beside` has. Their number is given for each game. For information: the share of struck looks at all marks, stoppages included, for the chosen `T`.
+
+**What the held-out game Sullivan 06.06 compares, written now:** the one form that goes there against the release, by the points of the charge rule as they stand, with `T` and everything else frozen before the game is opened. Nothing is compared with `beside` there.
+
+**Limit:** 24 px are about two widths of the ball on the far side and about 0.6 near the camera, so this works mainly on the far side.
 
 **What a pass is worth:** little for new games. The ten places were looked at before the form was thought of, on all three games. The held-out game decides, once, for one form.
 
@@ -118,6 +125,8 @@ saved camera paths.
 **Result, 2026-12-25 (counted by code `278372d1`): of 49 places, only the new version has the ball in 36, only the release in 10, both in 2, neither in 1.**
 
 By the rule closed before any picture both judges had to pass, and one did not. The rule for a single judge was written after the first batch was read, the way of counting after 11 of the 46 judged places' moments were known. What "confirmed" had to mean was not fixed in numbers.
+
+Written on Dec 25 after the result was known: the judged places count as enough to open the final check because, where a human mark or the seen ball decides, the new version is ahead at least three to one on each of the three games. No such number had been fixed before. The rule for one judge alone and the way of counting were also written during the evening. This is not a proof; Sullivan is.
 
 - **The judges' test,** 23 moments at marks: Opus 22 right (passed), Sonnet 20 (21 were needed). With the ball itself seen both were always right (19 and 17 moments); from the players only, 3 of 4 and 3 of 6. So Opus answered the rest alone, one moment a place, 46 places.
 

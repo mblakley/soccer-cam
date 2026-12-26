@@ -20,6 +20,8 @@ a picture (EXPERIMENTS.md, "the cameras apart").
            picture is shrunk, ``private/key.csv`` what the mark says; no judge gets a path to ``private``. More than ``MOST`` stretches or
            questions are refused.
 The answers are counted by ``apart_answers.py``.
+``cases``  writes the places that a judge decided for one of the two versions as test cases (``case_table.py``), with the border of the picture
+           that had the ball. Places at a person's mark are cases already.
 
 The pictures show players: keep them and the lists out of the repository. Held-out games are refused.
 
@@ -382,10 +384,47 @@ def draw(a) -> None:
     print(json.dumps({"stretches": found, "questions": dict(Counter(q["set"] for q in some))}))  # fmt: skip
 
 
+def cases(a) -> None:
+    """One row a judged place, for the list of test cases."""
+    from training.cli.cohort_measure import (  # noqa: PLC0415
+        RenderedView,
+        clip_command,
+        output_border,
+    )
+    from training.experiments.hare.game_table import load  # noqa: PLC0415
+
+    with a.places.open(newline="", encoding="utf-8") as f:
+        places = list(csv.DictReader(f))
+    out = []
+    for text in a.paths:
+        name, folder = text.split("=")
+        got = {w: load(Path(folder) / w) for w in (a.theirs, a.ours)}
+        view = RenderedView(got[a.ours]["polygon"], *got[a.ours]["size"])
+        fps = got[a.ours]["fps"]
+        for p in places:
+            if p["game"] != name or p["by"] != "judge" or p["answer"] not in got:
+                continue
+            t = int(p["at"])
+            border = output_border(*view.maps(clip_command(got[p["answer"]]["camera"][t]), t)[2:])  # fmt: skip
+            kind = "judged" if p["ball seen"] == "yes" else "judged-by-players"
+            start, end = round(int(p["first"]) / fps, 1), round(int(p["last"]) / fps, 1)
+            out.append(
+                {"id": f"{name}-{kind}-{start:07.1f}", "game": name, "kind": kind, "start_s": start, "end_s": end, "frame": t}
+                | {"must": "the middle of the picture lies inside the picture that had the ball"}
+                | {"truth": "judged by an assistant that passed the test, in one moment", "had the ball": p["answer"]}
+                | {"play stopped": p["stopped"], "seen": p["why"]}
+                | {"picture": json.dumps(cv2.approxPolyDP(border.reshape(-1, 1, 2), 2.0, True).reshape(-1, 2).round().astype(int).tolist())}
+            )  # fmt: skip
+    if {p["game"] for p in places} != {text.split("=")[0] for text in a.paths}:
+        raise SystemExit("refused: the places are of other games")
+    write_csv(a.out, out)
+    print(f"{len(out)} cases, {sum(r['kind'] == 'judged' for r in out)} with the ball itself seen")  # fmt: skip
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__)
     sub = ap.add_subparsers(dest="what", required=True)
-    c, d = (sub.add_parser(w) for w in ("count", "draw"))
+    c, d, k = (sub.add_parser(w) for w in ("count", "draw", "cases"))
     for p in (c, d):
         p.add_argument("--game", nargs="+", required=True, metavar="NAME=GAME_DIR=PATHS=TABLE=ROWS")  # fmt: skip
         p.add_argument("--ours", required=True)
@@ -395,8 +434,13 @@ def main(argv=None):
     d.add_argument("--stage", type=Path, required=True)
     d.add_argument("--out", type=Path, required=True)
     d.add_argument("--require-clean", action="store_true")
+    k.add_argument("--places", type=Path, required=True, help="places.csv of apart_answers score")  # fmt: skip
+    k.add_argument("--paths", nargs="+", required=True, metavar="NAME=PATHS")
+    k.add_argument("--ours", required=True)
+    k.add_argument("--theirs", default="release")
+    k.add_argument("--out", type=Path, required=True)
     a = ap.parse_args(argv)
-    {"count": count, "draw": draw}[a.what](a)
+    {"count": count, "draw": draw, "cases": cases}[a.what](a)
 
 
 if __name__ == "__main__":

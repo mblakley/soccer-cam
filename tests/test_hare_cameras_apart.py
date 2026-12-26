@@ -1,6 +1,7 @@
 """The questions about places where two cameras differ: which places, and what the judges get to see."""
 
 import argparse
+import json
 import random
 
 import numpy as np
@@ -168,3 +169,32 @@ def test_a_view_is_never_below_half_size():
         ys = np.linspace(200, 1200, 1080, dtype=np.float32)
         image, shrunk = ca.view(img, *np.meshgrid(xs, ys))
         assert shrunk >= 0.5 and image.shape[1] == max(1200, across // 2)
+
+
+def test_judged_places_become_cases_and_marked_ones_do_not(tmp_path, monkeypatch):
+    class View:
+        def __init__(self, *_):
+            pass
+
+        def maps(self, command, t):
+            xs, ys = np.meshgrid(np.linspace(command[0], command[0] + 1000, 32), np.linspace(400, 900, 18))  # fmt: skip
+            return None, None, xs, ys
+
+    monkeypatch.setattr("training.cli.cohort_measure.RenderedView", View)
+    monkeypatch.setattr(
+        "training.experiments.hare.game_table.load",
+        lambda folder: {"polygon": [], "size": (7680, 2160), "fps": 20.0, "camera": [(5000 if folder.name == "new" else 1000, 0, 40)] * 500},
+    )  # fmt: skip
+    head = {"game": "g", "last": 260, "at": 220, "stopped": "no", "why": "a pass"}
+    rows = [
+        head | {"first": 200, "by": "judge", "answer": "new", "ball seen": "yes"},
+        head | {"first": 210, "by": "judge", "answer": "release", "ball seen": "no"},
+        head | {"first": 220, "by": "mark", "answer": "release", "ball seen": "mark"},
+        head | {"first": 230, "by": "judge", "answer": "both", "ball seen": "yes"},
+    ]
+    aa.write_csv(tmp_path / "places.csv", rows)
+    ca.cases(argparse.Namespace(places=tmp_path / "places.csv", paths=[f"g={tmp_path}"], ours="new", theirs="release", out=tmp_path / "cases.csv"))  # fmt: skip
+    got = aa.read_csv(tmp_path / "cases.csv")
+    assert [r["id"] for r in got] == ["g-judged-00010.0", "g-judged-by-players-00010.5"]
+    assert json.loads(got[0]["picture"]) == [[5000, 400], [6000, 400], [6000, 900], [5000, 900]]  # fmt: skip
+    assert got[1]["had the ball"] == "release"
