@@ -2,6 +2,26 @@
 
 Each experiment has: hypothesis, method, result, conclusion. Failures are as valuable as successes.
 
+## 2026-12-26 — Intervals already reported, read again with the marks of each draw: no verdict changes
+
+Commit cefc50f6 mends what the entry below names. The saved rows of the finished counts were judged again. The net counts stay; only the intervals move, by up to 5 points at the lower end. Lower end of the difference in marks right against `b`, marks in play, in points:
+
+| way | Fairport 05.30, was | now | Lakefront 06.07, was | now |
+|---|---|---|---|---|
+| `b-hare6-prev` | -13.6 | -10.6 | -6.0 | -6.2 |
+| `b-hare6-prev-twice` | -10.0 | -8.1 | -5.2 | -5.5 |
+| `b-hare-h` | -19.6 | -15.1 | -19.0 | -16.4 |
+| `b-hare-h-twice` | -19.6 | -15.2 | -17.5 | -15.7 |
+| `b-hare-mix0` | -24.6 | -22.3 | -24.0 | -28.1 |
+| `b-hare-mix0r` | -27.5 | -24.1 | -19.0 | -20.1 |
+| `b-hare-mix0rs` | -27.9 | -25.6 | -19.4 | -23.2 |
+
+Within 3 ball widths, second choosing against the first path: `b-hare6-prev` +18 (+6 to +28) and +75 (+27 to +103); `b-hare-h` +12 (0 to +22) and +69 (+30 to +95).
+
+The ways with a few tiles were counted with finds of tiles not looked at and with the last place carried over half-time. `b-hare6-prev` and its second choosing are counted again; `b-hare-h` is not, it failed by far and the mending can only take finds away from it.
+
+**Detector B's list ends at 12 finds a frame.** Every frame has 12, the last with a score of 0.08 in the middle. Of the tiles the Hare points at in raw order, 29 and 32% (K = 1), 49 and 50% (K = 3), 58 and 58% (K = 6) have no find in the list. At the marks where the ball lies in such a pointed tile this happens at 0 of 153 and 1 of 223, 3 of 196 and 5 of 344, 5 of 217 and 9 of 387: at most 2% of the marks can have been lost to the cut.
+
 ## 2026-12-26 — Mended before the count: what a pointer way may see, its intervals and its hours; and two forms that keep the last place (`-keep`, `-keepc`). Written before any row of a way in the scorer's order is read
 
 An independent review read the code of these counts. Four faults touch the rows of every way with a few tiles; they are mended before the ways in the scorer's order, the candidate and the row with the Hare at every second look are counted. A count of the first of these on the unmended code was running when this was written; it is not used.
