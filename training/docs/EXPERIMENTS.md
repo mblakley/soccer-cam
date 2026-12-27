@@ -2,6 +2,44 @@
 
 Each experiment has: hypothesis, method, result, conclusion. Failures are as valuable as successes.
 
+## 2026-12-27 — Result, second of three games: the fixed product on Lakefront passes its gate; the settings gain nothing they were meant to gain on the product's own finds
+
+Rule 0423ebb0 and the ruling 89ee0611, which was committed before this game's files were read. The finds are those of the product's first run (9f91c396) with the players searched anew in tiles (46.5 a look); **every path was chosen on the MacBook**, product 7120a0eb, counts at 7c775d64. Losses: agreed, Mark's and the reader's, by the measure since 1:20 PM; 5 s or more, over 8 s, longest. Both settings are late ways.
+
+**The gate, Lakefront, 504 marks**
+
+| | in the picture | right | within 3 widths | losses |
+|---|---|---|---|---|
+| live `b-hare2s-prev` | 492 (97.6%) | 457 | 369 | 1, 0, 8.0 s |
+| **product, plain: what is frozen** | **489 (97.0%)** | 457 | 371 | 2, 0, 8.0 s |
+
+It passes: 3 and 0 marks fewer (10 allowed), no agreed time over 8 s, one more of 5 s or more (58744, 6.4 s; one allowed, nobody has read it). At the place D2 the product has the ball out of the picture for 4.0 s or more, the live path does not.
+
+**Four views of the product, for information; they choose nothing**
+
+| game | view | in the picture | lost / won against plain | right | losses |
+|---|---|---|---|---|---|
+| Lakefront | plain | 489 (97.0%) | | 457 | 2, 0, 8.0 s |
+| | confirming | 493 (97.8%) | 0 / 4 | 449 | 3, 0, 8.0 s |
+| | hold alone | 486 (96.4%) | **3 / 0** | 454 | 2, 0, 8.0 s |
+| | both | 494 (98.0%) | 3 / 8 | 446 | 3, 0, 8.0 s |
+| Fairport 05.30, not a judged game | plain | 265 (94.6%) | | 222 | 3, 0, 7.1 s |
+| | confirming | 266 (95.0%) | 3 / 4 | 215 | 3, 0, 7.5 s |
+| | hold alone | 265 (94.6%) | 0 / 0 | 223 | 3, 0, 7.1 s |
+| | both | 266 (95.0%) | 3 / 4 | 216 | 3, **1, 8.5 s** |
+
+| part of the test | confirming | hold alone | hold on top of confirming |
+|---|---|---|---|
+| (a) the product's path is the research code's | 05.30 at every look; Lakefront differs at 16 looks, but so does the plain path | the camera is the same but for those looks, the track is not (3.) | the same |
+| (b) at most 2 marks fewer, no loss over 8 s added | holds on both | **fails on Lakefront** (3 fewer) | **fails on 05.30** (7.5 s becomes 8.5 s) |
+| (b) below 95%, or more than 4 losses | on neither | 05.30 is below already when plain | on neither |
+| (c) a loss over 8 s goes | not met: plain has none | not met | not met |
+
+1. *The hold is worse on the product's finds than on the live ones.* On Lakefront it is held from 39768 for 21 looks and loses the marks 39848, 39856 and 39864: the ball was in play and came back near the place it was last seen at. So "it comes back near" is not a sure sign either that it had been out. The live rows had shown no harm.
+2. *Confirming* has 4 marks more in the picture and 8 fewer right on Lakefront, and the high ball D1 out of the picture for 5.0 s.
+3. *A difference of the port:* the product writes the held place into its track as the ball's place (133 looks more on 05.30, 123 on Lakefront). The research code leaves the path as it is. The camera does not depend on it. Right marks of the product's hold rows are therefore not the path's.
+4. *The 16 looks* differ again between our chooser and the product's on Lakefront, none on 05.30. The finds, the players and the field's outline are the same. The cause is not known.
+
 ## 2026-12-27 — Result: our camera beside the reference product's own: better on two of three games at the size assumed for it, not told apart on the third
 
 Rules 76b47a03 and c593d680, with the frame shift of c5b96bd6. MacBook, 032cb9ce for ours, 7c775d64 for the counts; every path of ours chosen there. **The centre of its picture is its own, the size is assumed** (ours at that place), because no size was saved. "Ours" is live `b-hare2s-prev` with the confirming choice, a late way. All three games are development games for us: Detector B was trained on them.
@@ -93,6 +131,8 @@ Rule 0423ebb0. The product's finds, tiled players (42.5 a look) and Hare finds c
 The condition was found and first counted on another MacBook, on the same saved files, after the baseline and the failed rule had come out there as here. By that count all four conditions of the rule hold: against live `b-hare2s-prev` with the confirming choice, losses of 5 s or more, over 8 s, longest: Fairport 05.30 2, 0, 7.5 s and Lakefront 2, 0, 8.0 s unchanged, Fairport 05.28 from 2, 1, 10.0 s or more to 1, 0, 8.0 s; in the picture 270, 493 and 90, none lost and none won; held for at most 2.5% of the halves.
 
 **To be confirmed here:** one run on the three games with the line written anew must give exactly those rows.
+
+**Confirmed** (MacBook, 7c775d64): the same losses, the same marks in the picture with none lost and none won, held for 2.2%, 2.0% and 2.5% of the halves (22, 29 and 38 holds). At the throw-in D13 the ball is in the picture when it can be seen again.
 
 ## 2026-12-27 — Rule, changed before the count: our camera beside the reference product's own camera
 
