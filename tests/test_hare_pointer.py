@@ -510,16 +510,28 @@ def test_a_weak_find_is_taken_up_only_if_it_is_confirmed():
 
 def test_a_still_thing_outside_the_outline_is_not_confirmed():
     times = np.arange(6) * 0.4
-    outline = np.array(
-        [[300, 400], [7300, 420], [7600, 2000], [100, 1980]], np.float32
-    )  # a field as the panorama sees it
+    outline = np.array(  # a field as the panorama sees it, ten points
+        [
+            [545, 1313],
+            [1953, 1909],
+            [4026, 2130],
+            [5775, 1898],
+            [7315, 1277],
+            [5505, 1140],
+            [4571, 1176],
+            [3978, 1181],
+            [3055, 1193],
+            [2271, 1164],
+        ],
+        np.float32,
+    )
     seen = [[[3000, 200, 0.9]]] * 6
     rows = [np.array([[3000.0, 200.0, 0.4]])] * 6  # over the far touchline
     choice, _ = hare_confirm.confirmed(
         _choose_the_first, times, rows, seen, outline, (7680, 2160)
     )
     assert list(choice) == [-1] * 6
-    rows = [np.array([[3000.0, 800.0, 0.4]])] * 6  # on the field
+    rows = [np.array([[3000.0, 1600.0, 0.4]])] * 6  # on the field
     choice, _ = hare_confirm.confirmed(
         _choose_the_first, times, rows, seen, outline, (7680, 2160)
     )
