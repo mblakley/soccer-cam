@@ -2,6 +2,37 @@
 
 Each experiment has: hypothesis, method, result, conclusion. Failures are as valuable as successes.
 
+## 2026-12-27 — Result: the disputed times settled as far as they can be read: live `b-hare2s-prev` has a loss over 8 s on each of the three games
+
+Rules ca556b3e and 96158690, each committed before it was judged. MacBook, live path, b83572bd. The measure is the one Mark changed after counts had been read. Of 13 disputed times over 8 s one was judged by Mark's own answers, 12 by a reader who knew neither the way nor our camera.
+
+**Losses of live `b-hare2s-prev`: agreed, Mark's and the reader's together (how many of 5 s or more, over 8 s, the longest)**
+
+| game | agreed | by Mark's answers | by the reader | **together** | IF a visible ball out of play also stops the clock (open question; for no verdict) | still disputed |
+|---|---|---|---|---|---|---|
+| Fairport 05.30 | 0 | 3, 1, 14.2 s | 0 | **3, 1, 14.2 s** | 3, 1, 8.1 s | D6 (23.1 s), one of 5 to 8 s |
+| Lakefront | 2, 1, 9.6 s | - | 0 | **2, 1, 9.6 s** | 1, 0, 8.0 s | two of 5 to 8 s |
+| Fairport 05.28 | 1, 0, 6.0 s | - | 1, 1, 10.0 s or more | **2, 1, 10.0 s or more** | the same | D7, D8, D9, D12 (10.4, 20.5, 17.7, 11.2 s), four of 5 to 8 s |
+
+| place | game | the reader's positions in the time | verdict |
+|---|---|---|---|
+| D1, D2, D3, D4 | Lakefront | 30 of 35, 14 of 20, 30 of 38, 21 of 21 | no loss: the ball is inside the picture at every sample |
+| D5 | Fairport 05.30 | Mark's 11 answers with a place | **loss, 14.2 s**; 8.1 s with the clock stopped at his answers "out of play" |
+| D6 | Fairport 05.30 | 27 of 55, one short of half | unreadable, stays disputed; inside at all 27. With the stop the reader only guesses at: 27 of 42, no loss |
+| D7, D8, D12 | Fairport 05.28 | none | unreadable |
+| D9 | Fairport 05.28 | 4 of 35 | unreadable |
+| D10 | Fairport 05.28 | 20 of 27 | no loss: outside for 2.5 s |
+| D11 | Fairport 05.28 | 15 of 19 | no loss |
+| D13 | Fairport 05.28 | 15 of 15 | **loss, 10.0 s or more**: outside from the first frame the ball is visible again to the end of the reading, by 656 to 2929 px |
+
+1. **"None over 8 s" fails on all three games.** With a yes to the open question it holds on Lakefront only; Fairport 05.30 is then on the line (8.1 s, answers one second apart), Fairport 05.28 fails.
+2. **Most disputed times that could be read were no losses** (6 of the reader's 7): there the strong path, our stand-in for the ball, was wrong, not the camera.
+3. *What play was doing.* L3 (Lakefront, 9.6 s): a goal kick is waited for. L4 (Lakefront, 8.0 s): open play. G5 (Fairport 05.28, 6.0 s): a long ball, then a stoppage. D13: a player has fetched the ball and stands for the throw-in. D5 (Fairport 05.30): Mark's answers say "out of play" for part of it. The two others by Mark's answers (Fairport 05.30, frames 39152 to 39252, 5.1 s, and 39600 to 39728, 6.5 s): nobody has described the play.
+4. "At most 4" is not broken by what is confirmed. With what stays open it could be on Fairport 05.30 and 05.28.
+5. *`-fill` (a late way), judged at the same places, which were not chosen for it:* the same verdicts at the reader's places, D13 included, and by Mark's answers 7.1 s and 13.6 s on Fairport 05.30. It is no way out.
+
+*How good the reading is, in the reader's words:* source pixels, 5 to 15 off, read off resized crops. Not every sample was looked at: long runs of "not visible", "cannot tell" and a ball at rest stand on some of their frames. Four samples of D3 are filled from their neighbours. D7 and D8 are "cannot tell" throughout. No verdict changes without the weak reads, and none hangs on 15 px.
+
 ## 2026-12-27 — Result: `+window` on the live paths brings 6 to 12% more marks within 3 widths, nearly all of them far; for the players' figures only
 
 Rule e06c9104. MacBook, b83572bd, live paths, the Hare's finds saved at the marks. Not a way; no path was chosen again and no camera planned, so nothing in the picture changes. `-fill` is a late way.
