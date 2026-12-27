@@ -2,6 +2,30 @@
 
 Each experiment has: hypothesis, method, result, conclusion. Failures are as valuable as successes.
 
+## 2026-12-27 — Result: `+window` on the live paths brings 6 to 12% more marks within 3 widths, nearly all of them far; for the players' figures only
+
+Rule e06c9104. MacBook, b83572bd, live paths, the Hare's finds saved at the marks. Not a way; no path was chosen again and no camera planned, so nothing in the picture changes. `-fill` is a late way.
+
+| game | way | within 3 widths | near | far | right | came within / left |
+|---|---|---|---|---|---|---|
+| Fairport 05.30 | `b-hare2s-prev` | 193 of 280 (68.9%) | 62 of 70 (89%) | 131 of 210 (62%) | 225 | |
+| | with `+window` | 209 of 280 (74.6%) | 59 of 70 (84%) | 150 of 210 (71%) | 224 | 21 / 5 |
+| | `b-hare1s-prev-fill` | 196 of 280 (70.0%) | 62 of 70 (89%) | 134 of 210 (64%) | 238 | |
+| | with `+window` | 216 of 280 (77.1%) | 59 of 70 (84%) | 157 of 210 (75%) | 238 | 25 / 5 |
+| Lakefront | `b-hare2s-prev` | 369 of 504 (73.2%) | 89 of 98 (91%) | 280 of 406 (69%) | 457 | |
+| | with `+window` | 418 of 504 (82.9%) | 90 of 98 (92%) | 328 of 406 (81%) | 452 | 53 / 4 |
+| | `b-hare1s-prev-fill` | 370 of 504 (73.4%) | 89 of 98 (91%) | 281 of 406 (69%) | 471 | |
+| | with `+window` | 429 of 504 (85.1%) | 90 of 98 (92%) | 339 of 406 (83%) | 467 | 63 / 4 |
+| Fairport 05.28 | `b-hare2s-prev` | 74 of 90 (82.2%) | 59 of 67 (88%) | 15 of 23 (65%) | 83 | |
+| | with `+window` | 80 of 90 (88.9%) | 62 of 67 (93%) | 18 of 23 (78%) | 83 | 6 / 0 |
+| | `b-hare1s-prev-fill` | 76 of 90 (84.4%) | 61 of 67 (91%) | 15 of 23 (65%) | 85 | |
+| | with `+window` | 82 of 90 (91.1%) | 64 of 67 (96%) | 18 of 23 (78%) | 85 | 6 / 0 |
+
+1. The gain is the same on Fairport 05.28, where `+window` had never been read.
+2. Near marks on Fairport 05.30 lose 3 for both ways; elsewhere near marks gain.
+3. Only marks between two looks can move: 134, 273 and 19 of them. The share between looks is that of the marks, not of the game's frames, of which 7 in 8 lie between looks.
+4. It costs about 0.33 h a game by the standing constants, not timed.
+
 ## 2026-12-27 — Planned: the disputed times over 8 s of live `b-hare2s-prev`, settled by a reader. Written before one was read
 
 Rule by the lead, 12:01 PM; the points marked * are details I settled. The measure is Mark's (0882bacd, 2b9909fc). In a disputed time the two references do not agree on where the ball is, so it was never counted as a loss.
