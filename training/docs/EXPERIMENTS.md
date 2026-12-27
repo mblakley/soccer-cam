@@ -2,6 +2,23 @@
 
 Each experiment has: hypothesis, method, result, conclusion. Failures are as valuable as successes.
 
+## 2026-12-27 — Planned: the loss measure as Mark made it clear; the confirming choice opened once more by it; one more condition for the far crops; hours from the laptop's timing. Written before any of it was counted or read
+
+**1. The far crops (02b3d41a): one condition added after that rule was committed, and before a count of it was read** (by the lead, 9:21 AM; two of the three games were counted by then, their tables unopened). The row also fails if it takes a game from 4 or fewer times of 5 s or more out of the picture, on which both references agree, to more than 4. It is not needed for the 8 hours any more, only as a step towards fewer. Its saving is given as the share of crops dropped times 0.70 s a look, the Hare's search on the laptop, reckoned from the timing.
+
+**2. The loss measure, changed by Mark after counts had been read.** The words, 9:24 and 9:31 AM: "the "none over 8 seconds" should not include times where a ball has been kicked out of the view the camera (behind the camera, behind some cars on the edge of the field, etc.  The important thing in those cases is to hold where we think the restart will happen. Once the ball comes back near the field and is visible (player is holding it for a throw in, etc), we should pick that up and start counting agaib" and "we need to be sure that the GAME BALL was kicked off the field, somewhere that is not visible. Not a spare. And we have to be ready for play to start NEAR where the game ball left the field - this is not an exact location, there is a lot of leeway for throw-ins. This same exception applies to the 5 second rule."
+
+- *The rule:* a time out of the picture does not run while the game ball, the one in play just before and not a spare, is off the field and out of sight in the recording. The clock stops at the last frame at which it is visible and starts again from zero at the first frame at which it is visible again near the field. "Cannot tell" is no exception. It holds for both lines: at most 4 times of 5 s or more a game, none over 8 s.
+- *Who says so:* a reader who does not know the ways looks at the 14 places where both references agree in the live runs. Where a person has answered, that answer stands over the reader's.
+- *A time that nobody has read is counted as before*, and named. The reader's places come from the live runs, so a time only another path has may be unread.
+- *Printed:* the old count beside the new one, for live `b-hare2s-prev`, live `b-hare1s-prev-fill`, and `b-hare2s-prev` replayed with and without the confirming choice, on all three games. The same stops are applied to the disputed times.
+- *Beside it, no gate:* at each restart, whether the ball is in the picture at the first look at or after the frame at which it is visible again, and at any look within 2 s of it. The ball is where the reader puts it, else at the strong path's place; with neither, "not known".
+- Marks in the picture do not change: a mark is a ball that is seen.
+
+**3. The confirming choice on `b-hare2s-prev` (`-wary-field`), opened once more** (rule by the lead, 9:24 AM). It comes into the freeze only if, under this measure, it takes away a counted time over 8 s on some game, adds none on any, and has at most 2 fewer marks in the picture on each. Judged replay against replay. The same choosing on the live finds, which it does not change, is shown beside; if the two disagree, that is said. No other way that was dropped is opened again. Known before: by the old measure it has 2 against 3 such times on Lakefront, 1 against 1 on Fairport 05.30, 0 against 0 on Fairport 05.28.
+
+**4. Hours from the timing, "timed on 2 minutes of video"**, beside the reckoned ones: 13,500 looks x (0.922 s first reading x this game's crops a look / the timed clip's + 0.169 s x tiles a look + 0.06 s second decode + 0.054 s for each choosing of a path) / 3600. `b-hare2s-prev` chooses one path, `-fill` two.
+
 ## 2026-12-27 — Result: both candidates live on Lakefront and Fairport 05.30: the replay was fair. The confirming choice passes on `b-hare2s-prev` only, on two of three games
 
 MacBook, fd8486ba, live finds from 20d57b4c (Lakefront, 05.30 `b-hare2s-prev`) and from the day before (05.30 `b-hare1s-prev`). The live search takes the Hare's saved finds in the scorer's order and runs Detector B on its own tiles. `b-hare1s-prev-fill` is a late way, made after both games had been read; it is made here from the live finds. No rule was set for this reading. Times are those of 5 s or more out of the picture: how many, over 8 s, the longest.
