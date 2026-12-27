@@ -2,6 +2,102 @@
 
 Each experiment has: hypothesis, method, result, conclusion. Failures are as valuable as successes.
 
+## 2026-12-26 — Result, both games on the retrained Hare's finds (`mined`): no way under 8 hours keeps the ball in the picture at 95% of the marks on both. The provisional name is `b-hare3s-prev-keepc-2nd-twice`; the fastest way that reaches the target, `b-hare1s-prev-keepc`, takes 8.10 hours
+
+MacBook; paths and marks at commit 0b2c4e82, the rule and the two camera columns at a44fa23f. The rule (0ab174ca) was committed at 6:57 PM, the last path of Lakefront 06.07 was counted at 7:00 PM and its table was read after that. Lakefront has 504 marks in play (near 98, far 406). The camera's settings are the same for every way. "Strong place out of view" is a stand-in: the strong path is not the ball. "With strips" stays empty. The ways were shaped on these two games.
+
+**The verdict by the rule.**
+
+- *Step 4.* Under 8.00 hours on both games no way has 266 of 280 and 479 of 504. The named way has 264 and 476, at 7.60 h. It does not meet the target.
+- *By the rule of 4:40 PM* the name would have been `b-hare3s-prev-keepc-2nd`, the same without the second choosing, at 6.2 h. In the picture it is one mark behind the named way on Lakefront and level on Fairport 05.30. The third form puts the slower one first for that one mark.
+- *The challenger* is `b-hare2s-prev-2nd`, 5.7 h: 262 and 480 in the picture, -2 (-11 to +7) and +4 (0 to +12) against the name. It has fewer marks right than the name on both, -24 (-40 to -12) and -38 (-56 to -15).
+- *Not told apart from the name in the picture*, by hours: `b-hare2s-prev-2nd`, `b-hare3s-prev-2nd`, `b-hare3s-prev-keepc-2nd`, `b-hare-mix0`, `b-hare2s-prev-2nd-twice`, `b-hare3s-prev-2nd-twice`, `b-hare1s-prev`, `b-hare1-prev`, `b-hare1s-prev-keep`. That is every other way under 8 hours: these marks part none of them.
+
+**What the table says beyond the rule.**
+
+1. `b-hare1s-prev-keepc` has the count on both games, 268 of 280 and 498 of 504, and is the fastest that does. It is out by 0.10 h on Lakefront, where the Hare needs 315 crops a look in place of 300. Against `b` it is -2 (-9 to +6) and +1 (-2 to +5) in the picture, -13 (-25 to +2) and -2 (-22 to +15) right.
+2. The Hare at every second look saves 2.4 to 2.9 hours. In the picture the challenger is 8 and 17 marks behind `b` and the name 6 and 21; all four intervals include zero.
+3. The second choosing adds marks within 3 widths, not marks in the picture: against the same way without it +21 (+9 to +31) and +66 (+25 to +94) within 3 widths, 0 and +1 in the picture.
+4. The retrained Hare against the older one on Lakefront, right: `b-hare1-prev` +45 (+14 to +71), `b-hare2-prev` +24 (+1 to +49); for the ways in the scorer's order the intervals include zero. Only `b-hare2-prev` is above zero on both games; whether it has a new stretch over 5 s was not checked, so "the retrained Hare helps this way" is not claimed.
+
+**Lakefront 06.07**, sorted by the picture.
+
+| way | right (near, far) | in the picture | most marks in a row out of it (s) | strong place out of view, s (longest) | within 3 widths | gaps over 5 s | wrong object | strong path | stretches of 5 s or more away: number, seconds without a position + far off, longest | tiles a look | hours |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+| `b-hare1s-prev-keepc` | 458 (91%) (91, 367) | 498 (98.8%) | 2 (0.4) | 198 (18.9) | 368 (73.0%) | 10 | 0.5% | 73.8% | 36, 193 + 217, 51.3 | 1.99 | 8.10 |
+| `b` | 460 (91%) (86, 374) | 497 (98.6%) | 2 (0.4) | 88 (25.3) | 379 (75.2%) | 7 | 1.7% | 86.8% | 6, 26 + 62, 51.3 | 60.00 | 42.1 |
+| `b-hare3s-prev` | 453 (90%) (85, 368) | 497 (98.6%) | 2 (0.4) | 152 (18.9) | 367 (72.8%) | 5 | 1.1% | 77.8% | 23, 68 + 162, 51.3 | 2.90 | 8.7 |
+| `b-hare6s-prev` | 449 (89%) (84, 365) | 496 (98.4%) | 2 (0.4) | 154 (18.9) | 365 (72.4%) | 9 | 2.2% | 81.1% | 18, 48 + 151, 51.3 | 4.73 | 9.8 |
+| `b-hare3s-prev-keepc` | 457 (91%) (85, 372) | 495 (98.2%) | 2 (0.4) | 150 (19.3) | 372 (73.8%) | 4 | 1.1% | 79.2% | 22, 57 + 164, 51.3 | 3.63 | 9.1 |
+| `b-hare2s-prev` | 451 (89%) (87, 364) | 491 (97.4%) | 7 (28.0) | 191 (19.3) | 365 (72.4%) | 5 | 1.4% | 75.2% | 31, 120 + 191, 51.3 | 2.17 | 8.21 |
+| `b-hare6-prev` | 443 (88%) (79, 364) | 489 (97.0%) | 5 (1.2) | 128 (19.3) | 360 (71.4%) | 1 | 1.1% | 79.6% | 17, 37 + 144, 51.3 | 5.01 | 10.0 |
+| `b-hare1s-prev` | 438 (87%) (89, 349) | 488 (96.8%) | 6 (1.4) | 197 (19.3) | 355 (70.4%) | 12 | 1.6% | 70.6% | 42, 256 + 217, 51.3 | 1.35 | 7.71 |
+| `b-hare1s-prev-keep` | 443 (88%) (89, 354) | 487 (96.6%) | 6 (1.4) | 203 (19.3) | 354 (70.2%) | 11 | 1.7% | 72.5% | 36, 196 + 215, 51.3 | 1.48 | 7.79 |
+| `b-hare3-prev` | 445 (88%) (83, 362) | 484 (96.0%) | 7 (28.0) | 184 (18.9) | 358 (71.0%) | 8 | 1.3% | 74.0% | 29, 119 + 195, 51.3 | 2.97 | 8.7 |
+| `b-hare2s-prev-2nd` | 385 (76%) (80, 305) | 480 (95.2%) | 12 (8.0) | 200 (36.9) | 301 (59.7%) | 9 | 4.3% | 65.3% | 42, 203 + 213, 51.3 | 1.47 | 5.7 |
+| `b-hare1-prev` | 399 (79%) (79, 320) | 479 (95.0%) | 6 (20.9) | 281 (29.3) | 318 (63.1%) | 38 | 2.3% | 64.4% | 57, 554 + 188, 51.3 | 1.36 | 7.71 |
+| `b-hare1-prev-keepc` | 423 (84%) (84, 339) | 478 (94.8%) | 6 (20.9) | 257 (19.3) | 341 (67.7%) | 26 | 2.5% | 69.6% | 51, 396 + 242, 51.3 | 1.98 | 8.10 |
+| `b-hare2s-prev-2nd-twice` | 392 (78%) (80, 312) | 478 (94.8%) | 12 (8.0) | 162 (19.3) | 372 (73.8%) | 11 | 4.3% | 67.8% | 44, 269 + 165, 48.9 | 2.23 | 7.0 |
+| `b-hare3s-prev-keepc-2nd-twice` | 423 (84%) (92, 331) | 476 (94.4%) | 12 (8.0) | 160 (19.3) | 404 (80.2%) | 4 | 3.9% | 74.7% | 30, 125 + 132, 20.1 | 3.16 | 7.60 |
+| `b-hare2-prev` | 423 (84%) (81, 342) | 475 (94.2%) | 11 (7.6) | 228 (19.3) | 342 (67.9%) | 15 | 2.6% | 70.5% | 43, 225 + 219, 51.3 | 2.20 | 8.23 |
+| `b-hare3s-prev-keepc-2nd` | 420 (83%) (92, 328) | 475 (94.2%) | 12 (8.0) | 190 (18.9) | 338 (67.1%) | 3 | 4.0% | 71.9% | 32, 105 + 190, 51.3 | 2.32 | 6.2 |
+| `b-hare-mix0` | 413 (82%) (63, 350) | 474 (94.0%) | 7 (28.0) | 308 (19.3) | 311 (61.7%) | 3 | 9.1% | 62.9% | 63, 36 + 572, 51.3 | 0.00 | 6.9 |
+| `b-hare3s-prev-2nd` | 398 (79%) (85, 313) | 472 (93.7%) | 12 (8.0) | 177 (19.3) | 313 (62.1%) | 3 | 4.1% | 67.2% | 33, 129 + 171, 51.3 | 1.86 | 5.9 |
+| `b-hare3s-prev-2nd-twice` | 405 (80%) (85, 320) | 470 (93.3%) | 12 (8.0) | 150 (19.3) | 385 (76.4%) | 6 | 4.1% | 70.4% | 38, 177 + 136, 20.1 | 2.65 | 7.3 |
+
+**Distance from the path to the mark**, in ball widths (6.0 to 20.1 px here), 504 marks.
+
+| way | within 1 | 1 to 3 | 3 to 10 | over 10 | no position | median, widths | median, px |
+|---|---|---|---|---|---|---|---|
+| `b-hare1s-prev-keepc` | 295 (59%) | 73 (14%) | 53 (11%) | 50 (10%) | 33 (7%) | 0.42 | 3.4 |
+| `b` | 302 (60%) | 77 (15%) | 50 (10%) | 63 (12%) | 12 (2%) | 0.42 | 3.4 |
+| `b-hare3s-prev` | 289 (57%) | 78 (15%) | 53 (11%) | 51 (10%) | 33 (7%) | 0.43 | 3.7 |
+| `b-hare6s-prev` | 286 (57%) | 79 (16%) | 52 (10%) | 63 (12%) | 24 (5%) | 0.48 | 4.0 |
+| `b-hare3s-prev-keepc` | 293 (58%) | 79 (16%) | 51 (10%) | 53 (11%) | 28 (6%) | 0.43 | 3.6 |
+| `b-hare2s-prev` | 288 (57%) | 77 (15%) | 52 (10%) | 52 (10%) | 35 (7%) | 0.43 | 3.7 |
+| `b-hare6-prev` | 281 (56%) | 79 (16%) | 49 (10%) | 58 (12%) | 37 (7%) | 0.48 | 3.8 |
+| `b-hare1s-prev` | 283 (56%) | 72 (14%) | 53 (11%) | 46 (9%) | 50 (10%) | 0.42 | 3.6 |
+| `b-hare1s-prev-keep` | 284 (56%) | 70 (14%) | 53 (11%) | 56 (11%) | 41 (8%) | 0.43 | 3.7 |
+| `b-hare3-prev` | 279 (55%) | 79 (16%) | 54 (11%) | 53 (11%) | 39 (8%) | 0.49 | 3.9 |
+| `b-hare2s-prev-2nd` | 243 (48%) | 58 (12%) | 41 (8%) | 89 (18%) | 73 (14%) | 0.55 | 4.6 |
+| `b-hare1-prev` | 250 (50%) | 68 (13%) | 53 (11%) | 47 (9%) | 86 (17%) | 0.53 | 4.1 |
+| `b-hare1-prev-keepc` | 269 (53%) | 72 (14%) | 50 (10%) | 57 (11%) | 56 (11%) | 0.49 | 4.1 |
+| `b-hare2s-prev-2nd-twice` | 360 (71%) | 12 (2%) | 9 (2%) | 49 (10%) | 74 (15%) | 0.20 | 1.5 |
+| `b-hare3s-prev-keepc-2nd-twice` | 394 (78%) | 10 (2%) | 7 (1%) | 45 (9%) | 48 (10%) | 0.19 | 1.5 |
+| `b-hare2-prev` | 270 (54%) | 72 (14%) | 54 (11%) | 49 (10%) | 59 (12%) | 0.48 | 3.8 |
+| `b-hare3s-prev-keepc-2nd` | 280 (56%) | 58 (12%) | 44 (9%) | 76 (15%) | 46 (9%) | 0.44 | 3.7 |
+| `b-hare-mix0` | 236 (47%) | 75 (15%) | 55 (11%) | 132 (26%) | 6 (1%) | 1.14 | 7.4 |
+| `b-hare3s-prev-2nd` | 252 (50%) | 61 (12%) | 42 (8%) | 88 (17%) | 61 (12%) | 0.55 | 4.6 |
+| `b-hare3s-prev-2nd-twice` | 373 (74%) | 12 (2%) | 9 (2%) | 48 (10%) | 62 (12%) | 0.20 | 1.5 |
+| `release` | 446 (88%) | 10 (2%) | 8 (2%) | 34 (7%) | 6 (1%) | 0.19 | 1.4 |
+
+**Fairport 05.30, the columns that are new** (280 marks; nothing else in its table changed).
+
+| way | in the picture | most marks in a row out of it (s) | strong place out of view, s (longest) | hours |
+|---|---|---|---|---|
+| `b-hare3s-prev` | 272 (97.1%) | 2 (1.4) | 160 (25.2) | 8.42 |
+| `b-hare3s-prev-keepc` | 272 (97.1%) | 2 (1.4) | 162 (15.0) | 8.9 |
+| `b` | 270 (96.4%) | 2 (4.5) | 116 (27.6) | 32.8 |
+| `b-hare6s-prev` | 270 (96.4%) | 2 (1.4) | 151 (27.2) | 9.6 |
+| `b-hare6-prev` | 269 (96.1%) | 2 (1.4) | 168 (27.6) | 9.7 |
+| `b-hare2s-prev` | 269 (96.1%) | 2 (1.4) | 170 (27.6) | 7.96 |
+| `b-hare1s-prev-keepc` | 268 (95.7%) | 2 (1.4) | 207 (27.6) | 7.90 |
+| `b-hare2-prev` | 267 (95.4%) | 5 (2.0) | 178 (27.6) | 7.92 |
+| `b-hare3s-prev-keepc-2nd` | 264 (94.3%) | 5 (0.8) | 196 (13.4) | 6.1 |
+| `b-hare3s-prev-keepc-2nd-twice` | 264 (94.3%) | 4 (0.6) | 192 (13.0) | 7.4 |
+| `b-hare1s-prev` | 263 (93.9%) | 5 (2.0) | 174 (27.2) | 7.5 |
+| `b-hare1s-prev-keep` | 263 (93.9%) | 5 (2.0) | 200 (24.8) | 7.62 |
+| `b-hare3-prev` | 262 (93.6%) | 6 (6.1) | 176 (27.6) | 8.40 |
+| `b-hare2s-prev-2nd` | 262 (93.6%) | 5 (2.0) | 197 (17.0) | 5.5 |
+| `b-hare2s-prev-2nd-twice` | 261 (93.2%) | 5 (2.0) | 172 (11.0) | 6.7 |
+| `b-hare1-prev` | 260 (92.9%) | 5 (2.0) | 215 (27.2) | 7.4 |
+| `b-hare3s-prev-2nd` | 260 (92.9%) | 5 (2.0) | 184 (17.5) | 5.7 |
+| `b-hare3s-prev-2nd-twice` | 260 (92.9%) | 5 (2.0) | 171 (11.0) | 7.0 |
+| `b-hare1-prev-keepc` | 259 (92.5%) | 8 (8.1) | 248 (27.2) | 7.85 |
+| `b-hare-mix0` | 254 (90.7%) | 6 (6.1) | 319 (41.8) | 6.7 |
+| `b-hare-w1a` | 226 (80.7%) | 18 (7.5) | 471 (39.8) | 7.3 |
+| `b-hare-w1d` | 217 (77.5%) | 27 (34.5) | 404 (44.2) | 11.2 |
+
 ## 2026-12-26 — Planned: the naming rule, third form: the ball in the picture at 95% of the marks, then the fewest hours. Set by Mark after Fairport 05.30's tables on `mined`'s finds were read and before Lakefront 06.07's
 
 Mark set the priority at about 7 PM: less accurate but faster is better, as long as the ball stays in the picture of the finished film at 95% of the marks or more. This replaces "within 3 ball widths, losses, hours" and its amendment of 4:40 PM. Lakefront's count was running when this was written; no number of it had been read. Points 2 and 6, the two camera columns and the row `-2nd-lost` come from an independent check of the rule, made in the same hour.
