@@ -2,6 +2,20 @@
 
 Each experiment has: hypothesis, method, result, conclusion. Failures are as valuable as successes.
 
+## 2026-12-27 — Rule: the product deletes the same finds on every machine (`kind="stable"`), counted anew on all three games
+
+**Why:** `fixed_response_rows` goes through the places in order of how often something was found there, `np.argsort(-cell_frames)`. Places found equally often come in no fixed order; it depends on how many there are and on the processor. The order decides which finds are deleted as fixed things. Lakefront's finds, the same file, numpy 2.4.3: 4,805 deleted on the MacBook (arm64), 4,825 on a PC (AMD64). With a stable sort 4,793 on both, the same ones. This is also the cause of the 16 looks at which our chooser and the product differ on Lakefront (17432 to 17552): the research code leaves out one find on the time display, and that alone changes what is deleted at 40 other looks. Both choose the same finds; the step that holds the camera after a jump then holds for longer in the product.
+
+**The build is changed after the product's files of Lakefront and Fairport 05.30 were read with the old one**, and 05.28's are being counted with it. Product 8a6791eb is 7120a0eb with that one word.
+
+**Kept only if all three hold** (rule of the ball-tracker lead, fixed before the changed build was counted on anything):
+
+1. the plain product passes its gate on all three games: within 10 marks of the live run in the picture and right, no more agreed times over 8 s, at most one more of 5 s or more;
+2. on no game more than 2 marks fewer in the picture than the same finds chosen without it;
+3. the MacBook and a PC delete the same finds on all three games.
+
+Otherwise 7120a0eb is frozen as it is, and the MacBook is the one machine that chooses. Every path is chosen on the MacBook. No other change goes in.
+
 ## 2026-12-27 — Result, second of three games: the fixed product on Lakefront passes its gate; the settings gain nothing they were meant to gain on the product's own finds
 
 Rule 0423ebb0 and the ruling 89ee0611, which was committed before this game's files were read. The finds are those of the product's first run (9f91c396) with the players searched anew in tiles (46.5 a look); **every path was chosen on the MacBook**, product 7120a0eb, counts at 7c775d64. Losses: agreed, Mark's and the reader's, by the measure since 1:20 PM; 5 s or more, over 8 s, longest. Both settings are late ways.
