@@ -4,7 +4,7 @@ Each experiment has: hypothesis, method, result, conclusion. Failures are as val
 
 ## 2026-12-26 — Result: without a search for players `b-hare1s-prev-keepc` has the ball in the picture at 95% of the marks on both games within 8 hours, but its camera leaves the ball about twice as often
 
-By the rule of 0cd483e9. MacBook, counts at a44fa23, table by f044dade. Both ways were added after both games were read: by the third form `b-hare1s-prev-keepc-noplayers` is second, the only way of the table under 8 h that reaches the target; it is not the name. Fairport 05.30 is on the line exactly (266 of 266 needed).
+By the rule of 0cd483e9. MacBook, counts at a44fa23, table by f044dade. Both ways were added after both games were read: these two are the only ways of the table under 8 h that reach the target, and by the third form `b-hare1s-prev-keepc-noplayers`, the faster, is second; it is not the name. Fairport 05.30 is on the line exactly (266 of 266 needed).
 
 | way | game | in the picture | out of it 5 s or more, both agree: times, over 8 s, longest | the same, disputed | seconds out in all | most marks in a row out | within 3 widths, near | far | hours |
 |---|---|---|---|---|---|---|---|---|---|
