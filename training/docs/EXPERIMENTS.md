@@ -11,8 +11,8 @@ Each experiment has: hypothesis, method, result, conclusion. Failures are as val
 | name | finds | chooser and camera |
 |---|---|---|
 | ours | live `b-hare2s-prev` with the confirming choice, as counted | ours |
-| the reference's finds | the reference model's saved finds alone, every 4th frame, all it has | ours: the settings of `b` with only the finds exchanged (players at every look, `--crowd beside --framing wide45`) |
-| `b` | Detector B over the whole field at every 4th frame, the path counted before | ours |
+| the reference's finds | the reference model's saved finds alone, at every 8th frame like ours (it has them at every 4th) | ours: the settings of `b` with only the finds exchanged (players at every look, `--crowd beside --framing wide45`) |
+| `b` | Detector B over the whole field at every 8th frame, the path counted before | ours |
 
 The second row is *that model's ball finder driving our camera*. It is not that product's own camera, which is not at hand.
 
@@ -28,6 +28,8 @@ The second row is *that model's ball finder driving our camera*. It is not that 
 2. *Side figure, unfair to us:* Mark's placed answers on 05.30 and the reader's placed readings that are not weak. They were asked for where OUR ways were in doubt. Each frame: in our picture only, in the other only, both, neither. The reader's readings while the clock is stopped at D13 are left out.
 3. *Where the two cameras differ,* at every 8th frame of the halves: a look counts as apart if (a) the outlines of the two pictures share no point, or (b) both paths have a place and each lies outside the other's picture. A stretch is looks one after the other that are apart, at least 5.0 s of them (looks times their spacing); half-time ends it; nothing is joined. Per game: how many, total seconds, share of the halves, and the list, longest first, with whole-recording frames and both pictures' left and right edges at the first, middle and last look.
 4. *At the marks inside those stretches:* which picture has the mark: ours, the other, both, neither.
+
+*Changed before any path was finished or read:* this rule first said every 4th frame for the reference's finds and for `b`. `b` was counted at every 8th, so the same settings mean every 8th for both.
 
 The list says where to look, not who is right. For a person's look a second file has the frames alone, without cameras or ways. Nothing of the unseen game is read. One count.
 
