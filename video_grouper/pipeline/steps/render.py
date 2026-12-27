@@ -24,7 +24,6 @@ from concurrent.futures import Future, ThreadPoolExecutor
 from contextlib import ExitStack
 from dataclasses import dataclass
 from pathlib import Path
-from tempfile import TemporaryDirectory
 from typing import TYPE_CHECKING, Literal, cast
 
 from pydantic import BaseModel
@@ -92,6 +91,7 @@ from video_grouper.pipeline.steps.render_video import (
 )
 from video_grouper.utils import intel_video
 from video_grouper.utils.atomic_json import write_json
+from video_grouper.utils.game_files import scratch_folder
 from video_grouper.utils.intel_video import IntelDecoder
 from video_grouper.utils.video_rotation import RotatedVideoError
 
@@ -1165,8 +1165,8 @@ class RenderStep(PipelineStep[RenderStepConfig]):
             shutil.rmtree(left, ignore_errors=True)
         # A clock or frame-count mismatch can surface at the end of decode.
         # Publish the staged encode only after the entire track has validated.
-        with TemporaryDirectory(prefix="render-motion-", dir=out_path.parent) as tmp:
-            staged = Path(tmp) / out_path.name
+        with scratch_folder(out_path.parent, "render-motion-") as tmp:
+            staged = tmp / out_path.name
             with standstill.watched():
                 size = _render_video(
                     str(in_path),

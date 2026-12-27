@@ -218,13 +218,21 @@ over. What keeps that from becoming control of the computer:
   folders of Windows or other programs, and records the folder in `HKLM\Software\SoccerCam`, which
   only administrators can write. An update gives access again to recorded folders only.
 - **Changing it later** is a setting like the others ("Video folders" in Settings, where the tray's
-  "Video folder..." leads). It never needs administrator rights: the service makes the folder with
+  "Change video folder..." leads). It never needs administrator rights: the service makes the folder with
   what its account may do. On a drive's top folder that is what any user may do. In the Videos folder
   of the person who installed Soccer-Cam, the installer (`--allow-new-folders`) adds one entry, for
   that folder alone: list names and make folders. The service then adds itself to the folder it made,
   as its owner. It can't open, change or delete anything else in Videos. Uninstalling takes the entry
   away. An automatic update runs as SYSTEM and doesn't know the person, so an existing install gets
   the entry when someone runs the installer.
+- **The person's games.** The person who installed Soccer-Cam can change and delete each game
+  folder and what is in it (`utils/game_files.py`), wherever it is, without administrator rights;
+  other accounts keep what they had. The service adds them as the owner of what it makes: to every
+  game when it starts, and to a new one within a minute. The installer does it for games a version
+  that ran as SYSTEM made, only in the data folder and recorded folders, through checked handles.
+  The folder around the games is left alone, because it also holds the sign-ins. So a file moved
+  into a game folder must be made where it inherits the right: use `game_files.scratch_folder`, not
+  `tempfile`, whose folders are closed to everyone else.
 - **What moves along.** The first start with another video folder takes over the sign-ins and what is
   known about each camera's recordings (`utils/storage_move.py`). Videos stay where they are.
 

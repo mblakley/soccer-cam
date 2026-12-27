@@ -4,6 +4,7 @@ Tests for NTFY Queue Processor.
 
 import asyncio
 import tempfile
+from pathlib import Path
 from unittest.mock import AsyncMock, Mock, patch
 
 import pytest
@@ -306,7 +307,7 @@ class TestNtfyProcessorBlocking:
         # Create a mock NTFY task whose execute succeeds
         mock_task = Mock()
         mock_task.execute = AsyncMock(return_value=True)
-        mock_task.group_dir = "/test/dir"
+        mock_task.group_dir = storage_path
         mock_task.metadata = {}
         mock_task.get_task_type.return_value = "game_start_time"
 
@@ -322,10 +323,10 @@ class TestNtfyProcessorBlocking:
         # Give process_item a chance to run and block
         await asyncio.sleep(0.05)
         assert not completed, "process_item should be blocked waiting for response"
-        assert "/test/dir" in processor._response_events
+        assert storage_path in processor._response_events
 
         # Simulate response by setting the event
-        processor._response_events["/test/dir"].set()
+        processor._response_events[storage_path].set()
 
         await asyncio.wait_for(task, timeout=2.0)
         assert completed, "process_item should have completed after event was set"
@@ -385,7 +386,7 @@ class TestNtfyProcessorBlocking:
 
         mock_task = Mock()
         mock_task.execute = AsyncMock(return_value=False)
-        mock_task.group_dir = "/test/dir"
+        mock_task.group_dir = storage_path
         mock_task.metadata = {}
         mock_task.get_task_type.return_value = "game_start_time"
 
@@ -393,7 +394,52 @@ class TestNtfyProcessorBlocking:
             await processor.process_item(mock_task)
 
         # No event should be registered
-        assert "/test/dir" not in processor._response_events
+        assert storage_path not in processor._response_events
+
+    @pytest.mark.asyncio
+    async def test_a_deleted_game_does_not_hold_up_the_next_ones(
+        self, mock_config, mock_ntfy_service, mock_match_info_service, storage_path
+    ):
+        """Nobody answers a question about a game they deleted or renamed."""
+        processor = NtfyProcessor(
+            storage_path=storage_path,
+            config=mock_config,
+            ntfy_service=mock_ntfy_service,
+            match_info_service=mock_match_info_service,
+        )
+        processor._response_poll_timeout = 0.01
+        game = Path(storage_path) / "2026.12.26-10.00.00"
+        game.mkdir()
+        question = Mock(group_dir=str(game), metadata={})
+        question.execute = AsyncMock(return_value=True)
+        question.get_task_type.return_value = "team_info"
+
+        asked = asyncio.create_task(processor.process_item(question))
+        await asyncio.sleep(0.05)
+        assert not asked.done()
+
+        game.rename(game.with_name("not a game"))
+        await asyncio.wait_for(asked, timeout=2.0)
+        mock_ntfy_service.clear_pending_task.assert_called_once_with(str(game))
+
+        # One still in the queue is not asked at all.
+        await processor.process_item(question)
+        question.execute.assert_awaited_once()
+
+    @pytest.mark.asyncio
+    async def test_an_unplugged_drive_keeps_the_question(
+        self, mock_config, mock_ntfy_service, mock_match_info_service, storage_path
+    ):
+        gone = Path(storage_path) / "drive"
+        processor = NtfyProcessor(
+            storage_path=str(gone),
+            config=mock_config,
+            ntfy_service=mock_ntfy_service,
+            match_info_service=mock_match_info_service,
+        )
+        question = Mock(group_dir=str(gone / "2026.12.26-10.00.00"))
+        assert not processor._game_is_gone(question)
+        mock_ntfy_service.clear_pending_task.assert_not_called()
 
     @pytest.mark.asyncio
     async def test_process_item_unblocks_on_shutdown(
@@ -412,7 +458,7 @@ class TestNtfyProcessorBlocking:
 
         mock_task = Mock()
         mock_task.execute = AsyncMock(return_value=True)
-        mock_task.group_dir = "/test/dir"
+        mock_task.group_dir = storage_path
         mock_task.metadata = {}
         mock_task.get_task_type.return_value = "game_start_time"
 
@@ -450,19 +496,19 @@ class TestNtfyProcessorBlocking:
 
         mock_task = Mock()
         mock_task.execute = AsyncMock(return_value=True)
-        mock_task.group_dir = "/test/dir"
+        mock_task.group_dir = storage_path
         mock_task.metadata = {}
         mock_task.get_task_type.return_value = "team_info"
 
         async def set_event_later():
             await asyncio.sleep(0.05)
-            processor._signal_response_event("/test/dir")
+            processor._signal_response_event(storage_path)
 
         asyncio.create_task(set_event_later())
         await processor.process_item(mock_task)
 
         # Event should be cleaned up
-        assert "/test/dir" not in processor._response_events
+        assert storage_path not in processor._response_events
 
     @pytest.mark.asyncio
     async def test_signal_response_event_no_registered_event(

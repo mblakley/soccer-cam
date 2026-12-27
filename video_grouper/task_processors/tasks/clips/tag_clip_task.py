@@ -2,10 +2,10 @@
 
 from dataclasses import asdict, dataclass
 from pathlib import Path
-from tempfile import TemporaryDirectory
 from typing import Any
 
 from video_grouper.utils.ffmpeg_utils import extract_clip
+from video_grouper.utils.game_files import scratch_folder
 
 from ...queue_type import QueueType
 from ..base_task import BaseTask
@@ -42,8 +42,8 @@ class TagClipTask(BaseTask):
             raise RuntimeError("the game's video changed or is gone")
         output = Path(self.output)
         output.parent.mkdir(exist_ok=True)
-        with TemporaryDirectory(dir=output.parent, prefix=".moment-") as scratch:
-            staged = Path(scratch) / "clip.mp4"
+        with scratch_folder(output.parent, ".moment-") as scratch:
+            staged = scratch / "clip.mp4"
             await extract_clip(
                 self.source,
                 self.start,

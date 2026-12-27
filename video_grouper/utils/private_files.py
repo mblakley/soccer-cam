@@ -170,14 +170,22 @@ def command() -> int:
             storage = load_config(config_path).storage.path or storage
     except Exception as exc:
         print(f"Could not read {config_path}: {exc}")
-    if sys.platform == "win32":
-        # An update runs without a desktop, and keeps the recorded person.
-        person = _desktop_user()
-        if person:
-            _record_user(person)
+    record_person(Path(storage))
     done = protect_saved_files(config_path, storage, installing=True)
     print("Saved passwords are private" if done else "No Windows user known yet")
     return 0
+
+
+def record_person(storage: Path) -> None:
+    """Record who is installing. An update runs without a desktop, and keeps the
+    person recorded before."""
+    if sys.platform != "win32":
+        return
+    person = _desktop_user()
+    if person is None and _recorded_user() is None:
+        person = _tray_user(storage) or _signed_in_user()
+    if person:
+        _record_user(person)
 
 
 # ---- Linux and Docker -------------------------------------------------------

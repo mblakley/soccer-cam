@@ -660,6 +660,220 @@ jobs:
         }
         $global:LASTEXITCODE = 0
 
+    # The last release, updated the way it updates itself: by SYSTEM, without a
+    # desktop. The person who installed it, without their administrator rights, can
+    # then change and delete the games in C:\ProgramData. Who may use the sign-ins
+    # stays as it was, and so does what another Windows account may do.
+    - name: Check that a person can change their own games
+      shell: pwsh
+      env:
+        GH_TOKEN: ${{ github.token }}
+      run: |
+        $ErrorActionPreference = "Stop"
+        $new = Join-Path $PWD "video_grouper\dist\SoccerCamSetup.exe"
+        $python = Join-Path $PWD ".venv\Scripts\python.exe"
+        $data = Join-Path $env:ProgramData "SoccerCam"
+        $storage = Join-Path $data "storage"
+        $token = Join-Path $storage "youtube\token.json"
+        $base = "http://127.0.0.1:8765"
+        $service = "NT SERVICE\SoccerCamService"
+        $ok = $false
+        function Wait-For($what, $seconds, $check) {
+          $deadline = (Get-Date).AddSeconds($seconds)
+          while ((Get-Date) -lt $deadline) {
+            try { $found = & $check; if ($found) { return $found } } catch { }
+            Start-Sleep -Seconds 2
+          }
+          throw "$what did not happen within ${seconds}s"
+        }
+        # An automatic update runs as SYSTEM, without a desktop; so does a task.
+        function Run-AsSystem($program, $arguments, $seconds) {
+          $action = New-ScheduledTaskAction -Execute $program -Argument $arguments
+          Register-ScheduledTask -TaskName "soccer-cam-check" -Action $action -User "SYSTEM" -RunLevel Highest -Force | Out-Null
+          Start-ScheduledTask "soccer-cam-check"
+          Start-Sleep -Seconds 1
+          $null = Wait-For "the end of $program" $seconds { (Get-ScheduledTask "soccer-cam-check").State -eq "Ready" }
+          $code = (Get-ScheduledTaskInfo "soccer-cam-check").LastTaskResult
+          Unregister-ScheduledTask "soccer-cam-check" -Confirm:$false
+          if ($code -ne 0) { throw "$program as SYSTEM ended with $code" }
+        }
+        # Makes files as SYSTEM, or as the account of the process given: what the
+        # service saves. Only SYSTEM may use the token of the service's process.
+        $make = Join-Path $env:RUNNER_TEMP "make_files.py"
+        @'
+        import sys
+        from pathlib import Path
+
+        import win32api
+        import win32con
+        import win32security
+
+        pid, files = int(sys.argv[1]), sys.argv[2:]
+        if pid:
+            process = win32api.OpenProcess(win32con.PROCESS_QUERY_INFORMATION, False, pid)
+            token = win32security.OpenProcessToken(
+                process, win32security.TOKEN_DUPLICATE | win32security.TOKEN_QUERY
+            )
+            win32security.ImpersonateLoggedOnUser(token)
+        for file in files:
+            Path(file).parent.mkdir(parents=True, exist_ok=True)
+            Path(file).write_text("{}")
+        '@ | Set-Content $make -Encoding utf8
+        function New-File($account, $files) {
+          $id = 0
+          if ($account -eq $service) { $id = (Get-CimInstance Win32_Service -Filter "Name='SoccerCamService'").ProcessId }
+          $quoted = ($files | ForEach-Object { '"' + $_ + '"' }) -join " "
+          Run-AsSystem $python "`"$make`" $id $quoted" 60
+          $owner = (Get-Acl $files[0]).Owner
+          Write-Host "$($files[0]) belongs to $owner"
+          if ($account -eq $service -and $owner -ne $service) { throw "not made by the service" }
+        }
+        function New-Game($account, $folder) { New-File $account @("$folder\combined.mp4", "$folder\clips\goal.mp4") }
+        # Tries everything a person does with a game in Explorer, and says what
+        # Windows let them: "person" is this account without administrator rights.
+        $try = Join-Path $env:RUNNER_TEMP "try_game.py"
+        @'
+        import os
+        import shutil
+        import sys
+        from pathlib import Path
+
+        import win32api
+        import win32con
+        import win32security
+
+        who, game, private = sys.argv[1], Path(sys.argv[2]), sys.argv[3:]
+        if who == "person":
+            mine = win32security.OpenProcessToken(
+                win32api.GetCurrentProcess(), win32security.TOKEN_ALL_ACCESS
+            )
+            admins = win32security.ConvertStringSidToSid("S-1-5-32-544")
+            # 1: no privileges; 4: an ordinary user's token.
+            token = win32security.CreateRestrictedToken(
+                mine, 1 | 4, [(admins, 0)], None, None
+            )
+        else:
+            token = win32security.LogonUser(
+                who, ".", os.environ["OTHER_PASSWORD"],
+                win32con.LOGON32_LOGON_INTERACTIVE, win32con.LOGON32_PROVIDER_DEFAULT,
+            )
+
+        def attempt(name, action):
+            try:
+                action()
+                print(f"{name}: yes")
+            except PermissionError:
+                print(f"{name}: no")
+
+        def change(path):
+            with open(path, "ab") as file:
+                file.write(b"x")
+
+        win32security.ImpersonateLoggedOnUser(token)
+        try:
+            Path(os.environ["SystemRoot"], "soccer-cam.txt").touch()
+            sys.exit("this account has administrator rights")
+        except PermissionError:
+            pass
+        video, renamed = game / "combined.mp4", game / "renamed.mp4"
+        attempt("open", video.read_bytes)
+        attempt("change", lambda: change(video))
+        attempt("rename", lambda: video.rename(renamed))
+        attempt("delete", (renamed if renamed.exists() else video).unlink)
+        attempt("rename folder", lambda: game.rename(game.with_name("My game " + game.name)))
+        moved = game.with_name("My game " + game.name)
+        attempt("delete folder", lambda: shutil.rmtree(moved if moved.exists() else game))
+        for path in private:
+            attempt("open private", Path(path).read_bytes)
+            attempt("change private", lambda path=path: change(path))
+            attempt("rename private", lambda path=path: os.rename(path, path + ".x"))
+        '@ | Set-Content $try -Encoding utf8
+        function Try-Game($who, $folder, $expected, $private = @()) {
+          $said = & $python $try $who $folder @private
+          if ($LASTEXITCODE -ne 0) { throw "could not try as ${who}: $said" }
+          $said = $said -join ", "
+          if ($said -ne $expected) { throw "$who in ${folder}: $said`nexpected: $expected`n$((icacls $folder) -join "`n")" }
+          Write-Host "ok: $who in ${folder}: $said"
+        }
+        $all = "open: yes, change: yes, rename: yes, delete: yes, rename folder: yes, delete folder: yes"
+        $look = "open: yes, change: no, rename: no, delete: no, rename folder: no, delete folder: no"
+        $closed = "open private: no, change private: no, rename private: no"
+        try {
+          if (Test-Path $data) { Remove-Item $data -Recurse -Force }
+          New-Item -ItemType Directory -Force -Path $data | Out-Null
+          uv run python -c "import sys, configparser; from pathlib import Path; from video_grouper.utils.config import create_default_config; p = Path(sys.argv[1]); create_default_config(p, sys.argv[2]); c = configparser.ConfigParser(); c.read(p, encoding='utf-8'); c['APP']['auto_update'] = 'false'; c.write(p.open('w', encoding='utf-8'))" (Join-Path $data "config.ini") $storage
+          if ($LASTEXITCODE -ne 0) { throw "could not write the config" }
+          gh release download v0.7.0 --pattern SoccerCamSetup.exe --dir (Join-Path $env:RUNNER_TEMP "v0.7.0")
+          if ($LASTEXITCODE -ne 0) { throw "could not download v0.7.0" }
+          $proc = Start-Process -FilePath (Join-Path $env:RUNNER_TEMP "v0.7.0\SoccerCamSetup.exe") -ArgumentList "/S" -PassThru
+          $null = $proc.Handle
+          if (-not $proc.WaitForExit(600000) -or $proc.ExitCode -ne 0) { throw "v0.7.0 was not installed" }
+          $null = Wait-For "the v0.7.0 dashboard" 180 { Invoke-WebRequest "$base/config" -TimeoutSec 5 }
+          $recorded = (Get-ItemProperty "HKLM:\Software\SoccerCam").WindowsUser
+          $me = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
+          Write-Host "recorded person: '$recorded', this account: $me"
+          if ($recorded -ne $me) { throw "the installer did not record this account" }
+
+          New-File $service @($token)
+          $null = Wait-For "a private sign-in" 150 { -not ((icacls $token) -match "BUILTIN\\Users") }
+          foreach ($n in 1..4) { New-Game $service "$storage\2026.12.0$n-10.00.00" }
+          # As every version before 0.6.1 made them.
+          New-Game "SYSTEM" "$storage\2026.11.01-10.00.00"
+          Try-Game "person" "$storage\2026.12.01-10.00.00" $look
+
+          $private = (Join-Path $data "config.ini"), $token
+          $lists = $private + @($data, $storage, (Split-Path $token), (Join-Path $storage "logs"))
+          $before = $lists | ForEach-Object { (Get-Acl $_).Sddl }
+          Run-AsSystem $new "/S" 600
+          $null = Wait-For "the new dashboard" 180 { Invoke-WebRequest "$base/config" -TimeoutSec 5 }
+          $after = $lists | ForEach-Object { (Get-Acl $_).Sddl }
+          Write-Host "after the update:`n$(($private | ForEach-Object { icacls $_ }) -join "`n")"
+
+          $env:OTHER_PASSWORD = "Aa1!" + [guid]::NewGuid().ToString("N").Substring(0, 10)
+          net user sc-other $env:OTHER_PASSWORD /add | Out-Null
+          if ($LASTEXITCODE -ne 0) { throw "could not make another account" }
+          Try-Game "sc-other" "$storage\2026.12.02-10.00.00" "$look, $closed, $closed" $private
+          Try-Game "person" "$storage\2026.12.02-10.00.00" $all
+          Try-Game "person" "$storage\2026.11.01-10.00.00" $all
+
+          # A new game, and a clip in it that the service makes afterwards.
+          $game = "$storage\2026.12.10-10.00.00"
+          New-Game $service $game
+          $null = Wait-For "the person's right to a new game" 150 { (icacls "$game\clips\goal.mp4") -match "\\$([regex]::Escape($env:USERNAME)):" }
+          New-File $service @("$game\clips\later.mp4")
+          Try-Game "sc-other" $game $look
+          Try-Game "person" $game $all
+
+          for ($i = 0; $i -lt $lists.Count; $i++) {
+            $now = (Get-Acl $lists[$i]).Sddl
+            if ($after[$i] -ne $before[$i] -or $now -ne $before[$i]) { throw "who may use $($lists[$i]) changed`n$($before[$i])`n$now" }
+          }
+          Write-Host "ok: who may use the settings, the sign-ins and the folders around them is as before"
+
+          # A folder in the person's own Videos, chosen in Settings.
+          $answer = Invoke-WebRequest "$base/config" -Method Post -Headers @{ Origin = $base } -Body @{ "STORAGE.path" = [Environment]::GetFolderPath("MyVideos") } -SkipHttpErrorCheck -MaximumRedirection 0 -ErrorAction SilentlyContinue -TimeoutSec 30
+          if ($answer.StatusCode -ne 303) { throw "Videos was not accepted: $($answer.StatusCode) $($answer.Content -replace '(?s)^.*(.{0,200}STORAGE\.path-problem.{0,300}).*$', '$1')" }
+          $own = Join-Path ([Environment]::GetFolderPath("MyVideos")) "Soccer-Cam"
+          $null = Wait-For "the new video folder" 240 { (Invoke-RestMethod "$base/api/video-folder" -TimeoutSec 5).folder -eq $own }
+          New-Game $service "$own\2026.12.11-10.00.00"
+          Try-Game "person" "$own\2026.12.11-10.00.00" $all
+          $ok = $true
+        } finally {
+          if (-not $ok) {
+            Get-ChildItem $storage -Recurse -Filter *.log -ErrorAction SilentlyContinue | ForEach-Object {
+              Write-Host "::group::$($_.FullName)"
+              Get-Content $_.FullName -Tail 200
+              Write-Host "::endgroup::"
+            }
+          }
+          net user sc-other /delete 2>&1 | Out-Null
+          $uninstall = "C:\Program Files\SoccerCam\uninstall.exe"
+          if (Test-Path $uninstall) {
+            Start-Process -FilePath $uninstall -ArgumentList "/S", "_?=C:\Program Files\SoccerCam" -Wait
+          }
+        }
+        $global:LASTEXITCODE = 0
+
     # Signed in again: the tests above can outlast the first sign-in's token.
     - name: Sign in to Azure again for signing
       if: env.SIGNING == 'true'

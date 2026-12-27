@@ -76,7 +76,9 @@ class TestTray:
 
     def _choose_the_menu_item(self, tray):
         (action,) = [
-            a for a in tray.contextMenu().actions() if a.text() == "Video folder..."
+            a
+            for a in tray.contextMenu().actions()
+            if a.text() == "Change video folder..."
         ]
         action.trigger()
 
@@ -90,6 +92,25 @@ class TestTray:
         save_config(config, config_path)
         self._choose_the_menu_item(tray)
         assert tray.opened == ["http://localhost:8765/setup/storage"]
+
+    def _open_the_games(self, tray, monkeypatch):
+        shown = []
+        monkeypatch.setattr("os.startfile", shown.append)
+        (action,) = [
+            a for a in tray.contextMenu().actions() if a.text() == "Open video folder"
+        ]
+        action.trigger()
+        return shown
+
+    def test_the_menu_shows_the_games_in_explorer(self, tray, tmp_path, monkeypatch):
+        (tmp_path / "old").mkdir()
+        assert self._open_the_games(tray, monkeypatch) == [str(tmp_path / "old")]
+        assert tray.opened == []
+
+    def test_a_folder_that_is_gone_leads_to_settings(self, tray, monkeypatch):
+        assert self._open_the_games(tray, monkeypatch) == []
+        tray.messageClicked.emit()
+        assert tray.opened == [FOLDERS]
 
     def test_the_notification_opens_them_too(self, tray):
         tray.on_video_folder_problem("Soccer-Cam can't save games in D:\\Games.")

@@ -292,6 +292,7 @@ Each clip starts 15 seconds before the tag and ends 15 seconds after it. They us
 follows the ball if it's ready, otherwise the full-field video. They're saved in the recording's `clips`
 folder, named by their time in the video, the tag and the player.
 
+- To find them, right-click the Soccer-Cam icon by the clock, choose **Open video folder**, and open the game's folder, then `clips`.
 - Clips that are already there aren't made again. To make one again, delete it from the folder first.
 - If Soccer-Cam restarts before you choose **Make clips**, open the file again. After that, it finishes on its own.
 - Soccer-Cam can't make clips from a game that isn't trimmed yet or whose videos are in your archive.
@@ -314,8 +315,9 @@ Soccer-cam has two components that run on your Windows PC:
 - Shows as an icon in your system tray (bottom-right of your screen)
 - Right-click to access:
   - **Open Dashboard** or **Configuration** -- see what Soccer-Cam is doing and change settings in your browser
+  - **Open video folder** -- see, rename or delete your games in File Explorer
+  - **Change video folder...** -- choose where videos are saved
   - **Restart Service** -- restart the background service
-  - **Video folder...** -- choose where videos are saved
   - **Pause Recording** -- pause or resume recording (Reolink cameras only)
   - **Install Update** -- shown when an update is ready to install
   - **Exit** -- close the tray app. The service keeps running, but AutoCam videos wait until you open it again
