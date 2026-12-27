@@ -231,6 +231,7 @@ instead (see Step 6).
 **TeamSnap, PlayMetrics or a calendar** fills in your team, the opponent and the location. It
 doesn't say where the game starts in the video, so choose **Process this game** to enter the
 kickoff time or leave it empty. With phone notifications on, you can answer on your phone instead.
+A game that is canceled or has no time yet in TeamSnap or PlayMetrics isn't used.
 
 **Team Tech Tools** doesn't need an answer from you: when phone notifications (NTFY) are off and the
 recording overlaps exactly one scheduled game, Soccer-Cam processes the whole recording as that game.

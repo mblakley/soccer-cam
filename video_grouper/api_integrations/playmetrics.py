@@ -740,14 +740,20 @@ class PlayMetricsAPI:
     def _parse_game_dict(
         self, game: dict, team_name_in_response: str, local_tz
     ) -> GameInfo | None:
+        """None for a game no recording can be matched to: canceled, or without a time yet."""
         start_str = (
             game.get("start_datetime") or game.get("start_date") or game.get("date")
         )
         end_str = game.get("end_datetime") or game.get("end_date")
-        if not start_str:
+        if not start_str or game.get("canceled_at"):
             return None
 
         start_time = self._parse_api_datetime(start_str, local_tz)
+        # PlayMetrics stores a time still to be set as midnight at the field.
+        zone = (game.get("field") or {}).get("timezone")
+        at_field = start_time.astimezone(pytz.timezone(zone) if zone else local_tz)
+        if (at_field.hour, at_field.minute) == (0, 0):
+            return None
         end_time = (
             self._parse_api_datetime(end_str, local_tz)
             if end_str
@@ -757,12 +763,7 @@ class PlayMetricsAPI:
         opponent = game.get("opponent_team_name", "Unknown Opponent")
         is_home = bool(game.get("is_home", False))
 
-        field_obj = game.get("field") or {}
-        location = (
-            field_obj.get("display_name", "")
-            or field_obj.get("facility_name", "")
-            or game.get("field_name", "")
-        )
+        location = self._location(game)
 
         game_team_name = game.get("team_name", "") or team_name_in_response
         title = game.get("title", "")
@@ -816,12 +817,7 @@ class PlayMetricsAPI:
             else start_time + timedelta(hours=1, minutes=30)
         )
 
-        field_obj = practice.get("field") or {}
-        location = (
-            field_obj.get("display_name", "")
-            or field_obj.get("facility_name", "")
-            or practice.get("field_name", "")
-        )
+        location = self._location(practice)
         title = practice.get("title") or f"{team_name_in_response} Practice"
 
         return GameInfo(
@@ -835,6 +831,18 @@ class PlayMetricsAPI:
             opponent=None,
             my_team_name=self.team_name or team_name_in_response,
         )
+
+    @staticmethod
+    def _location(event: dict) -> str:
+        """The field's name, else the typed place. "TBD" is no place."""
+        field_obj = event.get("field") or {}
+        location = (
+            field_obj.get("display_name")
+            or field_obj.get("facility_name")
+            or event.get("field_name")
+            or ""
+        ).strip()
+        return "" if location.upper() == "TBD" else location
 
     @staticmethod
     def _parse_api_datetime(dt_str: str, local_tz) -> datetime:
