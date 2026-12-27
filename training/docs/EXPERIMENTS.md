@@ -11,6 +11,35 @@ The verdict on `b-hare2s-prev-wary-field` (f215263a) was given before the disput
 - A disputed time over 8 s that only the confirming choice has, and that nobody has read, is named; it cannot count.
 - *Beside it, no part of the rule:* the marks at which it is right, and where the picture's left and right edges were at D5, D13 and L3 when the ball left, in the middle and when it was visible again, for both.
 
+## 2026-12-27 — Result: on the completed count the confirming choice passes its rule on live `b-hare2s-prev`: it takes away the 14.2 s on Fairport 05.30
+
+**The verdict of 11:59 AM (f215263a: it stays out) was given before the disputed times were settled.** This one, on the completed count, stands in its place. Rule 90782fcd, committed before. MacBook, b83572bd, live finds, the same positions for both. `-wary-field` is a late way. How many losses of 5 s or more, over 8 s, the longest: agreed, Mark's and the reader's together.
+
+| game | `b-hare2s-prev` | with the confirming choice | in the picture | right |
+|---|---|---|---|---|
+| Fairport 05.30 | 3, 1, 14.2 s | **2, 0, 7.5 s** | 269 -> 270 of 280 | 225 -> 219 |
+| Lakefront | 2, 1, 9.6 s | **3, 1, 9.6 s** | 492 -> 493 of 504 | 457 -> 451 |
+| Fairport 05.28 | 2, 1, 10.0 s or more | **2, 1, 10.0 s or more** | 90 -> 90 of 90 | 83 -> 82 |
+
+1. **It passes:** D5 goes from 14.2 to 6.1 s, no time over 8 s is added, and no game loses a mark in the picture.
+2. *"Adds none" is read as "none over 8 s",* as in every use of this rule. Read as "no counted time at all" it would fail: at D1 (Lakefront) it is away for 5.0 s where the plain way is not.
+3. *Close to the line:* on Fairport 05.30, frames 39520 to 39668, it is away for 7.5 s by Mark's answers, which are 1 s apart; the plain way for 6.5 s there.
+4. *Not settled for it:* its disputed times over 8 s all lie at places that were read or answered; the unreadable ones stay open for both. Its times of 5 to 8 s were not read.
+5. *The cost, no part of the rule:* right at 6, 6 and 1 fewer marks.
+
+**Where the picture was** (left to right edge in source px; the ball's x):
+
+| place | way | ball leaves | middle | visible again |
+|---|---|---|---|---|
+| D5 | `b-hare2s-prev` | 3419 to 5279, ball 5866 | 3317 to 5183 | 4043 to 5939 at the last place outside, ball 5925 |
+| | with the choice | 3213 to 6026, ball 5866 | 3520 to 6321 | 4042 to 6800, ball 5925 |
+| D13 | `b-hare2s-prev` | -208 to 2867, ball 3 | 434 to 3416 | 2706 to 4965, ball 20 |
+| | with the choice | 671 to 3391, ball 3 | 1138 to 3805 | 1183 to 3856, ball 20 |
+| L3 | `b-hare2s-prev` | -232 to 2812 | 2276 to 4030 | 2263 to 4043 when it is picked up, ball 545 |
+| | with the choice | -232 to 2812 | 2227 to 4085 | 2159 to 4149, ball 545 |
+
+"Hold where the ball left" is what is missing at L3 for both and at D13 for the plain way: the picture was at the right end, then went away before the ball came back. At D13 the confirming choice was not there when the ball left. At D5 the plain way was not there either.
+
 ## 2026-12-27 — Result: the disputed times settled as far as they can be read: live `b-hare2s-prev` has a loss over 8 s on each of the three games
 
 Rules ca556b3e and 96158690, each committed before it was judged. MacBook, live path, b83572bd. The measure is the one Mark changed after counts had been read. Of 13 disputed times over 8 s one was judged by Mark's own answers, 12 by a reader who knew neither the way nor our camera.
