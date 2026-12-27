@@ -2,6 +2,22 @@
 
 Each experiment has: hypothesis, method, result, conclusion. Failures are as valuable as successes.
 
+## 2026-12-26 — Planned: the times out of the picture judged by places a person set. Written before the file with the answers was opened
+
+A person was shown one picture a second through the moments of `stretches-1` and set the ball's place. 119 of the 202 pictures of Fairport 05.30 are answered: 90 with the ball seen, 11 with the ball hidden behind someone and its place given, 14 not visible, 4 with play stopped. The rest and Lakefront come later; the same table is made again then.
+
+**What is counted, for `b-hare1s-prev-keepc`, `b-hare3s-prev-keepc-2nd-twice`, `b-hare2s-prev-2nd`, `b-hare1s-prev-fill`, Detector B alone, and every remedy row once it is counted.**
+
+1. *In view or not.* At each picture with a place (seen or hidden) it is asked whether the place lies in what the way's camera shows at that very frame: the outline of the view that the marks are judged by (`name_way.view_edge`).
+2. *A run* is pictures in a row, one second apart, with the ball outside the view. A picture with the ball in view, a stopped play, an unanswered picture or a step of more than 1.5 s ends it. A picture "not visible" neither ends it nor adds to it; how many lie in each moment is printed.
+3. *Seconds of a run.* n pictures show the ball out for at least n - 1 s, and for less than n + 1. So **confirmed 5 s** is 6 or more in a row, **confirmed over 8 s** 10 or more. Exactly 5 in a row can be a time of a little over 5 s; such moments are named as "4 to 6 s" and not counted as confirmed.
+4. *A moment*, for each way: confirmed; "4 to 6 s"; "refuted or shorter"; or "not yet answered" if fewer than 6 of its pictures have a place, unless a run of 6 is there. A moment is the stretch of pictures that belong together in the list; it is made of the times of up to four ways.
+5. *For each way:* confirmed moments of 5 s and of over 8 s and the longest, beside the stand-in's count over the same moments, that is the way's own times of 5 s or more that touch one of them.
+6. *The stand-in's labels.* Each of those times of a way is set against the person's answer for that way in that moment: how many times "both references agree" were confirmed, and how many "disputed" ones, with those refuted and those not yet answered.
+7. *Diagnosis, no mark of the goal:* at the pictures with a place, how far the way's path is from it in widths of the ball: within 1, 1 to 3, 3 to 10, over 10, no position.
+
+**Limits, said beforehand.** The pictures were chosen where one of four ways was thought to be lost. They are harder than the marks in play and are not pooled with them, and no share of them is a share of the game. A real loss outside the list is not seen, of these four ways or, more so, of a row made later: a new row can only be shown to lose the ball less in these moments, not that it does not lose it elsewhere. The answers do not enter the labels of the games and shape no way. Names are not given by this table.
+
 ## 2026-12-26 — Planned: a weak find must be confirmed before the path takes it up (`-wary`), and before the kept place moves to it (`-wary-kept`), on `b-hare1s-prev-keepc`. Written before a count of either
 
 **Known beforehand.** Both ways were made after the times out of the picture on these two games had been read one by one. In those times the path is mostly on something else (145 of 210 s) and less often without a place (65 s); in six of them the wrong finds score 0.14 to 0.25, in two 0.5 and more, which neither way touches. The strong path is not the truth: two disputed times are contradicted by human marks. Fairport 05.28 and the unseen game are the test. Late rows: they can be a declared second, not the name. The new numbers are 0.3, "two of the next three", the break of 1 s, and three looks of waiting. They were set before a count, but 0.3 with the scores of those wrong finds known: it lies just above them. So Fairport 05.30 and Lakefront cannot confirm these ways, only show whether they do what they were made for.
