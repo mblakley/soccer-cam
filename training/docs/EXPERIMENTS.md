@@ -2,6 +2,17 @@
 
 Each experiment has: hypothesis, method, result, conclusion. Failures are as valuable as successes.
 
+## 2026-12-26 — Planned: what every table prints from this evening on: the times the ball is out of the camera's picture, checked against a second reference, near and far, and "right player". Reporting only; it names nothing. Written after both games were read, before the second reference was counted
+
+Mark's goal for the film: at most 4 moments a game in which the ball is lost for 5 s, and none over 8 s. The loss that counts is the ball out of the camera's picture, not the path's distance from the reference.
+
+1. *Times out of view.* Over all looks of the halves at which the strong path has a place: the stretches in which that place lies outside the way's camera view for 5 s or more, how many of them are over 8 s, and the longest. Seconds are looks times the 8 frames between two looks, for the longest too (it was from first to last look until now). Half-time ends a stretch. The strong path stands in for the ball and is not the ball, so the same is printed for the camera of `b` and for the strong path's own.
+2. *A second reference checks each stretch.* It is a reference model's finds on the same recordings, about 17 a look. Its surest find lies with the strong path at only 42 to 56% of the looks, so it is no path. For each stretch: the share of its looks at which any of its finds lies within 60 px of the strong path's place. At one half or more the stretch is "both references agree", below it "disputed". The one half was set before any such count. A look at which the second reference was not run is not agreement. Printed for each way and game: the stretches, how many of each kind, how many over 8 s in each, and the longest of each.
+3. *The list for the eyes.* For the name, the challenger, `b-hare1s-prev-keepc` and `b-hare1s-prev-fill`, every stretch with its frames, its seconds, its kind, and where the strong path's place and the camera were. Short clips are cut from the way's own camera. The stand-in finds the candidates; eyes decide, first on the disputed ones, then on the longest both agree on.
+4. *Near and far.* Within 3 widths is printed for near and far marks. The lines to read it against are 85% near and 70% far, drawn after these tables had been seen.
+5. *"Right player".* At the marks in play whose ball is at a player (inside a box widened by one ball width, at the nearest frame with boxes within 4 frames; of several boxes the one whose bottom centre is nearest), the way's position is at that same player by the same test. No position is not right. It has no line yet. As a check of the program, it gives the counts known before: `b` 87 of 111 and 165 of 193, the strong path 89 and 176.
+6. The stretches away from the reference by 60 px stay in the table, at its right end. They are no longer the loss that is judged.
+
 ## 2026-12-26 — Result, both games: a pointer's empty looks filled from the Hare alone (`-fill`). `b-hare1s-prev-fill` reaches the picture target on both games, 268 of 280 and 495 of 504, and is out by 0.04 h. More marks are right, and more time goes to a wrong object
 
 MacBook, paths at 322a621b, naming and camera columns at 2cad4d6e. The row was added after Fairport 05.30 had been read; filled ways cannot be named. The pointers without filling came out as in their own tables. For the camera a filled place counts as good as a find. All ways were shaped on these two games. The first number is Fairport 05.30 (280 marks, 266 needed), the second Lakefront 06.07 (504, 479 needed).
