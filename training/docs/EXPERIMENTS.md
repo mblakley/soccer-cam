@@ -2,6 +2,42 @@
 
 Each experiment has: hypothesis, method, result, conclusion. Failures are as valuable as successes.
 
+## 2026-12-26 — Result, both games: a pointer's empty looks filled from the Hare alone (`-fill`). `b-hare1s-prev-fill` reaches the picture target on both games, 268 of 280 and 495 of 504, and is out by 0.04 h. More marks are right, and more time goes to a wrong object
+
+MacBook, paths at 322a621b, naming and camera columns at 2cad4d6e. The row was added after Fairport 05.30 had been read; filled ways cannot be named. The pointers without filling came out as in their own tables. For the camera a filled place counts as good as a find. All ways were shaped on these two games. The first number is Fairport 05.30 (280 marks, 266 needed), the second Lakefront 06.07 (504, 479 needed).
+
+| way | in the picture | right | within 3 widths | wrong object | most marks in a row out of the picture (s) | strong place out of view, s | stretches of 5 s or more away | longest off the strong path, s | hours |
+|---|---|---|---|---|---|---|---|---|---|
+| `b-hare1s-prev` | 263, 488 | 215, 438 | 188, 355 | 9.5%, 1.6% | 5 (2.0), 6 (1.4) | 174, 197 | 45, 42 | 7.7, 37.7 | 7.5, 7.71 |
+| `b-hare1s-prev-fill` | 268, 495 | 235, 468 | 194, 369 | 14.8%, 3.1% | 2 (1.4), 6 (1.4) | 217, 178 | 37, 33 | 13.0, 37.7 | 7.79, 8.04 |
+| `b-hare2s-prev` | 269, 491 | 227, 451 | 194, 365 | 4.6%, 1.4% | 2 (1.4), 7 (28.0) | 170, 191 | 37, 31 | 5.7, 37.7 | 7.96, 8.21 |
+| `b-hare2s-prev-fill` | 266, 494 | 242, 468 | 199, 372 | 11.8%, 3.0% | 4 (4.1), 7 (28.0) | 197, 168 | 28, 24 | 13.0, 37.7 | 8.30, 8.6 |
+| `b-hare3s-prev` | 272, 497 | 227, 453 | 197, 367 | 2.2%, 1.1% | 2 (1.4), 2 (0.4) | 160, 152 | 32, 23 | 6.9, 37.7 | 8.42, 8.7 |
+| `b-hare3s-prev-fill` | 271, 494 | 241, 464 | 200, 372 | 9.1%, 3.8% | 2 (1.4), 7 (28.0) | 173, 158 | 28, 21 | 13.0, 37.7 | 8.8, 9.0 |
+
+Paired differences, filled against not filled, with 95% intervals:
+
+| way | in the picture | right | within 3 widths |
+|---|---|---|---|
+| `b-hare1s-prev` | +5 (-5 to +14), +7 (-1 to +17) | +20 (+8 to +31), +30 (+17 to +44) | +6 (+2 to +11), +14 (+5 to +25) |
+| `b-hare2s-prev` | -3 (-13 to +4), +3 (-2 to +8) | +15 (+6 to +23), +17 (+10 to +26) | +5 (+1 to +11), +7 (+2 to +15) |
+| `b-hare3s-prev` | -1 (-7 to +4), -3 (-20 to +6) | +14 (+4 to +23), +11 (+4 to +20) | +3 (0 to +8), +5 (0 to +13) |
+
+Distance from the path to the mark, in ball widths: within 1 / 1 to 3 / 3 to 10 / over 10 / no position; median.
+
+| way | Fairport 05.30 | Lakefront 06.07 |
+|---|---|---|
+| `b-hare1s-prev` | 158 / 30 / 18 / 25 / 49; 0.27 (2.4 px) | 283 / 72 / 53 / 46 / 50; 0.42 (3.6 px) |
+| `b-hare1s-prev-fill` | 163 / 31 / 25 / 59 / 2; 0.40 (3.6 px) | 292 / 77 / 57 / 77 / 1; 0.55 (4.3 px) |
+| `b-hare2s-prev-fill` | 169 / 30 / 25 / 54 / 2; 0.37 (2.9 px) | 293 / 79 / 54 / 76 / 2; 0.51 (4.2 px) |
+| `b-hare3s-prev-fill` | 169 / 31 / 24 / 54 / 2; 0.37 (3.0 px) | 293 / 79 / 54 / 76 / 2; 0.49 (4.2 px) |
+
+1. No filled way is under 8.00 hours on both games, so there is no "second, with filling". The name stays `b-hare3s-prev-keepc-2nd-twice`.
+2. In the picture, the measure that decides, every interval includes zero. Filling is not shown to help the film. For one tile the change is upwards on both games, for three tiles it is downwards on both.
+3. Right, within 3 widths and stretches cannot get worse by the way the row is made, so their gains prove nothing by themselves.
+4. The price is what the rule expected: the time on a wrong object rises by 5 to 7 points on Fairport 05.30 and by 1.5 to 3 on Lakefront, and the longest hold off the strong path on Fairport 05.30 goes from 6 to 8 s to 13 s.
+5. Two ways now have the picture on both games just over the limit: `b-hare1s-prev-fill` by 0.04 h and `b-hare1s-prev-keepc` by 0.10 h. The timed hours decide on which side they are.
+
 ## 2026-12-26 — Planned: the fastest way that reaches the picture target, without a search for players (`b-hare1s-prev-keepc-noplayers`). Written after both games were read, before either count
 
 `b-hare1s-prev-keepc` has the ball in the picture at 268 of 280 and 498 of 504 marks and is out by 0.10 h (entry below). The search for players is reckoned at 0.80 h, so without it the way would take about 7.1 and 7.3 h. The same is counted for `b-hare2s-prev`, whose other paths are made anyway.
