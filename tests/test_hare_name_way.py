@@ -47,6 +47,36 @@ def rows(*games):
     return {f"g{n}": dict(zip(keys, g, strict=True)) | {"marks": m} for n, (m, g) in enumerate(zip((280, 504), games, strict=True))}  # fmt: skip
 
 
+def test_a_place_is_at_the_player_whose_feet_are_nearest():
+    boxes = [[100, 100, 200, 300], [150, 100, 260, 310]]
+    assert name_way.at_player((160, 290), boxes, 10) == 0
+    assert name_way.at_player((200, 290), boxes, 10) == 1
+    assert name_way.at_player((90, 290), boxes, 10) == 0
+    assert name_way.at_player((89, 290), boxes, 10) is None
+    assert name_way.at_player((160, 320), boxes, 10) == 1  # below the first
+
+
+def test_a_time_away_is_five_seconds_and_too_long_is_over_eight():
+    strong, camera = dict.fromkeys(LOOKS, BALL), dict.fromkeys(LOOKS, (500.0, 800.0, 45.0))  # fmt: skip
+    parts = [{"seg": "a", "global_offset": 0}, {"seg": "b", "global_offset": 400}]
+    # at 20 frames a second a look is 0.4 s
+    dark = [LOOKS[:12], LOOKS[20:33], LOOKS[45:65], LOOKS[100:121]]
+    got = name_way.times_away(dark, 8, 20.0, strong, camera, parts)
+    assert [r["seconds"] for r in got] == [5.2, 8.0, 8.4]
+    assert [r["seconds"] > name_way.FAR_TOO_LONG_S for r in got] == [False, False, True]
+    assert [p["segment"] for p in got[1]["places"]] == ["a", "b", "b"]
+    assert got[1]["places"][2]["frame in segment"] == 64 * 8 - 400
+    assert "kind" not in got[0]
+    assert name_way.told(got) == "3, 1, 8.4 s | - | -"
+    # half the looks of the second stretch have a find 60 px away, fewer of the third; a look without finds is no agreement
+    near, off = [BALL[0] + 60, BALL[1], 0.1], [BALL[0] + 61, BALL[1], 0.9]
+    second = dict.fromkeys(LOOKS[45:55], [off, near]) | dict.fromkeys(LOOKS[100:110], [near])  # fmt: skip
+    got = name_way.times_away(dark, 8, 20.0, strong, camera, parts, second)
+    assert [r["kind"] for r in got] == ["disputed", "both references agree", "disputed"]
+    assert [r["looks where the references agree"] for r in got] == [0.0, 0.5, 0.476]
+    assert name_way.told(got) == "3, 1, 8.4 s | 1, 0, 8.0 s | 2, 1, 8.4 s"
+
+
 def test_ninety_five_percent_is_a_count():
     assert (name_way.needed(280), name_way.needed(504)) == (266, 479)
 
@@ -173,8 +203,8 @@ def test_a_finished_game_is_read_printed_and_written(tmp_path, monkeypatch, caps
         (work / "out" / way / "cpu-receipt.json").write_text(json.dumps(receipt))
     (work / "tiles-all.csv").write_text("way,hours_every_8\nb,30.4\nb-hare1-prev,7.4\n")
     (work / "rows" / "outline.json").write_text(json.dumps(outline))
-    head = "frame,at_s,in_play,ball_x,ball_y,b_x,b_y,b_state,b_in_picture,b-hare1-prev_x,b-hare1-prev_y,b-hare1-prev_state,b-hare1-prev_in_picture\n"  # fmt: skip
-    lines = "88,4.4,1,1000,900,1000,900,right,1,3000,900,wrong,0\n208,10.4,1,1000,900,1001,900,right,1,,,,0\n300,15,0,1,1,1,1,right,1,1,1,right,1\n"  # fmt: skip
+    head = "frame,at_s,side,in_play,ball_x,ball_y,b_x,b_y,b_state,b_in_picture,b-hare1-prev_x,b-hare1-prev_y,b-hare1-prev_state,b-hare1-prev_in_picture,release_x,release_y,release_state,release_in_picture\n"  # fmt: skip
+    lines = "88,4.4,near,1,1000,900,1000,900,right,1,3000,900,wrong,0,1000,900,right,1\n208,10.4,far,1,1000,900,1001,900,right,1,,,,0,1000,900,right,1\n300,15,far,0,1,1,1,1,right,1,1,1,right,1,1,1,right,1\n"  # fmt: skip
     (work / "rows" / "marks.csv").write_text(head + lines)
     doc = {
         "segments": [{"seg": "a", "global_offset": 0}],
@@ -186,11 +216,11 @@ def test_a_finished_game_is_read_printed_and_written(tmp_path, monkeypatch, caps
         path = np.full((1600, 2), BALL)
         if folder.name == "b-hare1-prev":
             path[80:240] = np.nan
-        camera = "off" if folder.name == "b-hare1-prev" else "on"
+        camera = [[t, 1.0 if folder.name == "b-hare1-prev" else 0.0, 45.0] for t in range(1600)]  # fmt: skip
         return {"path": path, "source": "g", "fps": 20.0, "camera": camera, "polygon": [], "size": (7680, 2160)}  # fmt: skip
 
     def shown(view, camera, places):
-        return {t: not (camera == "off" and 80 <= t < 400) for t in places}
+        return {t: not (camera[t][1] and 80 <= t < 400) for t in places}
 
     monkeypatch.setattr(game_table, "load", load)
     monkeypatch.setattr(name_way, "shown", shown)
@@ -198,7 +228,12 @@ def test_a_finished_game_is_read_printed_and_written(tmp_path, monkeypatch, caps
     monkeypatch.setattr(scoreboard, "widths_at", lambda at, *_: np.full(len(at), 20.0))
     monkeypatch.setattr(two_stage_finds, "strong_places", lambda *a: STRONG)
     game = [work, work, tmp_path / "game.json"]
-    args = ["--game", "one", *game, "--game", "two", *game, "--out", tmp_path / "n.json"]  # fmt: skip
+    args = ["--game", "one", *game, "--game", "two", *game, "--out", tmp_path / "n.json", "--stretches", tmp_path / "s.json", "b-hare1-prev"]  # fmt: skip
+    boxes = {str(t): [[980, 800, 1020, 905], [2980, 800, 3020, 905]] for t in range(0, 1600, 4)}  # fmt: skip
+    (tmp_path / "p.json").write_text(json.dumps({"frames": {}, "people": boxes}))
+    args += ["--players", "one", tmp_path / "p.json", "--players", "two", tmp_path / "p.json"]  # fmt: skip
+    (tmp_path / "ref.jsonl").write_text("".join(json.dumps({"seg": "a", "f": t, "x": 1010.0, "y": 900.0, "conf": 0.3}) + "\n" for t in LOOKS))  # fmt: skip
+    args += ["--reference", "one", tmp_path / "ref.jsonl", "--reference", "two", tmp_path / "ref.jsonl"]  # fmt: skip
     name_way.main([str(a) for a in args])
     got = json.loads((tmp_path / "n.json").read_text())
     row = got["games"]["one"]["b-hare1-prev"]
@@ -208,10 +243,23 @@ def test_a_finished_game_is_read_printed_and_written(tmp_path, monkeypatch, caps
     assert row["seconds in losses without a position"] == 8.0
     assert row["seconds in losses far off"] == 0.0 and 7.35 < row["hours"] < 7.45
     # both marks are out of the picture, 6 s apart, and the strong place for 40 looks of 8 frames
+    assert got["games"]["one"]["b"]["within 3 widths by side"] == {"near": [1, 1], "far": [1, 1]}  # fmt: skip
+    assert row["within 3 widths by side"] == {"near": [0, 1], "far": [0, 1]}
+    # a player at both balls; the path that is elsewhere, or nowhere, is not at that player
+    assert got["games"]["one"]["b"]["right player"] == {"near": [1, 1], "far": [1, 1]}
+    assert row["right player"] == {"near": [0, 1], "far": [0, 1]}
     assert row["in the picture"] == 0 and row["marks in a row out of the picture"] == 2
     assert row["marks in a row out of the picture, seconds"] == 6.0
     assert row["seconds the strong place is out of view"] == 16.0
-    assert row["longest the strong place is out of view, seconds"] == 15.6
+    assert row["longest the strong place is out of view, seconds"] == 16.0
+    assert (row["times out of view"], row["times out of view, too long"]) == (1, 1)
+    away = json.loads((tmp_path / "s.json").read_text())["two"]["b-hare1-prev"]
+    assert (away[0]["first"], away[0]["last"], away[0]["seconds"]) == (80, 392, 16.0)
+    assert away[0]["kind"] == "both references agree"
+    assert away[0]["places"][0] == {"frame": 80, "segment": "a", "frame in segment": 80, "strong path": [1000.0, 900.0], "camera": [80.0, 1.0, 45.0]}  # fmt: skip
+    # the strong path's own camera is printed beside them, and is not a way
+    assert got["games"]["one"]["release"]["hours"] is None
+    assert "release" not in got["name"]["order"]
     assert got["games"]["two"]["b"]["within 3 widths"] == 2
     assert (got["name"]["named"], got["name"]["step"]) == ("b-hare1-prev", 4)
     assert got["name"]["by the rule of 3 widths"] == "b-hare1-prev"
@@ -233,7 +281,8 @@ def test_a_second_count_of_a_game_adds_its_ways_and_must_agree(monkeypatch, caps
         "hours": 5.0, "in the picture": 1, "marks": 1, "close": 1.0, "losses": 0, "within 3 widths": 1, "longest loss, seconds": 0.0,
         "seconds in losses without a position": 0.0, "seconds in losses far off": 0.0, "marks in a row out of the picture": 0,
         "marks in a row out of the picture, seconds": 0.0, "seconds the strong place is out of view": 0.0,
-        "longest the strong place is out of view, seconds": 0.0,
+        "longest the strong place is out of view, seconds": 0.0, "times out of view": 0, "times out of view, too long": 0, "out of view": [],
+        "within 3 widths by side": {"near": [1, 1], "far": [0, 0]}, "right player": {"near": [0, 0], "far": [0, 0]},
     }  # fmt: skip
     counts = {
         "first": {"b": row, "a": row},
@@ -241,7 +290,7 @@ def test_a_second_count_of_a_game_adds_its_ways_and_must_agree(monkeypatch, caps
         "other": {"b": row | {"hours": 6.0}},
     }
 
-    def read(work, part, game_json):
+    def read(work, part, game_json, players, reference):
         rows = counts[work.name]
         return rows, [{"frame": "8", "at_s": "1"} | {f"{w}_in_picture": "1" for w in rows}]  # fmt: skip
 

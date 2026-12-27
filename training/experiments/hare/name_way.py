@@ -15,7 +15,17 @@ A **loss**, in the tables "a stretch of 5 s or more away from the reference", is
 (``strong_path.apart``). Only looks of the halves at which the strong path has a place count; one without is passed over: it neither
 counts nor ends the stretch. A look at which the way is with the strong path ends it, and so does half-time.
 
-The strong path's place outside the camera's view is a stand-in for the ball out of the picture: the strong path is not the ball.
+Reported since the evening of that day, and naming nothing: the times the ball is out of the camera's picture for ``AWAY_S`` or more, the
+goal being at most ``TIMES`` a game and none over ``FAR_TOO_LONG_S``. The strong path's place outside the camera's view stands in for the
+ball: the strong path is not the ball, so its own camera ("release") and that of ``b`` are printed too. The seconds of a stretch are its
+looks times the frames between two looks. ``--stretches`` writes them down one by one, to be looked at in the film.
+
+With ``--reference`` (a reference model's finds) each of these times is "both references agree" if at ``AGREE`` of its looks or more one of its
+finds lies within ``AGREE_PX`` of the strong path's place, otherwise "disputed".
+
+With ``--players`` (the files with Detector B's boxes of players) also "right player": of the marks in play whose ball is at a player, at how
+many the way's position is at the same one (``at_player``). A way without a position is not. Within 3 widths is printed near and far too,
+to be read against ``NEAR_FAR``, lines drawn after these tables were seen.
 
 Usage: python -m training.experiments.hare.name_way --game NAME WAYS ROUND GAME_JSON [--game ...] [--out FILE]
 
@@ -26,6 +36,7 @@ WAYS is the folder of ``count_ways``, ROUND the folder in it with the tables (WA
 import argparse
 import csv
 import json
+import math
 from pathlib import Path
 
 from training.experiments.hare.strong_path import apart
@@ -34,6 +45,12 @@ from training.experiments.hare.two_stage_finds import FILL, FOURTH, LOST, NO_PLA
 LOSS_LOOKS = 13  # 5 s at every 8th frame
 TOO_LONG_H, CLOSE, LOSSES = 8.0, 0.85, 4
 LEVEL_H = 0.05
+AWAY_S, FAR_TOO_LONG_S, TIMES = 5.0, 8.0, 4
+STRONG = "release"
+AGREE, AGREE_PX = 0.5, 60.0
+KINDS = "both references agree", "disputed"
+NEAR_FAR = {"near": 0.85, "far": 0.70}
+BOX_FRAMES = 4  # a mark is judged against the boxes of a frame this near
 ADDED = {"b-hare2s-prev-keepc", "b-hare1s-prev-keepc-2nd", "b-hare2s-prev-keepc-2nd", "b-hare-mix0-2nd"}  # fmt: skip
 
 
@@ -105,6 +122,84 @@ def shown(view, camera, places: dict) -> dict[int, bool]:
         t: cv2.pointPolygonTest(view_edge(view, camera[t]), (float(xy[0]), float(xy[1])), False) >= 0
         for t, xy in places.items()
     }  # fmt: skip
+
+
+def at_player(place, boxes, wide: float) -> int | None:
+    """Which box the place is at: inside it, widened by ``wide`` on every side; of several the one with the nearest middle of the feet."""
+    x, y = place
+    inside = [
+        (math.dist((x, y), ((b[0] + b[2]) / 2, b[3])), n)
+        for n, b in enumerate(boxes)
+        if b[0] - wide <= x <= b[2] + wide and b[1] - wide <= y <= b[3] + wide
+    ]
+    return min(inside)[1] if inside else None
+
+
+def at_the_ball(marks: list[dict], outline: dict, people: dict[int, list]) -> list[tuple]:  # fmt: skip
+    """(mark, boxes, which) for the marks whose ball is at a player."""
+    from training.experiments.hare.scoreboard import widths_at  # noqa: PLC0415
+
+    balls = [(float(r["ball_x"]), float(r["ball_y"])) for r in marks]
+    wide = widths_at(balls, outline["polygon"], outline["picture"]).tolist()
+    out = []
+    for r, ball, w in zip(marks, balls, wide, strict=True):
+        t = min(people, key=lambda f: abs(f - int(r["frame"])))
+        if abs(t - int(r["frame"])) > BOX_FRAMES:
+            continue
+        who = at_player(ball, people[t], w)
+        if who is not None:
+            out.append((r, people[t], who))
+    return out
+
+
+def same_player(way: str, held: list[tuple], outline: dict) -> dict[str, int]:
+    """Of ``at_the_ball``'s marks, near and far, how many have the way's position at the same player, by the same test."""
+    from training.experiments.hare.scoreboard import widths_at  # noqa: PLC0415
+
+    out = {"near": 0, "far": 0}
+    for r, boxes, who in held:
+        if r[f"{way}_x"]:
+            at = float(r[f"{way}_x"]), float(r[f"{way}_y"])
+            wide = float(widths_at([at], outline["polygon"], outline["picture"])[0])
+            out[r["side"]] += at_player(at, boxes, wide) == who
+    return out
+
+
+def times_away(dark: list[list[int]], step: int, fps: float, strong: dict, camera, segments: list[dict], second: dict | None = None) -> list[dict]:  # fmt: skip
+    """The runs of ``dark`` of ``AWAY_S`` or more, each with its frames, its seconds, and where the strong path's place and the middle of the
+    camera (and its width in degrees) were at its first, middle and last look. ``second``: {look: the second reference's finds}."""
+
+    def agree(t: int) -> bool:
+        return any(math.dist(f[:2], strong[t]) <= AGREE_PX for f in (second or {}).get(t, ()))  # fmt: skip
+
+    def at(t: int) -> dict:
+        s = max((s for s in segments if s["global_offset"] <= t), key=lambda s: s["global_offset"])  # fmt: skip
+        return {
+            "frame": t, "segment": s["seg"], "frame in segment": t - s["global_offset"],
+            "strong path": [round(float(v), 1) for v in strong[t]], "camera": [round(float(v), 1) for v in camera[t]],
+        }  # fmt: skip
+
+    return [
+        {
+            "first": r[0], "last": r[-1], "seconds": round(float(len(r) * step / fps), 1), "begins at second": round(r[0] / fps, 1),
+            "places": [at(t) for t in (r[0], r[len(r) // 2], r[-1])],
+        } | ({} if second is None else {
+            "looks where the references agree": round(sum(map(agree, r)) / len(r), 3),
+            "kind": "both references agree" if sum(map(agree, r)) >= AGREE * len(r) else "disputed",
+        })
+        for r in dark if len(r) * step / fps >= AWAY_S
+    ]  # fmt: skip
+
+
+def told(away: list[dict]) -> str:
+    """Three cells: how many times, how many too long, and the longest; of all, of those both references agree on, of the disputed."""
+
+    def cell(those: list[dict]) -> str:
+        longest = max((r["seconds"] for r in those), default=0.0)
+        return f"{len(those)}, {sum(r['seconds'] > FAR_TOO_LONG_S for r in those)}, {longest} s"  # fmt: skip
+
+    known = all("kind" in r for r in away)
+    return " | ".join([cell(away), *(cell([r for r in away if r["kind"] == k]) if known else "-" for k in KINDS)])  # fmt: skip
 
 
 def name(ways: dict[str, dict[str, dict]]) -> dict:
@@ -192,11 +287,15 @@ def halves(game_json: Path) -> list[tuple[int, int]]:
     return [(at[p["start"][0]] + p["start"][1], at[p["end"][0]] + p["end"][1]) for p in play]  # fmt: skip
 
 
-def read(work: Path, part: Path, game_json: Path) -> tuple[dict[str, dict], list[dict]]:  # fmt: skip
+def read(work: Path, part: Path, game_json: Path, players=(), reference=None) -> tuple[dict[str, dict], list[dict]]:  # fmt: skip
     """{way: its row} of one game, from the finished tables of ``count_ways``, and the rows of its marks in play."""
     import numpy as np  # noqa: PLC0415
 
     from training.cli.cohort_measure import RenderedView  # noqa: PLC0415
+    from training.experiments.hare.clip_path import (  # noqa: PLC0415
+        join,
+        reference_finds,
+    )
     from training.experiments.hare.game_table import load  # noqa: PLC0415
     from training.experiments.hare.two_stage_finds import (  # noqa: PLC0415  # fmt: skip
         passes_of,
@@ -215,11 +314,17 @@ def read(work: Path, part: Path, game_json: Path) -> tuple[dict[str, dict], list
         raise SystemExit(f"refused: the table has other hours for {', '.join(other)}")
     with (part / "rows" / "marks.csv").open(newline="") as f:
         marks = [r for r in csv.DictReader(f) if r["in_play"] == "1"]
-    within_widths(marks, json.loads((part / "rows" / "outline.json").read_bytes()))
+    outline = json.loads((part / "rows" / "outline.json").read_bytes())
+    within_widths(marks, outline)
+    sides = {s: [r for r in marks if r["side"] == s] for s in NEAR_FAR}
+    held = at_the_ball(marks, outline, join([Path(p) for p in players])[1]) if players else []  # fmt: skip
     play = halves(game_json)
+    segments = json.loads(game_json.read_bytes())["segments"]
+    if f"{STRONG}_in_picture" in marks[0]:
+        hours[STRONG] = None
     asked = json.loads((work / "out" / "b" / "looks.json").read_bytes())["frames"]
     looks = sorted(map(int, asked))
-    strong, view, out = None, None, {}
+    strong, view, second, out = None, None, None, {}
     ball = {int(r["frame"]): (float(r["ball_x"]), float(r["ball_y"])) for r in marks}  # fmt: skip
     step = min(np.diff(looks))
     for way, h in hours.items():
@@ -228,6 +333,7 @@ def read(work: Path, part: Path, game_json: Path) -> tuple[dict[str, dict], list
             strong = strong_places(work / "out" / "release", path["source"], looks)
             here = {t: xy for t, xy in strong.items() if any(p <= t < q for p, q in play)}  # fmt: skip
             view = RenderedView(path["polygon"], *path["size"])
+            second = reference_finds(reference, game_json.parent, here) if reference else None  # fmt: skip
         at = path["path"]
         places = {t: tuple(at[t]) for t in looks if not np.isnan(at[t][0])}
         lost = losses(places, strong, looks, play)
@@ -238,7 +344,7 @@ def read(work: Path, part: Path, game_json: Path) -> tuple[dict[str, dict], list
             raise SystemExit(f"refused: {way} has {differ} marks on the other side of the picture's edge than its table")  # fmt: skip
         out_of_it = {t: not v for t, v in shown(view, path["camera"], here).items()}
         dark = runs(out_of_it, play)
-        darkest = max(dark, key=len, default=[])
+        away = times_away(dark, step, path["fps"], here, path["camera"], segments, second)  # fmt: skip
         missed = max(runs({t: not v for t, v in seen.items()}, play), key=lambda r: (len(r), r[-1] - r[0]), default=[])  # fmt: skip
         close = sum(bool(r["close"][way]) for r in marks)
         nowhere = sum(t not in places for r in lost for t in r)
@@ -248,6 +354,8 @@ def read(work: Path, part: Path, game_json: Path) -> tuple[dict[str, dict], list
             "within 3 widths": close,
             "marks": len(marks),
             "close": close / len(marks),
+            "within 3 widths by side": {s: [sum(bool(r["close"][way]) for r in rows), len(rows)] for s, rows in sides.items()},
+            "right player": {s: [n, sum(r["side"] == s for r, *_ in held)] for s, n in same_player(way, held, outline).items()},
             "losses": len(lost),
             "longest loss, looks": len(longest),
             "longest loss, seconds": round((longest[-1] - longest[0]) / path["fps"], 1) if longest else 0.0,
@@ -258,20 +366,36 @@ def read(work: Path, part: Path, game_json: Path) -> tuple[dict[str, dict], list
             "marks in a row out of the picture": len(missed),
             "marks in a row out of the picture, seconds": round((missed[-1] - missed[0]) / path["fps"], 1) if missed else 0.0,
             "seconds the strong place is out of view": round(float(sum(map(len, dark)) * step / path["fps"]), 1),
-            "longest the strong place is out of view, seconds": round((darkest[-1] - darkest[0]) / path["fps"], 1) if darkest else 0.0,
+            "longest the strong place is out of view, seconds": round(float(max(map(len, dark), default=0) * step / path["fps"]), 1),
+            "times out of view": len(away),
+            "times out of view, too long": sum(r["seconds"] > FAR_TOO_LONG_S for r in away),
+            "out of view": away,
         }  # fmt: skip
     return out, marks
+
+
+def sided(counts: dict[str, list[int]]) -> str:
+    """The cells of near and far: the count, of how many, and the share."""
+    return " | ".join(f"{n} of {m} ({100 * n / m:.0f}%)" if m else "-" for n, m in (counts[s] for s in NEAR_FAR))  # fmt: skip
 
 
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)  # fmt: skip
     ap.add_argument("--game", nargs=4, action="append", required=True, metavar=("NAME", "WAYS", "ROUND", "GAME_JSON"))  # fmt: skip
     ap.add_argument("--out", type=Path)
+    ap.add_argument("--players", nargs="+", action="append", default=[], metavar=("NAME", "FILE"))  # fmt: skip
+    ap.add_argument("--reference", nargs=2, action="append", default=[], metavar=("NAME", "FILE"), help="a reference model's finds")  # fmt: skip
+    ap.add_argument("--stretches", nargs="+", metavar=("FILE", "WAY"), help="write the times these ways' cameras are away")  # fmt: skip
     a = ap.parse_args(argv)
     games: dict[str, dict] = {}
     marks: dict[str, list[dict]] = {}
+    players = {g: files for g, *files in a.players}
+    second = dict(a.reference)
+    for given, what in ((players, "--players"), (second, "--reference")):
+        if given and given.keys() != {g for g, *_ in a.game}:
+            raise SystemExit(f"refused: {what} for every game or for none")
     for g, *rest in a.game:
-        ways, rows = read(*map(Path, rest))
+        ways, rows = read(*map(Path, rest), players.get(g, ()), second.get(g))
         if g in games:
             if other := [w for w in ways if w in games[g] and ways[w] != games[g][w]]:
                 raise SystemExit(f"refused: the two counts of {g} differ in {', '.join(other)}")  # fmt: skip
@@ -280,9 +404,12 @@ def main(argv=None):
             rows = [x | y for x, y in zip(rows, marks[g], strict=True)]
         games[g], marks[g] = games.get(g, {}) | ways, rows
     print("the camera's settings are the same for every way; its view is judged against the strong path, a stand-in for the ball")  # fmt: skip
+    print("within 3 widths is read against " + ", ".join(f"{100 * v:.0f}% {s}" for s, v in NEAR_FAR.items()) + ", lines drawn after these tables were seen")  # fmt: skip
     head = (
-        "in the picture | most marks in a row out of it (seconds) | strong place out of view, s (longest) | within 3 widths | "
-        "stretches of 5 s or more away from the reference | seconds in them: without a position + over 60 px off | longest | hours"
+        f"in the picture | strong place out of view for {AWAY_S:g} s or more: times, over {FAR_TOO_LONG_S:g} s, longest | of them both references agree | disputed | "
+        "most marks in a row out of the picture (seconds) | strong place out of view, s in all | "
+        "within 3 widths | near | far | right player, near | far | hours | "
+        "stretches of 5 s or more away from the reference | seconds in them: without a position + over 60 px off | longest"
     )
     columns = head.count("|") + 1
     print("| way | " + " | ".join(f"{g}: {head}" for g in games) + " |")
@@ -296,20 +423,27 @@ def main(argv=None):
                 cells.append(" | ".join("-" * columns))
                 continue
             without, far = r["seconds in losses without a position"], r["seconds in losses far off"]  # fmt: skip
-            digits = 2 if 7.5 <= r["hours"] <= 8.5 else 1
+            h = r["hours"]
+            h = "-" if h is None else f"{h:.{2 if 7.5 <= h <= 8.5 else 1}f}"
             cells.append(
                 f"{r['in the picture']} of {r['marks']} ({100 * r['in the picture'] / r['marks']:.1f}%) | "
+                f"{told(r['out of view'])} | "
                 f"{r['marks in a row out of the picture']} ({r['marks in a row out of the picture, seconds']}) | "
-                f"{r['seconds the strong place is out of view']:.0f} ({r['longest the strong place is out of view, seconds']}) | "
-                f"{r['within 3 widths']} of {r['marks']} ({100 * r['close']:.1f}%) | {r['losses']} | "
-                f"{without + far:.0f}: {without:.0f} + {far:.0f} | {r['longest loss, seconds']} s | {r['hours']:.{digits}f}"
+                f"{r['seconds the strong place is out of view']:.0f} | "
+                f"{r['within 3 widths']} of {r['marks']} ({100 * r['close']:.1f}%) | "
+                f"{sided(r['within 3 widths by side'])} | {sided(r['right player'])} | {h} | {r['losses']} | "
+                f"{without + far:.0f}: {without:.0f} + {far:.0f} | {r['longest loss, seconds']} s"
             )
         print(f"| {w} | " + " | ".join(cells) + " |")
     if len(games) == 1:
         print("one game only: this names nothing")
         got = None
     else:
-        both = [w for w in every if all(w in rows for rows in games.values())]
+        both = [
+            w
+            for w in every
+            if w != STRONG and all(w in rows for rows in games.values())
+        ]
         ways = {w: {g: rows[w] for g, rows in games.items()} for w in both}
         got = name_all(ways)
         named = got["named"]
@@ -324,6 +458,11 @@ def main(argv=None):
         if second := got["second"]:
             print(f"second, of the late ways: {second}; it fails: {got['fails'][second] or 'nothing'}")  # fmt: skip
             print("in that order with the late ways: " + ", ".join(got["order with the late ones"]))  # fmt: skip
+    if a.stretches:
+        file, *those = a.stretches
+        if gone := [w for w in those for rows in games.values() if w not in rows]:
+            raise SystemExit(f"refused: no row of {', '.join(dict.fromkeys(gone))} on every game")  # fmt: skip
+        Path(file).write_text(json.dumps({g: {w: rows[w]["out of view"] for w in those} for g, rows in games.items()}, indent=1))  # fmt: skip
     if a.out:
         a.out.write_text(json.dumps({"games": games, "name": got}, indent=1))
 
