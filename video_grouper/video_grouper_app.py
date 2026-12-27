@@ -21,9 +21,11 @@ from video_grouper.task_processors.tag_clip_processor import TagClipProcessor
 from video_grouper.task_processors.update_check_processor import UpdateCheckProcessor
 from video_grouper.utils.config import Config
 from video_grouper.utils.error_tracker import ErrorTracker
+from video_grouper.utils.game_files import let_person_in
 from video_grouper.utils.logger import get_logger, setup_logging_from_config
 from video_grouper.utils.loop_watch import LoopWatch
 from video_grouper.utils.private_files import protect_saved_files
+from video_grouper.utils.service_access import folders_in
 from video_grouper.version import get_version
 
 # Configure logging will be done after config is loaded
@@ -990,9 +992,11 @@ class SoccerCamApp:
         # is configured in NSIS: 5s after stop, the service auto-starts.
         config_watch_task = None
         protect_task = None
+        games_task = None
         if self.config_path is not None:
             config_watch_task = asyncio.create_task(self._watch_config_for_restart())
             protect_task = asyncio.create_task(self._keep_saved_passwords_private())
+            games_task = asyncio.create_task(self._let_person_in_to_games())
 
         # All processors are already running their own loops
         # Just wait for shutdown event
@@ -1004,6 +1008,8 @@ class SoccerCamApp:
                 config_watch_task.cancel()
             if protect_task is not None:
                 protect_task.cancel()
+            if games_task is not None:
+                games_task.cancel()
 
             if page_server is not None:
                 try:
@@ -1035,6 +1041,21 @@ class SoccerCamApp:
                 )
             except Exception:
                 logger.exception("Could not check who can read the saved passwords")
+            await asyncio.sleep(self._PROTECT_INTERVAL)
+
+    async def _let_person_in_to_games(self) -> None:
+        """Let the person who installed Soccer-Cam change and delete their games:
+        all there are at the start, and each new one (utils/game_files.py)."""
+        everything = True
+        while True:
+            try:
+                folders = [Path(os.path.realpath(f)) for f in folders_in(self.config)]
+                if await asyncio.to_thread(
+                    let_person_in, folders, everything=everything
+                ):
+                    everything = False
+            except Exception:
+                logger.exception("Could not give the person their games")
             await asyncio.sleep(self._PROTECT_INTERVAL)
 
     # Restart safety knobs. Tuned for the wizard-save-then-/config-edit

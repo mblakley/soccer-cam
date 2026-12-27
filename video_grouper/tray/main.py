@@ -538,13 +538,17 @@ class SystemTrayIcon(QSystemTrayIcon):
         dashboard_action.triggered.connect(self.open_dashboard)
         menu.addAction(dashboard_action)
 
+        games_action = QAction("Open video folder", self)
+        games_action.triggered.connect(self.open_games)
+        menu.addAction(games_action)
+
+        folder_action = QAction("Change video folder...", self)
+        folder_action.triggered.connect(self.open_video_folder)
+        menu.addAction(folder_action)
+
         self.restart_action = QAction("Restart Service", self)
         self.restart_action.triggered.connect(self.restart_service)
         menu.addAction(self.restart_action)
-
-        folder_action = QAction("Video folder...", self)
-        folder_action.triggered.connect(self.open_video_folder)
-        menu.addAction(folder_action)
 
         # Pause/resume recording. Only cameras that support it (Reolink)
         # have it, and the camera is usually added after the tray starts,
@@ -645,6 +649,23 @@ class SystemTrayIcon(QSystemTrayIcon):
     def _message_clicked(self) -> None:
         if self._message_action:
             self._message_action()
+
+    def open_games(self) -> None:
+        """The folder with the games, in File Explorer."""
+        if self.config is None:  # another Windows user's
+            self.open_video_folder()
+            return
+        folder = os.path.abspath(self.config.storage.path)
+        if os.path.isdir(folder):
+            os.startfile(folder)
+            return
+        self.showMessage(
+            "Can't open the video folder",
+            f"{folder} isn't there. If it's on a drive you plug in, plug it in. Or "
+            "click here to choose another folder.",
+            QSystemTrayIcon.MessageIcon.Warning,
+        )
+        self._message_action = self.open_video_folder
 
     def open_video_folder(self) -> None:
         """The folders in Settings, or the step about them while setup goes on."""

@@ -39,7 +39,8 @@ The app monitors available disk space to prevent running out of storage mid-down
   ```
 - Each game recording is typically 5-15 GB depending on duration and camera resolution.
 - **To free up space:**
-  - Delete old processed videos that have already been uploaded.
+  - Delete old games that have already been uploaded: right-click the Soccer-Cam icon by the clock, choose **Open video folder** and delete the game's folder. Other Windows users than the one who installed Soccer-Cam need an administrator for this.
+  - Don't delete or rename a game while Soccer-Cam is working on it. One that is still downloading starts over from the camera.
   - Empty your recycle bin (deleted files still consume disk space until the bin is emptied).
   - Move completed recordings to an external drive.
   - Increase the `min_free_gb` threshold if you want a larger safety margin.
@@ -163,7 +164,7 @@ Common startup issues and their fixes:
   - The storage path must point to a directory that either exists or can be created by the app.
   - The camera IP must be a valid, reachable address.
 - The app validates the storage path on startup and logs a clear error if it cannot write to the configured location.
-- **"Soccer-Cam can't save in ..." on Windows:** click the Soccer-Cam icon by the clock, choose **Video folder...** and pick another drive or folder. If the drive isn't plugged in, plug it in; Soccer-Cam goes on by itself. The service runs under a Windows account of its own: it can use folders it makes on your drives or in your Videos folder, not other people's folders. Network folders can't be used; choose a drive in or plugged into the computer.
+- **"Soccer-Cam can't save in ..." on Windows:** click the Soccer-Cam icon by the clock, choose **Change video folder...** and pick another drive or folder. If the drive isn't plugged in, plug it in; Soccer-Cam goes on by itself. The service runs under a Windows account of its own: it can use folders it makes on your drives or in your Videos folder, not other people's folders. Network folders can't be used; choose a drive in or plugged into the computer.
 - If the app closes immediately with no visible error, try running it from a terminal (`uv run python run.py`) to see the full error output.
 
 

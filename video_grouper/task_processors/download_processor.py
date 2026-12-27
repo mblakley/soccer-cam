@@ -1,6 +1,7 @@
 import logging
 import os
 from datetime import datetime
+from pathlib import Path
 
 from video_grouper.cameras.base import Camera, CameraUnreachableError
 from video_grouper.integrations.recordings import IRecordingSink, StepReport
@@ -147,8 +148,14 @@ class DownloadProcessor(QueueProcessor):
         """
         file_path = item.file_path
         group_dir = os.path.dirname(file_path)
-        dir_state = DirectoryState(group_dir)
         file_name = os.path.basename(file_path)
+        if self._game_is_gone(group_dir):
+            logger.info(
+                f"DOWNLOAD: Not downloading {file_name} - its folder was deleted "
+                "or renamed"
+            )
+            return
+        dir_state = DirectoryState(group_dir)
 
         # Defense-in-depth: skip download if group has already progressed
         # past the download stage to avoid overwriting during combining.
@@ -435,6 +442,16 @@ class DownloadProcessor(QueueProcessor):
             if self.error_tracker:
                 self.error_tracker.record("download", str(e), {"file": file_name})
             raise
+
+    def _game_is_gone(self, group_dir: str) -> bool:
+        """The game's folder was deleted or renamed since this file was queued. A
+        download would make it again without its state.json, and the game would never
+        be finished. The camera poller starts a game that isn't settled afresh."""
+        return (
+            Path(os.path.dirname(group_dir)) == Path(self.storage_path)
+            and not os.path.isdir(group_dir)
+            and os.path.isdir(self.storage_path)
+        )
 
     async def on_item_permanently_failed(self, item: RecordingFile) -> None:
         """Abandon a download only when the camera confirms the file is gone.

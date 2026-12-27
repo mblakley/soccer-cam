@@ -21,7 +21,7 @@ _STATE_COOKIE = "soccer_cam_wizard"
 class WizardState:
     storage_path: str = ""
     # The folder the settings named when the storage step was last answered. One
-    # chosen in the tray's "Video folder..." since then goes before the answer.
+    # chosen in the tray's "Change video folder..." since then goes before the answer.
     storage_in_settings: str = ""
     # Whether YouTube was connected when someone opened setup again. Then its
     # uploads stay on or off, as chosen in Settings.

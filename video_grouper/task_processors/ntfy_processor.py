@@ -18,7 +18,7 @@ from video_grouper.models import MatchInfo
 from video_grouper.models.match_info import details_entered
 from video_grouper.task_processors.services.match_info_service import MatchInfoService
 from video_grouper.utils.config import Config
-from video_grouper.utils.paths import get_combined_video_path
+from video_grouper.utils.paths import get_combined_video_path, resolve_path
 
 from .base_queue_processor import QueueProcessor
 from .ntfy_answers import is_answered
@@ -106,7 +106,7 @@ class NtfyProcessor(QueueProcessor):
         if not item.metadata.get("config"):
             item.metadata["config"] = self.config
 
-        if self._answered_on_the_page(item):
+        if self._answered_on_the_page(item) or self._game_is_gone(item):
             return
 
         # Execute the task using its own execute method
@@ -139,6 +139,8 @@ class NtfyProcessor(QueueProcessor):
                             event.wait(), timeout=self._response_poll_timeout
                         )
                     except TimeoutError:
+                        if self._game_is_gone(item):
+                            return
                         logger.debug(f"NTFY: Still waiting for response to {item}")
                         continue
             finally:
@@ -159,6 +161,17 @@ class NtfyProcessor(QueueProcessor):
             return False
         logger.info(f"NTFY: {item} was answered on the status page; not asking")
         self.ntfy_service.mark_as_processed(item.group_dir)
+        return True
+
+    def _game_is_gone(self, item: BaseNtfyTask) -> bool:
+        """Its folder was deleted or renamed: the question is dropped, or it would
+        hold up every later game's. A drive that is unplugged comes back."""
+        if os.path.isdir(resolve_path(item.group_dir, self.storage_path)):
+            return False
+        if not os.path.isdir(self.storage_path):
+            return False
+        logger.info(f"NTFY: The folder of {item} is gone; not asking about it")
+        self.ntfy_service.clear_pending_task(item.group_dir)
         return True
 
     def cancel_questions(self, group_dir: str) -> None:

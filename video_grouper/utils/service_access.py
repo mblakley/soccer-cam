@@ -16,6 +16,9 @@ Windows' own files, so:
 * every change is made through an open handle, after checking that the handle is
   the file it was meant to be: not a link, not reached through one, and without a
   second name elsewhere (``opened_in_place``).
+
+The person who installed Soccer-Cam gets the games in those folders the same way
+(``game_files.py``).
 """
 
 import contextlib
@@ -24,11 +27,14 @@ import os
 import re
 import sys
 import uuid
-from collections.abc import Iterator
+from collections.abc import Collection, Iterator
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from video_grouper.utils import service_state
+
+if TYPE_CHECKING:
+    from video_grouper.utils.config import Config
 
 logger = logging.getLogger(__name__)
 
@@ -53,6 +59,7 @@ _ITS_GROUPS = {
     "S-1-2-1",
     "S-1-5-15",
 }
+_SERVICE = {ACCOUNT_SID, *_ITS_GROUPS}
 _INHERIT_TO_FILES = 0x1
 _INHERIT_TO_FOLDERS = 0x2
 _INHERIT_ONLY = 0x8
@@ -147,27 +154,30 @@ def command() -> int:
     """``SoccerCamService.exe --allow-service-account``, run by the installer before
     the service gets its account. Not 0 when the service must keep the account it
     has, because it could not reach its files under the limited one."""
-    from video_grouper.utils import video_folder
+    from video_grouper.utils import private_files, video_folder
     from video_grouper.utils.paths import get_shared_data_path
 
     service_state.clear(service_state.ACCOUNT_NOTE)
     try:
         _open_state_key()
         account = _account_now()
-        if account is not None and account.lower() == ACCOUNT.lower():
-            print(f"The service already runs as {ACCOUNT}")
-            video_folder.allow_recorded()
-            return 0
         data = get_shared_data_path()
         # A link in place of the folder itself could have been put there by any
         # Windows user; one above it only by an administrator.
         data = Path(os.path.realpath(data.parent)) / data.name
-        problems = allow(data)
+        if account is not None and account.lower() == ACCOUNT.lower():
+            print(f"The service already runs as {ACCOUNT}")
+            private_files.record_person(data)
+            _give_games(data)
+            video_folder.allow_recorded()
+            return 0
         # Running as SYSTEM until now, or as an account someone chose for it: go by
         # the folders in config.ini, which the limited account could not write yet.
-        if account is not None:
-            for folder in _configured_folders(data / "config.ini"):
-                problems += allow(Path(os.path.realpath(folder)))
+        folders = [] if account is None else _configured_folders(data / "config.ini")
+        private_files.record_person(Path(folders[0]) if folders else data)
+        problems = allow(data)
+        for folder in folders:
+            problems += allow(Path(os.path.realpath(folder)))
         video_folder.allow_recorded()
     except Exception as exc:  # pywin32 raises its own error type
         problems = [str(exc)]
@@ -201,7 +211,11 @@ def _configured_folders(config_path: Path) -> list[str]:
 
     if not config_path.exists():
         return []
-    config = load_config(config_path)
+    return folders_in(load_config(config_path))
+
+
+def folders_in(config: "Config") -> list[str]:
+    """Where *config* has videos saved: new games, and finished ones."""
     folders = [config.storage.path, config.archive.path]
     folders += [team.archive_path for team in config.teams.values()]
     return list(dict.fromkeys(f.strip() for f in folders if f and f.strip()))
@@ -275,7 +289,7 @@ def allow(folder: Path) -> list[str]:
         return [f"{folder} is not there."]
     try:
         with opened_in_place(folder, folder) as handle:
-            if _allows(handle, is_folder=True):
+            if allows(handle, is_folder=True):
                 may_change = True
             else:
                 may_change = not belongs_to_windows(folder)
@@ -287,7 +301,15 @@ def allow(folder: Path) -> list[str]:
         return [f"{folder} is not a folder to open to the service."]
     if not belongs_to_windows(folder):
         _allow_inside(folder)
+        _give_games(folder)
     return []
+
+
+def _give_games(folder: Path) -> None:
+    from video_grouper.utils import game_files
+
+    # The video folder Setup suggests is "storage" in the data folder.
+    game_files.let_person_in([folder, folder / "storage"], everything=True)
 
 
 def _allow_inside(folder: Path) -> None:
@@ -303,7 +325,7 @@ def _allow_inside(folder: Path) -> None:
         try:
             with opened_in_place(path, path) as handle:
                 is_folder = entry.is_dir(follow_symlinks=False)
-                if not _allows(handle, is_folder):
+                if not allows(handle, is_folder):
                     _add_account(handle, is_folder)
         except (OSError, pywintypes.error) as exc:
             print(f"{path}: {exc}")
@@ -398,52 +420,67 @@ def belongs_to_windows(folder: Path) -> bool:
     return folder in (users, shared) or folder.parent == users
 
 
-def _allows(handle: Any, is_folder: bool) -> bool:
-    """Whether the account may already read, write and delete, and, in a folder,
-    whatever is added later."""
+def allows(
+    handle: Any,
+    is_folder: bool,
+    who: Collection[str] = _SERVICE,
+    rights: int = MODIFY,
+) -> bool:
+    """Whether an account, by it or by its groups (*who*), already has *rights* (the
+    service's: to read, write and delete), and, in a folder, to whatever is added
+    later."""
     import win32security
 
     descriptor = win32security.GetKernelObjectSecurity(
         handle, win32security.DACL_SECURITY_INFORMATION
     )
-    return _list_allows(descriptor.GetSecurityDescriptorDacl(), is_folder)
+    return _list_allows(descriptor.GetSecurityDescriptorDacl(), is_folder, who, rights)
 
 
-def _list_allows(dacl: Any, is_folder: bool) -> bool:
+def _list_allows(
+    dacl: Any,
+    is_folder: bool,
+    who: Collection[str] = _SERVICE,
+    rights: int = MODIFY,
+) -> bool:
     if dacl is None:  # no list: open to all
         return True
     aces = [dacl.GetAce(i) for i in range(dacl.GetAceCount())]
-    if not _granted([a for a in aces if not a[0][1] & _INHERIT_ONLY]):
+    if not _granted([a for a in aces if not a[0][1] & _INHERIT_ONLY], who, rights):
         return False
     both = _INHERIT_TO_FILES | _INHERIT_TO_FOLDERS
-    return not is_folder or _granted([a for a in aces if a[0][1] & both == both])
+    later = [a for a in aces if a[0][1] & both == both]
+    return not is_folder or _granted(later, who, rights)
 
 
-def _granted(aces: list[Any]) -> bool:
+def _granted(aces: list[Any], who: Collection[str], rights: int) -> bool:
     import win32security
 
     allowed = denied = 0
     for ace in aces:
         kind, mask = ace[0][0], ace[1]
-        sid = win32security.ConvertSidToStringSid(ace[-1])
-        if sid != ACCOUNT_SID and sid not in _ITS_GROUPS:
+        if win32security.ConvertSidToStringSid(ace[-1]) not in who:
             continue
         if kind == win32security.ACCESS_ALLOWED_ACE_TYPE:
             allowed |= mask & ~denied
         elif kind == win32security.ACCESS_DENIED_ACE_TYPE:
             denied |= mask & ~allowed
     full = 0x10000000  # GENERIC_ALL, as in a list for what is added later
-    return bool(allowed & full) or allowed & MODIFY == MODIFY
+    return bool(allowed & full) or allowed & rights == rights
 
 
 def _add_account(handle: Any, is_folder: bool) -> None:
-    """Add the account to one access list, keeping the rest of it. The files inside
+    inherited = "OICI" if is_folder else ""
+    add_entry(handle, f"(A;{inherited};{MODIFY:#x};;;{ACCOUNT_SID})")
+
+
+def add_entry(handle: Any, entry: str) -> None:
+    """Add an account to one access list, keeping the rest of it. The files inside
     a folder are not touched (Windows would follow links to reach them)."""
     import win32security
 
     kind = win32security.DACL_SECURITY_INFORMATION
     descriptor = win32security.GetKernelObjectSecurity(handle, kind)
-    entry = f"(A;{'OICI' if is_folder else ''};{MODIFY:#x};;;{ACCOUNT_SID})"
     win32security.SetKernelObjectSecurity(handle, kind, _with(descriptor, entry))
 
 
