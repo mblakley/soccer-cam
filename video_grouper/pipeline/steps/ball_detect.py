@@ -808,6 +808,14 @@ def _run_hare_pointer(
         readings.append(count)
         return count
 
+    # Players as the whole-field detector finds them: the far tiles too, unless
+    # person_tiles is off.
+    find_players: Callable[[np.ndarray], list] = (
+        TiledPersonDetector(person_session, polygon, width, height).detect
+        if cfg.person_tiles
+        else functools.partial(persons, session=person_session)
+    )
+
     detector = DetrBoxDetector(
         session, DetectorConfig(polygon, width, height, stride=hare_pointer.LOOK)
     )
@@ -817,7 +825,7 @@ def _run_hare_pointer(
             HareSearch(
                 hare_session, spec, polygon, width, height, cfg.hare_skip_far_crops
             ),
-            lambda bgr: persons(bgr, person_session),
+            find_players,
             detector,
             json.loads(scorer),
             fps,
@@ -846,7 +854,7 @@ def _run_hare_pointer(
         "detector_family": "box_query",
         "frames": {str(t): rows for t, rows in found["frames"].items()},
         "people": {str(t): boxes for t, boxes in found["people"].items()},
-        "person_tiles": False,
+        "person_tiles": cfg.person_tiles,
         "hare": {
             "way": cfg.hare_way,
             "sha256": hare_sha256,

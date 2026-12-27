@@ -431,3 +431,56 @@ def test_an_outline_passing_through_a_crop_keeps_it():
     # no corner of the crop within reach, no corner of the outline near: it crosses the middle
     thin = np.array([[0, 500], [2000, 500], [2000, 501], [0, 501]], np.float32)
     assert hare_search.comes_near(1000, 500, 256, thin, 100.0)
+
+
+@pytest.mark.parametrize("tiled", [True, False])
+def test_players_are_searched_for_as_person_tiles_says(tmp_path, monkeypatch, tiled):
+    path = tmp_path / "in.mp4"
+    monkeypatch.setattr(av, "open", REAL_AV_OPEN)
+    with av.open(str(path), "w") as box:
+        stream = box.add_stream("h264", rate=Fraction(20))
+        stream.width, stream.height, stream.pix_fmt = 64, 48, "yuv420p"
+        box.mux(stream.encode(av.VideoFrame(64, 48, "yuv420p")))
+        box.mux(stream.encode())
+    (tmp_path / "hare.onnx").write_bytes(b"model")
+    (tmp_path / "scorer.json").write_text("{}")
+
+    class Closing:
+        def __init__(self, *_):
+            pass
+
+        def close(self):
+            pass
+
+    class Tiled:
+        def __init__(self, *_):
+            pass
+
+        def detect(self, bgr):
+            return ["tiled"]
+
+    used = []
+
+    def run(frames, search, persons, *_):
+        used.extend(persons(np.zeros((48, 64, 3), np.uint8)))
+        raise RuntimeError("asked")
+
+    monkeypatch.setattr(ball_detect, "is_box_query_model", lambda session: True)
+    monkeypatch.setattr(ball_detect, "read_manifest", lambda folder: ({}, "h"))
+    monkeypatch.setattr(ball_detect, "open_model", lambda *_: None)
+    monkeypatch.setattr(ball_detect, "HareSearch", Closing)
+    monkeypatch.setattr(ball_detect, "DetrBoxDetector", Closing)
+    monkeypatch.setattr(ball_detect, "TiledPersonDetector", Tiled)
+    monkeypatch.setattr(ball_detect, "persons", lambda bgr, session: ["whole"])
+    monkeypatch.setattr(ball_detect.hare_pointer, "run", run)
+    cfg = ball_detect.BallDetectStepConfig(
+        hare_model_path=str(tmp_path),
+        person_model_path=str(tmp_path / "hare.onnx"),
+        hardware_decode=False,
+        **({} if tiled else {"person_tiles": False}),
+    )
+    with pytest.raises(RuntimeError, match="asked"):
+        ball_detect._run_hare_pointer(
+            str(path), "", None, SQUARE, cfg, None, False, None, None
+        )
+    assert used == ["tiled" if tiled else "whole"]
