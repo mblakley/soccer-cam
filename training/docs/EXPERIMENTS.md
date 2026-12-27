@@ -2,6 +2,34 @@
 
 Each experiment has: hypothesis, method, result, conclusion. Failures are as valuable as successes.
 
+## 2026-12-26 — Result: without a search for players `b-hare1s-prev-keepc` has the ball in the picture at 95% of the marks on both games within 8 hours, but its camera leaves the ball about twice as often
+
+By the rule of 0cd483e9. MacBook, counts at a44fa23, table by f044dade. Both ways were added after both games were read: by the third form `b-hare1s-prev-keepc-noplayers` is second, the only way of the table under 8 h that reaches the target; it is not the name. Fairport 05.30 is on the line exactly (266 of 266 needed).
+
+| way | game | in the picture | out of it 5 s or more, both agree: times, over 8 s, longest | the same, disputed | seconds out in all | most marks in a row out | within 3 widths, near | far | hours |
+|---|---|---|---|---|---|---|---|---|---|
+| `b-hare1s-prev-keepc` | Fairport 05.30 | 268/280 (95.7%) | 3, 1, 9.3 s | 8, 2, 23.1 s | 207 | 2 (1.4 s) | 62/70 (89%) | 125/210 (60%) | 7.90 |
+| `b-hare1s-prev-keepc-noplayers` | | 266/280 (95.0%) | 7, 2, 9.3 s | 12, 5, 23.1 s | 277 | 3 (0.4 s) | 63/70 (90%) | 127/210 (60%) | 7.1 |
+| `b-hare1s-prev-keepc` | Lakefront | 498/504 (98.8%) | 4, 2, 17.6 s | 6, 4, 19.3 s | 198 | 2 (0.4 s) | 86/98 (88%) | 282/406 (69%) | 8.10 |
+| `b-hare1s-prev-keepc-noplayers` | | 488/504 (96.8%) | 6, 4, 21.3 s | 10, 6, 20.9 s | 280 | 5 (1.6 s) | 87/98 (89%) | 281/406 (69%) | 7.3 |
+| `b-hare2s-prev` | Fairport 05.30 | 269/280 (96.1%) | 1, 1, 8.5 s | 9, 2, 23.1 s | 170 | 2 (1.4 s) | 62/70 (89%) | 132/210 (63%) | 7.96 |
+| `b-hare2s-prev-noplayers` | | 269/280 (96.1%) | 3, 1, 9.7 s | 11, 5, 23.1 s | 223 | 3 (0.4 s) | 63/70 (90%) | 133/210 (63%) | 7.2 |
+| `b-hare2s-prev` | Lakefront | 491/504 (97.4%) | 4, 3, 10.0 s | 9, 4, 19.7 s | 191 | 7 (28.0 s) | 84/98 (86%) | 281/406 (69%) | 8.21 |
+| `b-hare2s-prev-noplayers` | | 490/504 (97.2%) | 8, 5, 20.9 s | 10, 4, 20.9 s | 260 | 6 (1.4 s) | 90/98 (92%) | 282/406 (69%) | 7.4 |
+
+Paired differences, without players less with players (95% interval, over passages):
+
+| way | game | in the picture | right | within 3 widths |
+|---|---|---|---|---|
+| `b-hare1s-prev-keepc` | Fairport 05.30 | -2 (-8 to +4) | +1 (-6 to +7) | +3 (-4 to +9) |
+| | Lakefront | -10 (-27 to +2) | -2 (-17 to +9) | 0 (-14 to +11) |
+| `b-hare2s-prev` | Fairport 05.30 | 0 (-6 to +6) | 0 (-8 to +7) | +2 (-5 to +8) |
+| | Lakefront | -1 (-9 to +5) | +6 (+1 to +14) | +7 (+1 to +16) |
+
+1. The path does not need the players: right and within 3 widths are level or better on both games.
+2. The camera does. The times out of the picture on which both references agree go from 3 and 4 to 7 and 6, over the limit of 4 on both games, and the seconds out from 207 and 198 to 277 and 280.
+3. Without players the camera turns to the middle of the picture when there is no ball. The marks see little of that, since they lie at single moments; the seconds do.
+
 ## 2026-12-26 — Result: how often the ball leaves the picture for 5 seconds, near and far, and the right player (both games)
 
 By the rule of 276f2f85, committed before the second reference was read against any time. MacBook, counts at 0b2c4e8 (`-fill` at 322a621, its cameras made again at a44fa23), table by f044dade. The ball's place is the strong path's, a stand-in; "both agree" means that at half or more of the looks a second reference has a find within 60 px of it. The lines of 85% near and 70% far for "within 3 widths" were set after the tables were seen. The rest of the table is as before; nothing here names a way.
