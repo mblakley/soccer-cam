@@ -30,6 +30,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import functools
 import json
 import logging
 import threading
@@ -53,8 +54,11 @@ from video_grouper.inference.ball_detector import (
     DetectorConfig,
     DetectorFrame,
     NativeFrameObserver,
+    chip_decoder,
+    decode_thread_count,
     decoded_frames,
     detect_video_candidates,
+    inline_frames,
 )
 from video_grouper.inference.box_query_checkpoint import (
     BoxQueryCheckpointRequest,
@@ -108,6 +112,9 @@ PUBLIC_MODEL_URL = (
     "ball-detect-v1.0.0/ball_detect_v1.onnx"
 )
 PUBLIC_MODEL_SHA256 = "0207b0c170c69efb44c5a5179f52cf92db1bb3f7cc86777b816c4f0dadf8ce30"
+
+# Frames the Hare way's decode thread may hold ahead of its models.
+HARE_QUEUE_FRAMES = 16
 
 
 class BallDetectStepConfig(BaseModel):
@@ -710,11 +717,9 @@ def _run_hare_pointer(
     on_position: Callable[[int, int, int], None] | None,
 ) -> int:
     """:mod:`video_grouper.inference.hare_pointer` over one video, as a candidates/2 artifact."""
-    from video_grouper.pipeline.steps.render_video import (
-        hardware_decode_available,
-        native_frames,
-        open_render_source,
-    )
+    import av
+
+    from video_grouper.pipeline.steps.render_video import open_render_source
 
     if not is_box_query_model(session):
         raise ValueError("detect: the Hare pointer needs a box-query ball model")
@@ -731,7 +736,6 @@ def _run_hare_pointer(
     )
     person_session = open_model(person_path, use_gpu)
 
-    hardware = cfg.hardware_decode and hardware_decode_available()
     with open_render_source(video_path, False) as probe:
         stream = probe.streams.video[0]
         width, height = stream.codec_context.width, stream.codec_context.height
@@ -744,25 +748,42 @@ def _run_hare_pointer(
     began = time.monotonic()
     readings: list[int] = []  # frames of each finished reading
 
+    # The same decoder as the whole-field detector: the graphics chip when it
+    # gives the CPU's pixels, else the CPU with frame threads.
+    open_video = functools.partial(av.open, video_path)
+    chip = chip_decoder(open_video) if cfg.hardware_decode else None
+    open_frames: Callable[..., Any] = open_video
+    decoder, conversion, threads = "software", {}, 0
+    if chip is None:
+        threads = cfg.decode_threads or decode_thread_count()
+    else:
+        decoder, hardware, open_frames = chip
+        conversion = {"to_bgr": hardware}
+
     def pictures(wanted):
         """One item for every frame of one reading: its pixels if wanted, else None."""
-        if not cfg.hare_read_ahead:
-            index = 0
-            with open_render_source(video_path, hardware) as box:
-                for packet in box.demux(box.streams.video[0]):
-                    for frame in native_frames(packet, video_path):
-                        yield (
-                            frame.to_ndarray(format="bgr24") if wanted(index) else None
-                        )
-                        index += 1
+        logger.info("detect: reading %d decodes with %s", len(readings) + 1, decoder)
+        if cfg.hare_read_ahead:
+            with contextlib.closing(
+                decoded_frames(
+                    open_frames,
+                    wanted,
+                    fps,
+                    thread_count=threads,
+                    queue_frames=HARE_QUEUE_FRAMES,
+                    cpu_resume=open_video if chip else None,
+                    **conversion,
+                )
+            ) as reader:
+                for frame in reader:
+                    yield frame.bgr
             return
-        # The same opener and conversion, on the decode thread.
-        with contextlib.closing(
-            decoded_frames(
-                lambda: open_render_source(video_path, hardware), wanted, fps
-            )
-        ) as reader:
-            for frame in reader:
+        with contextlib.closing(open_frames()) as box:
+            if threads:
+                stream = box.streams.video[0]
+                stream.thread_type = "AUTO"
+                stream.thread_count = threads
+            for frame in inline_frames(box, wanted, fps, **conversion):
                 yield frame.bgr
 
     def frames(wanted):
