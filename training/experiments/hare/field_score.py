@@ -265,7 +265,8 @@ def search(a, game_dir, gj, segments, session, todo, polygon, pick=None):
     if batch and a.strips:
         raise SystemExit("refused: batches are for crops, not strips")
     if a.strips:
-        grid = field_strips(where[0], where[1], polygon, a.margin)
+        tall, shared = getattr(a, "strip_high", 384), getattr(a, "strip_overlap", 64)
+        grid = field_strips(where[0], where[1], polygon, a.margin, tall, shared)
     else:
         grid = crops_of(where[:2], *where[2:], ball_px)
 
@@ -333,6 +334,7 @@ def score_game(a, game_dir: Path, gj: dict, session) -> dict:
     return {
         "crops_per_frame": len(grid),
         "strips": a.strips,
+        "strip_size": [a.strip_high, a.strip_overlap] if a.strips else None,
         "batch": getattr(a, "batch", None),
         "seconds_per_frame": sum(busy) / len(rows),
         # the search alone, without reading the video
@@ -360,6 +362,8 @@ def main(argv=None):
     ap.add_argument("--floor", type=float, default=FLOOR, help="weakest find kept")
     ap.add_argument("--provider", default="CPUExecutionProvider")
     ap.add_argument("--threads", type=int, default=4)
+    ap.add_argument("--strip-high", type=int, default=384)
+    ap.add_argument("--strip-overlap", type=int, default=64)
     ap.add_argument("--batch", type=int, help="run the model on this many crops at once; look_speed.py compares two such folders")  # fmt: skip
     ap.add_argument("--require-clean", action="store_true")
     a = ap.parse_args(argv)

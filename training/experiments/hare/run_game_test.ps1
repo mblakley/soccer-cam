@@ -32,6 +32,7 @@
 # differ (look_speed.py: a find of 0.05 or more lacks a partner within 1 px and 0.01 at more than 1 in 100, or a best find changed)
 # or if fewer than 500 such finds were there to compare.
 # -Strips searches the same area with the hare in a few wide pieces in place of crops (field_score.py --strips); no -Batch with it.
+# -StripHigh and -StripOverlap are the pieces' height and what two of them share, px.
 param(
   [Parameter(Mandatory)][string]$Work,
   [Parameter(Mandatory)][string]$Server,
@@ -53,6 +54,8 @@ param(
   [int]$Batch = 0,
   [int]$BatchCheck = 0,
   [switch]$Strips,
+  [int]$StripHigh = 384,
+  [int]$StripOverlap = 64,
   [double]$HareMargin = 100,   # px beyond the outline up to which the hare's finds are kept
   [string]$Provider = 'CUDAExecutionProvider',
   [double]$KeepFreeGB = 60,
@@ -153,7 +156,7 @@ foreach ($h in $halves) {
               '--run', $HareDir, '--stage', "$Work\stage", '--every', "$Every", '--provider', $Provider,
               '--out', "$Work\rows\hare-h$n.json", '--require-clean')
     if ($Batch) { $call += '--batch', "$Batch" }
-    if ($Strips) { $call += '--strips' }
+    if ($Strips) { $call += '--strips', '--strip-high', "$StripHigh", '--strip-overlap', "$StripOverlap" }
     if ($HareMargin -ne 100) { $call += '--margin', $HareMargin.ToString([Globalization.CultureInfo]::InvariantCulture) }
     Run $call
   }

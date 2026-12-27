@@ -91,6 +91,8 @@ def main(argv=None):
     ap.add_argument("--margin", type=float, default=100)
     ap.add_argument("--floor", type=float, default=0.05)
     ap.add_argument("--strips", action="store_true")
+    ap.add_argument("--strip-high", type=int, default=384)
+    ap.add_argument("--strip-overlap", type=int, default=64)
     ap.add_argument("--batch", type=int, help="run the model on this many crops at once")  # fmt: skip
     ap.add_argument("--watch", type=int, help="search only around this many candidates")
     ap.add_argument("--players", type=Path)
