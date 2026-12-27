@@ -2,6 +2,32 @@
 
 Each experiment has: hypothesis, method, result, conclusion. Failures are as valuable as successes.
 
+## 2026-12-26 — Planned: a find outside the field's outline must be confirmed wherever it stands (`-wary-field-kept`), on `b-hare1s-prev-keepc`. Written before a count of it, and before `-wary` and `-wary-kept` were counted
+
+**Known beforehand.** The two new things in this row, 0.5 and the outline as the border, were read from the marks of these two games after their times out of the picture had been seen. Detector B's finds at the frames of marks in play, and how many of them are the marked ball:
+
+| score | outside, Fairport 05.30 | outside, Lakefront | inside, Fairport 05.30 | inside, Lakefront |
+|---|---|---|---|---|
+| under 0.3 | 19 of 409 | 26 of 1,098 | 39 of 302 | 50 of 385 |
+| 0.3 to 0.5 | 4 of 78 | 13 of 257 | 21 of 63 | 42 of 122 |
+| 0.5 or more | 15 of 43 | 51 of 138 | 163 of 192 | 328 of 347 |
+
+About one mark in eight lies outside the outline, mostly balls in the air and at restarts, so this row can lose real balls there. It cannot be confirmed by these two games; Fairport 05.28 and the unseen game are its test. A late row: a declared second at most, not the name.
+
+**The rule: as `-wary-kept`, and in addition**
+
+- *In doubt* is also every find of Detector B on the path that lies outside the outline, the outline itself without a margin, and scores under 0.5, wherever it stands in the path and however it is linked. One of 0.5 or more passes as today.
+- *Confirmed* is such a find by the same test, two of the next three looks joined to it by links and one of the Hare's best 12 within 60 px at one or more of them, and if the place has moved by more than one width of the ball from the find to the last of those looks. The width is the one expected at the find; where the outline gives none, the one at the nearest point of the outline.
+- *The looks that confirm a find outside are confirmed with it.* Without that every run outside would be taken away from its end, two looks at a time, since its last finds have nothing behind them.
+- *Not confirmed* means taken off the chooser's list and the path chosen again, as in `-wary`, in place of a price just above a miss.
+- *The kept place.* A find outside under 0.5 does not move it, not even from within the kept tile. It can be the candidate, and is confirmed as in `-wary-kept` if it has also moved by more than a width of the ball since it was first seen. A candidate that is seen first within the kept tile costs no tile of its own: it is looked for among the finds of the tiles looked at. If a look has several finds, the best one that may move the place does.
+
+**What it does not reach:** a person walking or a ball on another field moves too, and passes if the Hare sees it; a ball at rest outside the outline before a restart is taken off.
+
+**Judged and printed** as the other two rows: "better" only if on each game it has fewer times of 5 s or more on which both references agree, or as many with fewer over 8 s, and loses no more than 2 marks in the picture. Beside it the moments judged by a person's places. **What could go wrong, printed:** the marks in play outside the outline that were in the picture before and are not after.
+
+**Order:** behind `-wary` and `-wary-kept`, ahead of Fairport 05.28.
+
 ## 2026-12-26 — Result, first part: the times out of the picture on Fairport 05.30 judged by places a person set (118 of 202 pictures, 12 of 20 moments)
 
 By the rule of 18557694, committed before the answers were opened. MacBook, counts at 0b2c4e8 (`-fill` 322a621), scoring at bbdcc63d. 100 pictures have a place, 14 are "not visible", 4 have play stopped. One answer was set aside after the file was opened: the first picture of moment 1 has a ball 2,415 px wide, a slip of the hand; it is taken as not answered. Eight moments have no answer yet and two too few, so the counts can only grow. The pictures were chosen where one of four ways was thought to be lost: a loss outside the list is not seen.
