@@ -3,12 +3,13 @@
 The product reads one video and a game here is several segments, so their packets are copied, not re-encoded, into one
 file in ``--stage``; ``--frames`` stops after that many. Then ``ball_detect._run_hare_pointer`` of ``--product`` (a clean
 checkout of the product branch) runs on it and writes its candidates file, with the decoder it chooses (``--chip off``
-sets ``hardware_decode`` off). The tiles of every look go to ``tiles.json``. ``--choose`` then has the product's clip
+sets ``hardware_decode`` off, ``--skip-far`` ``hare_skip_far_crops`` on). The tiles of every look go to ``tiles.json``. ``--choose`` then has the product's clip
 framer choose the path, written as ``hare-track-evidence.json``. ``--same-as FILE`` compares the candidates with another
 run's and fails on the first difference.
 
 Usage: python product_step.py --product CHECKOUT --game-dir DIR --b-model B.onnx --person-model P.onnx --hare DIR
-           --way b-hare2s-prev --stage DIR --out DIR [--frames 2000] [--chip off] [--choose] [--same-as candidates.json]
+           --way b-hare2s-prev --stage DIR --out DIR [--frames 2000] [--chip off] [--choose] [--skip-far]
+           [--same-as candidates.json]
 """
 
 import argparse
@@ -88,6 +89,7 @@ def main(argv=None):
     ap.add_argument("--frames", type=int)
     ap.add_argument("--chip", choices=("on", "off"), default="on")
     ap.add_argument("--choose", action="store_true")
+    ap.add_argument("--skip-far", action="store_true")
     ap.add_argument("--same-as", type=Path)
     a = ap.parse_args(argv)
     git = ["git", "-C", str(a.product)]
@@ -134,7 +136,7 @@ def main(argv=None):
         return real(self, bgr, origins)
 
     DetrBoxDetector.detect_tiles = told
-    cfg = ball_detect.BallDetectStepConfig(hare_model_path=str(a.hare), hare_way=a.way, person_model_path=str(a.person_model), hardware_decode=a.chip == "on")  # fmt: skip
+    cfg = ball_detect.BallDetectStepConfig(hare_model_path=str(a.hare), hare_way=a.way, person_model_path=str(a.person_model), hardware_decode=a.chip == "on", **({"hare_skip_far_crops": True} if a.skip_far else {}))  # fmt: skip
     session = open_model(a.b_model, True)
     status: list[dict] = []
     began = time.time()
@@ -147,7 +149,7 @@ def main(argv=None):
     # tiles.json numbers the second reading's calls in order: the looks, in order
     looks = sorted(art["frames"], key=int)
     (a.out / "tiles.json").write_text(json.dumps({"calls": tiles, "looks": looks}))
-    receipt = {"product": commit, "way": a.way, "chip_asked": a.chip == "on", "n_frames": art["n_frames"], "looks": len(looks),
+    receipt = {"product": commit, "way": a.way, "skip_far": a.skip_far, "hare_read_ahead": getattr(cfg, "hare_read_ahead", None), "chip_asked": a.chip == "on", "n_frames": art["n_frames"], "looks": len(looks),
                "tiles_a_look": art["hare"]["tiles_a_look"], "seconds": art["hare"]["seconds"], "status": status,
                "detect_s": round(time.time() - began, 1)}  # fmt: skip
     if a.choose:

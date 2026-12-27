@@ -26,6 +26,10 @@ The product branch `feat/hare-pointer` (commit 9f91c396) run on the 4070 by `pro
 
 After the rule above was written, the commit under test changed: the Hare step of `feat/hare-pointer` now decodes as the whole-field detector does (9efbd84c), because the old opener gave other pictures when the graphics chip decoded. The 4070 run of 9f91c396 decodes in software and goes on, reported as such. The new commit is taken for the same program if, on the first 2,000 frames of Lakefront 06.07 (`product_step.py`, the product's own detect step): (1) with chip decoding off, its candidates file equals that of 9f91c396 in frames, people, finds of the Hare alone, frame count and tiles a look; (2) with chip decoding on, it equals its own software run, or the decoder's check refuses the chip and the run says it used the processor. If so, the new commit is then run on the whole of Fairport 05.30 and 05.28. Otherwise the first difference is the report and nothing carries over.
 
+## 2026-12-27 — Planned: live runs of the product without the Hare's crops wholly beyond the outline. Fixed before any of these runs (the review session's rule)
+
+`hare_skip_far_crops` (commit f6e89218 of `feat/hare-pointer`), way `b-hare2s-prev`, whole games on the 4070: Lakefront 06.07, then Fairport 05.30, then 05.28. Per game, against the same build with the setting off (Lakefront: the 9f91c396 check now running, shown equal to the newer build over 2,000 frames; Fairport: the two runs on the 1060): no more than 2 marks lower in the picture, no agreed time over 8 s added, no game taken from 4 or fewer agreed times of 5 s or more to over 4, and the first reading faster in the "seconds" block. The crops a look left out must be 47, 44 and 47 (05.30, Lakefront, 05.28), or the difference is explained. If all three games pass, the setting is on in the frozen build; if one fails or a game is not done by 10 PM, it stays off.
+
 ## 2026-12-26 — Planned: one timing run on the laptop (i7-1270P, Iris Xe). Fixed before the run
 
 One run of at most 30 minutes, tonight, by `laptop_run.py`; a hard stop in the script ends it at 30 minutes. It is applied once, to every way alike.
