@@ -7,7 +7,8 @@ anything if less than the job needs is free. It then waits for a quiet processor
 
 It works on what is staged in its own folder (B.onnx, person.onnx, hare\, game\ with game.json, ball_labels.jsonl and
 the clips): a short pass first, which stops everything if the models are not on the wanted chip, then the timing run,
-30 minutes at most for both, and after them, within the same 30 minutes, a two-minute speed check of the Hare's model
+30 minutes at most for both. The way timed is b-hare2s-prev; result.txt gets the seconds of each stage, the most memory
+held, and the looks a minute over every 50 looks. After them, within the same 30 minutes, a two-minute speed check of the Hare's model
 alone (fp32 on the chip and on the processor, fp16 on the chip, int8 on the processor; its fp16\ and int8\ are staged
 beside hare\), whose lines go into result.txt too. Once a pass has started, the staged clips and models are deleted at the end; a stop before that keeps them,
 writes result-not-run-<time>.txt and can be run again. What is left: result.txt, whose last line
@@ -49,6 +50,24 @@ function Speed {
     foreach ($line in Get-Content "$result\speed.log" -ErrorAction SilentlyContinue) { if ($line -match 'crops a second') { Say $line } }
 }
 
+function Stages {
+    if (-not (Test-Path "$Folder\run\result.json")) { return }
+    $r = Get-Content "$Folder\run\result.json" -Raw | ConvertFrom-Json
+    $names = [ordered]@{ decode = 'decoding, a frame'; hare = 'Hare search, a look'; tiles = 'Detector B, a tile'; players = "players' search, a search"
+        choose = 'chooser, a look and pass'; window = 'one-window chain, a window' }
+    foreach ($k in $names.Keys) {
+        if ($r.units.$k) { Say ("stage {0}: {1:n3} s ({2:n0} s over {3})" -f $names[$k], ($r.seconds.$k / $r.units.$k), $r.seconds.$k, $r.units.$k) }
+    }
+    Say ("looks made {0}, {1:n2} tiles a look; most memory held {2:n2} GB by the search, {3:n2} GB by the chooser" -f $r.looks, $r.tiles_a_look, $r.memory.peak_gb, $r.choose.peak_gb)
+    $was = 0; $at = 0.0; $rates = @()
+    foreach ($row in Get-Content "$Folder\run\progress.jsonl" | ForEach-Object { $_ | ConvertFrom-Json }) {
+        if ($row.PSObject.Properties.Name -contains 'loop_s' -and $row.looks -gt $was -and $row.loop_s -gt $at) {
+            $rates += '{0:n0}' -f (60 * ($row.looks - $was) / ($row.loop_s - $at)); $was = $row.looks; $at = $row.loop_s
+        }
+    }
+    Say "looks a minute, every 50 looks in turn: $($rates -join ', ')"
+}
+
 function Say($text) {
     $line = "$((Get-Date).ToString('HH:mm:ss'))  $text"
     Write-Host $line
@@ -81,7 +100,7 @@ function Wait-Quiet {
 
 function Pass($name, $last, $loop, $choose) {
     $script:passed = $true
-    $a = "-m training.experiments.hare.laptop_run --game-dir `"$Folder\game`" --hare `"$Folder\hare`" --b-model `"$Folder\B.onnx`" --person-model `"$Folder\person.onnx`" --first 14400 --last $last --k 1 --keep keepc --loop-s $loop --choose-s $choose --stop-gb 2 --out `"$Folder\$name`""
+    $a = "-m training.experiments.hare.laptop_run --game-dir `"$Folder\game`" --hare `"$Folder\hare`" --b-model `"$Folder\B.onnx`" --person-model `"$Folder\person.onnx`" --first 14400 --last $last --k 2 --keep none --loop-s $loop --choose-s $choose --stop-gb 2 --out `"$Folder\$name`""
     if ($AnyChip) { $a += ' --any-chip' }
     $p = Start-Process $Python -ArgumentList $a -WorkingDirectory $Repo -PassThru -NoNewWindow -RedirectStandardOutput "$result\$name.log" -RedirectStandardError "$result\$name.err"
     $null = $p.Handle
@@ -137,6 +156,7 @@ try {
     if (-not $script:why) {
         Say 'timing run: leave the computer alone; this takes up to half an hour'
         Pass 'run' 19200 $LoopSeconds $ChooseSeconds
+        Stages
         Speed
     }
 } catch {
