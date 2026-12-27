@@ -2,6 +2,58 @@
 
 Each experiment has: hypothesis, method, result, conclusion. Failures are as valuable as successes.
 
+## 2026-12-27 — Result: our camera beside the reference product's own: better on two of three games at the size assumed for it, not told apart on the third
+
+Rules 76b47a03 and c593d680, with the frame shift of c5b96bd6. MacBook, 032cb9ce for ours, 7c775d64 for the counts; every path of ours chosen there. **The centre of its picture is its own, the size is assumed** (ours at that place), because no size was saved. "Ours" is live `b-hare2s-prev` with the confirming choice, a late way. All three games are development games for us: Detector B was trained on them.
+
+**The mark in the picture**
+
+| game | marks | ours | its camera | its camera, 1.25 times wider | 1.5 times | its finds, our camera | `b` |
+|---|---|---|---|---|---|---|---|
+| Fairport 05.30 | 280 | 270 (96%) | 236 (84%) | 246 | 252 | 270 | 270 |
+| not picked by our ways | 175 | 168 (96%) | 155 (89%) | 159 | 164 | 167 | 167 |
+| Lakefront | 501 | 490 (98%) | 438 (87%) | 457 | 471 | 490 | 494 |
+| not picked by our ways | 410 | 400 (98%) | 376 (92%) | 389 | 395 | 400 | 405 |
+| Fairport 05.28 | 90 | 90 (100%) | 84 (93%) | 89 | 90 | 90 | 89 |
+| not picked by our ways | 69 | 69 (100%) | 64 (93%) | 69 | 69 | 69 | 69 |
+
+Three marks at the end of Lakefront are after its last saved centre and are left out for both.
+
+**The verdict by the rule** (ours less its camera, marks not picked by our ways, 95% interval over passages)
+
+| game | won / lost | net | at the assumed size | 1.25 times wider | both at the assumed size |
+|---|---|---|---|---|---|
+| Fairport 05.30 | 17 / 4 | +13 [3.2, 24.7] | **ours better** | ours better, +9 [0.9, 18.5] | not told apart, +10 [-0.9, 22.5] |
+| Lakefront | 30 / 6 | +24 [3.3, 45.4] | **ours better** | *turns:* not told apart, +11 [-8.7, 32.4] | ours better, +25 [4.4, 46.8] |
+| Fairport 05.28 | 5 / 0 | +5 [0.0, 13.1] | not told apart | not told apart, 0 | not told apart, +5 [0.0, 13.1] |
+
+With its picture 1.5 times as wide nothing is told apart on any game.
+
+**Without any assumed size:** degrees sideways from the camera's centre to the mark, median and 90th percentile
+
+| game | ours, near | its, near | ours, far | its, far |
+|---|---|---|---|---|
+| Fairport 05.30 | 15.9, 27.8 | 10.7, **46.2** | 7.3, 13.7 | 6.9, **20.9** |
+| Lakefront | 14.8, 23.5 | 7.8, **41.7** | 5.5, 10.2 | 5.4, **21.0** |
+| Fairport 05.28 | 13.0, 20.1 | 7.5, 20.2 | 6.6, 11.4 | 3.1, 7.8 |
+
+**Where the two differ for 5 s or more**
+
+| game | stretches | seconds, share of the halves | over 8 s | longest | marks inside: ours only / its only / neither |
+|---|---|---|---|---|---|
+| Fairport 05.30 | 9 | 132 s, 3.8% | 5 | 54.8 s | 3 / 2 / 0 |
+| Lakefront | 25 | 225 s, 5.5% | 10 | 27.7 s | 18 / 0 / 1 |
+| Fairport 05.28 | 5 | 41 s, 0.8% | 1 | 14.8 s | 0 / 0 / 0 |
+
+**Side figure, unfair to us** (places asked for because our ways were in doubt), frames in the picture of ours only / its only / both / neither: Mark's answers on 05.30 36 / 10 / 40 / 14; D1 3 / 11 / 29 / 0; D2 1 / 0 / 28 / 0; D3 20 / 0 / 25 / 0; D4 0 / 0 / 37 / 0; D6 4 / 0 / 28 / 0; D9 0 / 0 / 8 / 0; D10 6 / 3 / 21 / 0; D11 4 / 0 / 14 / 0; D12 0 / 0 / 5 / 0; **D13, the throw-in, 0 / 11 / 0 / 14**.
+
+1. *It centres the ball better, and loses it further.* In the middle its centre is as near to the mark as ours or nearer; on 05.30 and Lakefront its worst tenth is much further away, most of all for a near ball. Ours leaves the ball room on purpose, so a larger median is no fault of ours.
+2. *Its ball finder is not the weak part.* Its finds through our chooser and camera have the ball in the picture as often as ours (270, 490, 90). On those marks the difference lies in the choosing and the camera. Ours is nearer to the ball itself: within 3 widths 30 and 67 marks more on 05.30 and Lakefront, 1 fewer on 05.28.
+3. *Where it is better than ours:* the throw-in D13 and the high ball D1.
+4. *Most of the seconds in which the two differ have no mark,* above all the longest, 67384 to 68456 on 05.30 (54.8 s). There nothing here says who is right. Those stretches need a person's look.
+
+Lists: `keep/apart-GAME.json`, and `-bare.json` with the frames alone.
+
 ## 2026-12-27 — Ruling: what is frozen is the plain product; the settings are counted beside it. Written before the product files of Lakefront and Fairport 05.28 were read
 
 1. **The frozen primary is the product's plain `b-hare2s-prev`, with the confirming choice and the hold both off.** Neither joins, whatever the other two games show. By the letter the confirming choice failed its joining rule on Fairport 05.30 (266 marks in the picture against 270 allowed to differ by 2). The rule compared the product with a live run on other finds, so it measured the finds and not the setting. A rule rewritten after that was known should not choose what is frozen.
@@ -61,7 +113,7 @@ The rule below was written when that product's camera was thought not to be at h
 | Lakefront | 7175 | 0.94 | -0.04 | 7171 to 7179 |
 | Fairport 05.28 | 1175 | 0.96 | 0.15 | 1171 to 1179 |
 
-It is one shift a game, sure to about 6 frames (0.3 s). Its first 58 s, 360 s and 59 s of the recordings have no centre, all of it before the first half or at its very start. The numbers of the void count for our own ways and for its finds in our camera had been seen when this was written; they do not depend on the shift.
+It is one shift a game, sure to about 6 frames (0.3 s). Its first 58 s, 360 s and 59 s of the recordings have no centre, all of it before the first half. The numbers of the void count for our own ways and for its finds in our camera had been seen when this was written; they do not depend on the shift.
 
 ## 2026-12-27 — Rule, before the count: our camera beside one driven by the reference model's finds
 
