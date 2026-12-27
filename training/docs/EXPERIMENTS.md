@@ -2,6 +2,19 @@
 
 Each experiment has: hypothesis, method, result, conclusion. Failures are as valuable as successes.
 
+## 2026-12-27 — Planned: what makes the path of live Lakefront worse than its replay's. Written before a swapped path was chosen
+
+Live Lakefront (`b-hare1s-prev-keepc`) has the ball in the picture at 476 of 504 marks, its replay at 498; leaving out the finds under 0.1 gives 482. The ball is among the finds at 376 marks in both. Counted over all looks before this was written: the frame numbers are the same; places are the same (median 0, also in tiles at the picture's edge); there are not more finds of 0.1 to 0.3 (12,574 live, 12,907 in the replay); no find is there twice (none within 10 px, 9 pairs of 0.3 or more within 20 px against 18). What does differ: of 10,044 finds of 0.2 or more that both have, 1,848 have a score more than 0.1 apart, as often higher as lower, and each has finds of its own (30,203 live, 24,403 of them under 0.1; 8,307 in the replay).
+
+Four paths on Lakefront, chosen in the same way, from finds put together of the two. A find is the same one within 6 px.
+
+- *control:* the replay's finds through this same route. It must give the replay's path, or the rest is not read.
+- *live finds, replay's values:* what live has; where the replay has the same find, its place, score and width.
+- *replay's finds, live values:* the other way round.
+- *both:* the live finds with their values, and those only the replay has.
+
+*Read as:* the live run is 22 marks short in the picture and 35 in right. A difference carries the gap if undoing it alone brings back at least half of both (11 and 18). If the values and the finds each bring back less, or if the replay's finds with live values lose as much as the live run, it is the chooser that tips over at small changes, and the mend belongs there. No way comes of this and no name.
+
 ## 2026-12-27 — Planned: the live run of Fairport 05.28 without its finds under 0.1. Written before the path was chosen
 
 A check of the live program against the replay, not a new way: it gives no row to the naming rule. The live file's finds under 0.1 are left out, everything else stays, and the path is chosen as both were (`clip_path.py`, the saved players at every 4th look). Live, live with the cut and the replay stand side by side at the 90 marks and over the looks in play.
