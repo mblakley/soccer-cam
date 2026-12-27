@@ -407,3 +407,27 @@ def test_a_failing_model_closes_the_reading_at_once(reading):
         else:
             hare_pointer.detect_tiles(frames, detector, {0: []}, 1)
     assert closed == [1]
+
+
+def test_far_crops_are_left_out_only_when_asked():
+    polygon = np.array(
+        [[1000, 600], [3000, 600], [3000, 1400], [1000, 1400]], np.float32
+    )
+    every = hare_search.search_grid(4096, 2160, 256, polygon)
+    kept = hare_search.search_grid(4096, 2160, 256, polygon, skip_far=True)
+    assert hare_search.search_grid(4096, 2160, 256, polygon, skip_far=False) == every
+    assert set(kept) < set(every)
+
+    def apart(x, y):  # the gap between the crop and this rectangle
+        return np.hypot(
+            max(1000 - (x + 128), 0, (x - 128) - 3000),
+            max(600 - (y + 128), 0, (y - 128) - 1400),
+        )
+
+    assert kept == [(x, y) for x, y in every if apart(x, y) <= hare_search.FAR_CROPS_PX]
+
+
+def test_an_outline_passing_through_a_crop_keeps_it():
+    # no corner of the crop within reach, no corner of the outline near: it crosses the middle
+    thin = np.array([[0, 500], [2000, 500], [2000, 501], [0, 501]], np.float32)
+    assert hare_search.comes_near(1000, 500, 256, thin, 100.0)
