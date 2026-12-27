@@ -64,6 +64,8 @@ LABEL_PATHS: dict[str, str] = {
     "training/experiments/hare/label_sets.py": "reader",
     "training/experiments/hare/loop_dev.py": "reader",
     "training/experiments/hare/mine_finds.py": "trainer",
+    # judges the times a camera is away by a set's answers; writes no label
+    "training/experiments/hare/moments_seen.py": "reader",
     "training/experiments/hare/near_feet.py": "reader",
     "training/experiments/hare/panel_test.py": "reader",
     "training/experiments/hare/reference_labels.py": "trainer",
