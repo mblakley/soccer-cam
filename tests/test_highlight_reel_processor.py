@@ -232,6 +232,7 @@ async def test_happy_path_renders_uploads_and_reports(
     assert [c.verb for c in work.calls if c.verb != "progress"] == [
         "details",
         "claim",
+        "details",  # again: the clips may have changed before the claim
         "latest",
         "complete",
     ]
@@ -771,6 +772,76 @@ async def test_claim_lost_skips_rendering(
     stub_trim_video.assert_not_called()
 
 
+class _ClipsChangeAtClaim(FakeWorkSource):
+    """``details`` answers ``after`` once the reel is claimed (an exception is raised)."""
+
+    def __init__(self, reel_id: str, before: list[dict], after):
+        super().__init__(details={reel_id: {"clips": before}})
+        self._after = after
+
+    async def claim(self, item):
+        claimed = await super().claim(item)
+        if isinstance(self._after, Exception):
+            self.errors["details"] = self._after
+        else:
+            self.details_by_id[item.id] = {"clips": self._after}
+        return claimed
+
+
+@pytest.mark.asyncio
+async def test_a_clip_that_left_the_reel_before_the_claim_is_not_in_the_video(
+    tmp_path, stub_trim_video, stub_combine_videos
+):
+    """A tag moved to another player between the fetch and the claim: its clip isn't cut."""
+    _stage_recording(tmp_path, "game-A")
+    stays = _make_moment_clip(0, "game-A", start=100.0, end=110.0)
+    moved = _make_moment_clip(1, "game-A", start=200.0, end=220.0)
+    work = _ClipsChangeAtClaim("reel-moved", [stays, moved], [stays])
+    processor = _make_processor(tmp_path, work=work)
+    await _drain(
+        processor, {"id": "reel-moved", "title": "Moved", "source": "moment_tagger"}
+    )
+
+    assert [c.args[2] for c in stub_trim_video.call_args_list] == ["100.000"]
+    assert len(work.called("complete")) == 1
+
+
+@pytest.mark.asyncio
+async def test_clips_that_cannot_be_fetched_after_the_claim_are_tried_again_later(
+    tmp_path, stub_trim_video, stub_combine_videos
+):
+    """Nothing is cut from the clips fetched before the claim, and the reel isn't failed."""
+    _stage_recording(tmp_path, "game-A")
+    work = _ClipsChangeAtClaim(
+        "reel-again", [_make_clip(0, "game-A")], RuntimeError("GET 500")
+    )
+    processor = _make_processor(tmp_path, work=work)
+    await _drain(processor, {"id": "reel-again", "title": "Again"})
+
+    stub_trim_video.assert_not_called()
+    assert work.called("complete") == [] and work.called("fail") == []
+    assert "reel-again" in processor._not_before
+    assert "reel-again" in processor.unsettled_reels()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("after", "why"),
+    [([], "no clips any more"), ([_make_clip(1, "game-B")], "game-B")],
+)
+async def test_a_claimed_reel_that_cannot_be_cut_any_more_fails_with_the_reason(
+    tmp_path, stub_trim_video, stub_combine_videos, after, why
+):
+    _stage_recording(tmp_path, "game-A")
+    work = _ClipsChangeAtClaim("reel-gone", [_make_clip(0, "game-A")], after)
+    await _drain(
+        _make_processor(tmp_path, work=work), {"id": "reel-gone", "title": "Gone"}
+    )
+
+    stub_trim_video.assert_not_called()
+    assert why in _only(work, "fail")[0]
+
+
 @pytest.mark.asyncio
 async def test_idempotent_upload_when_youtube_video_id_present(
     tmp_path, stub_trim_video, stub_combine_videos
@@ -946,8 +1017,7 @@ async def test_moment_reel_happy_path_renders_uploads_and_reports(
     await _drain(processor, reel)
     await asyncio.sleep(0)
 
-    (details,) = work.called("details")
-    assert details.id == "reel-m1"
+    assert {c.id for c in work.called("details")} == {"reel-m1"}
     assert [c.id for c in work.called("claim")] == ["reel-m1"]
     (result,) = _only(work, "complete")
     assert result["youtube_video_id"] == "YT_REEL_123"
@@ -1150,7 +1220,12 @@ async def test_routing_mixed_sources_in_one_pass(
     await _drain(processor, manual_reel, moment_reel)
     await asyncio.sleep(0)
 
-    assert [c.id for c in work.called("details")] == ["reel-manual", "reel-moment"]
+    assert [c.id for c in work.called("details")] == [
+        "reel-manual",
+        "reel-manual",
+        "reel-moment",
+        "reel-moment",
+    ]
     trims = [(c.args[2], c.args[3]) for c in stub_trim_video.call_args_list]
     assert trims == [("10.000", "10.000"), ("110.500", "30.000")]
     # Both reels were claimed and completed (no fails).
