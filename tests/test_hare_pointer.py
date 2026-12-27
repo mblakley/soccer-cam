@@ -312,6 +312,7 @@ class _FailsAt:
 def test_a_chip_failure_in_the_second_reading_reads_the_same_pictures(
     tmp_path, monkeypatch
 ):
+    monkeypatch.setattr(av, "open", REAL_AV_OPEN)
     path = tmp_path / "in.mp4"
     with av.open(str(path), "w") as box:
         stream = box.add_stream("h264", rate=Fraction(20))
