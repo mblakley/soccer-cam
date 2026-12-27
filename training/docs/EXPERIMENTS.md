@@ -86,6 +86,12 @@ The replay of a centred tile was found to read too good (863d07d1), so the resul
 - *Better than the way itself* if, on Fairport 05.30 and Lakefront, it has fewer times of 5 s or more out of the picture on which both references agree on at least one game and more on neither, none over 8 s added, and at most 2 fewer marks in the picture on each; and on 05.28 no more such times, none over 8 s added, and at most 1 mark fewer. By a person's places: no more confirmed times.
 - *For the naming rule* they are late rows: a declared second at most.
 
+*Added the same day, before any of these rows was counted:* the filled way, `b-hare1s-prev-fill`, is a candidate now and joins them.
+
+- *Fairport 05.28:* `b-hare1s-prev-fill` is counted there for the first time, like the other ways on that game; it names nothing.
+- *`b-hare1s-prev-wary-field-fill`:* the choosing above on `b-hare1s-prev`, and then its gaps, those left by finds not taken up among them, filled from the Hare's own path as in `-fill`. The filling path is chosen as ever, without the remedy, so a thing the remedy refused can come back if the Hare's path goes through it. It is judged against `b-hare1s-prev-fill` by the rule above. `b-hare1s-prev-wary-field` is counted because the filled way is made from it; it is shown beside `b-hare1s-prev`.
+- *Late:* `-fill` was made after Fairport 05.30 and Lakefront had been read, and so were all rows here. Every table says so.
+
 ## 2026-12-27 — Planned: a mend in the chooser: a strong find is deleted as a fixed thing only among strong ones. Written before it was built
 
 Before it chooses, the chooser deletes what stays at one spot: finds within 8.6 px that come back for 60 s or more, in a tenth of the looks or more, with no gap over 45 s, from a score of 0.05 on. A live search looks at a kept place at every look, so weak finds there make a "fixed thing" in which a ball lying still is deleted with them.
