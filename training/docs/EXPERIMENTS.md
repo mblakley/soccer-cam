@@ -46,6 +46,8 @@ One run of at most 30 minutes, tonight, by `laptop_run.py`; a hard stop in the s
 
 If the stretch cannot cover all parts in the time, the players' search is dropped first and that is said before the run. The run stops its looks after 25 minutes; what it did by then is what it reports.
 
+**Added 2026-12-27, before the hand-started run, for the candidate in the scorer's order.** The scorer's whole-game form needs every find of the Hare before a tile can be chosen, so the program reads the video twice: once for the Hare and the players, once for Detector B's tiles. The candidate's laptop hours are the sum above, from the run's seconds a stage, **plus one more decode of the game** (seconds a frame decoded x 108,000 / 3600), and the line says so. The second pass needs fewer pictures made than the run's decoding figure holds, so this charges it no less than it costs. The hours reckoned so far (7.96 and 8.21 for `b-hare2s-prev`) hold one reading of the video.
+
 ## 2026-12-26 — Result: the second round of mining ends at its check; turn 1's model stands
 
 The round made 3,067 pairs from the nine games (1,244 beside the field, 1,262 inside, 561 on the outline). Left out as a ball by the second finder: 292 beside, 192 inside, 272 on the outline; as the marked ball: 37, 61 and 58. A reader who saw only 60 squares drawn at random answered "yes, a ball" for 4, "cannot tell" for 2 and "no" for 54. The limit fixed before the round was 3 "yes", so the turn ends here: nothing is trained on the round and `level-no-unchecked-near-mined` stays the model. The four were not looked at again to change the count.
