@@ -132,3 +132,22 @@ def test_a_ball_that_rests_on_a_fixed_spot_keeps_its_arrival_and_departure():
     kept = sum(not marks[i][1] for i in moving)
     assert kept >= len(moving) - 3
     assert all(marks[i][1] for i in range(560, 660))
+
+
+def test_equal_cells_are_taken_in_one_order_on_every_machine(monkeypatch):
+    # Three still things in neighbouring cells, each in every frame. Which two are
+    # one spot depends on which cell is taken first.
+    times = np.arange(400) * 0.2
+    frames = [[[x, 300.0, 0.7] for x in (1000.0, 1020.0, 1045.0)] for _ in times]
+    real = np.argsort
+
+    def ties_reversed(a, *args, **kwargs):
+        """An unstable sort as another machine might run it."""
+        if kwargs.get("kind") == "stable":
+            return real(a, *args, **kwargs)
+        a = np.asarray(a)
+        return np.lexsort((-np.arange(len(a)), a))
+
+    monkeypatch.setattr(np, "argsort", ties_reversed)
+    marks = fixed_response_rows(times, frames, HEIGHT)
+    assert all(m.tolist() == [True, True, False] for m in marks)
