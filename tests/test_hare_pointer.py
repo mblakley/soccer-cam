@@ -538,7 +538,7 @@ def test_a_still_thing_outside_the_outline_is_not_confirmed():
     assert choice[0] == 0
 
 
-SQUARE = [[0, 0], [4000, 0], [4000, 2000], [0, 2000]]
+OUTLINE = [[0, 0], [4000, 0], [4000, 2000], [0, 2000]]
 
 
 def _track(lost, places=None, on_again=(), n=300, frames=None, edge=100.0):
@@ -554,7 +554,7 @@ def _track(lost, places=None, on_again=(), n=300, frames=None, edge=100.0):
 
 
 def _exits(*args, **kwargs):
-    return exit_hold.exits(*_track(*args, **kwargs), SQUARE)
+    return exit_hold.exits(*_track(*args, **kwargs), OUTLINE)
 
 
 def test_exits_found_near_the_outline_after_a_gap():
@@ -587,7 +587,7 @@ def test_held_moves_the_camera_only_where_the_ball_comes_back_to_that_place():
         conf = on.astype(float)
         given = np.tile([2000.0, 500.0], (len(on), 1))
         seen = xy.copy()
-        out, sure = exit_hold.held(frames, times, xy, conf, given, conf, SQUARE)
+        out, sure = exit_hold.held(frames, times, xy, conf, given, conf, OUTLINE)
         assert np.array_equal(xy, seen) and np.all(given == [2000.0, 500.0])
         if not kept:
             assert np.array_equal(out, given) and np.array_equal(sure, conf)
@@ -599,5 +599,5 @@ def test_held_moves_the_camera_only_where_the_ball_comes_back_to_that_place():
     # a gap with no return is not held
     frames, times, on, xy = _track((290, 300))
     conf = on.astype(float)
-    out, sure = exit_hold.held(frames, times, xy, conf, xy, conf, SQUARE)
+    out, sure = exit_hold.held(frames, times, xy, conf, xy, conf, OUTLINE)
     assert np.array_equal(sure, conf)
