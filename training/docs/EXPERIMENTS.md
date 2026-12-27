@@ -2,6 +2,13 @@
 
 Each experiment has: hypothesis, method, result, conclusion. Failures are as valuable as successes.
 
+## 2026-12-27 — Ruling: what is frozen is the plain product; the settings are counted beside it. Written before the product files of Lakefront and Fairport 05.28 were read
+
+1. **The frozen primary is the product's plain `b-hare2s-prev`, with the confirming choice and the hold both off.** Neither joins, whatever the other two games show. By the letter the confirming choice failed its joining rule on Fairport 05.30 (266 marks in the picture against 270 allowed to differ by 2). The rule compared the product with a live run on other finds, so it measured the finds and not the setting. A rule rewritten after that was known should not choose what is frozen.
+2. **Kept as an amendment after Fairport 05.30, for information, choosing nothing.** For each setting, on the product's own files, on against off on the same finds: (a) our chooser with that setting gives the product's path at every look; (b) at most 2 marks fewer in the picture and no counted loss over 8 s added, and whether the setting takes a game below 95% in the picture or over 4 losses of 5 s or more; (c) on at least one game a counted loss over 8 s goes that the product has with the setting off. Four views a game: off, confirming, hold alone, confirming with the hold.
+3. **Beside the primary on the unseen game,** none with a say in its verdict: product with the confirming choice, with the hold, with both, `b-hare1s-prev-fill`, and the reference product's own camera.
+4. **The scorer is the shipped file (a8367f79). It is fitted on Fairport 05.30,** so every product figure on that game is not a judged one; the live run there used weights fitted on Lakefront. The product's judged games are Lakefront and Fairport 05.28.
+
 ## 2026-12-27 — Result, first of three games: the fixed product on Fairport 05.30 passes its gate; with the confirming choice it is 4 marks from the live row, not 2
 
 Rule 0423ebb0. The product's finds, tiled players (42.5 a look) and Hare finds come from its run on the 1060; **every path was chosen on the MacBook**, product cc09695d, counts at 032cb9ce. Losses by the measure since 1:20 PM: agreed, Mark's and the reader's, 5 s or more, over 8 s, longest. The confirming choice is a late way.
@@ -22,7 +29,10 @@ Rule 0423ebb0. The product's finds, tiled players (42.5 a look) and Hare finds c
 
 1. *The four marks are one long kick.* The product has the ball out of the picture at all 5 marks from 15104 to 15144 (2 s), with the confirming choice and without it, and has one that the live path misses. The confirming choice itself does the same in both: one mark more in the picture (269 to 270, 265 to 266) and 6 and 7 fewer right.
 2. *The chooser is the same:* ours on the product's finds gives the product's path at all 10,239 places. So the difference comes from the product's own finds, players and Hare finds.
-3. *Not read by anybody:* 65000, 8.1 s, disputed, out of the product's picture without the confirming choice; with it that time is gone.
+3. *Against the 95% line, not rounded:* the plain product has 265 of 280 marks in the picture, 94.6%, one mark under the line; with the confirming choice 266, 95.0%; the live run 269, 96.1%. The marks at the kick, frames 15104, 15116, 15124, 15136 and 15144: in the picture in both live rows, out of it in both product rows.
+4. *Why, found on the saved finds of the two runs:* the raw Hare scores match (13,454 finds, largest difference 0.0011). The product's scorer is **fitted on this very game**, the live run's on Lakefront; at frame 15112 they rank the tiles differently and the product reads one without the ball. **So the product's figures on this game are not judged figures.**
+5. *The gain that had brought the confirming choice back,* the 14.2 s in the live run, is not in the product's plain path (longest 7.1 s): it was inside the difference between two runs.
+6. *Not read by anybody:* 65000, 8.1 s, disputed, out of the product's picture without the confirming choice; with it that time is gone.
 
 ## 2026-12-27 — Rule: a hold is kept only where the ball comes back (`--aim exit-back`)
 
