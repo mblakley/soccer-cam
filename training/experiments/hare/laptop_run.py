@@ -268,7 +268,10 @@ def choose(a, done: list, clock: Clock) -> dict:
         child = subprocess.Popen(command, stdout=subprocess.DEVNULL, stderr=said, text=True)  # fmt: skip
         while child.poll() is None:
             try:
-                peak = max(peak, memory(psutil.Process(child.pid))["peak_gb"])
+                # a virtual environment's python starts the real one: count the whole tree
+                tree = [psutil.Process(child.pid)]
+                tree += tree[0].children(recursive=True)
+                peak = max(peak, sum(memory(p)["rss_gb"] for p in tree))
             except psutil.Error:
                 pass
             if time.perf_counter() - began > a.choose_s:

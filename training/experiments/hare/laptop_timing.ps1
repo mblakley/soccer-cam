@@ -1,9 +1,14 @@
 <#
 Time the Hare's way on this computer, started by hand, with nothing else needed: no network, no session, no input.
 
+It closes nothing. It writes down the free memory and which large programs are running, and stops before doing
+anything if less than the job needs is free. It then waits for a quiet processor (under 25 percent, sampled every
+5 seconds, for a minute on end), 10 minutes at most, and starts anyway if there is none, saying so.
+
 It works on what is staged in its own folder (B.onnx, person.onnx, hare\, game\ with game.json, ball_labels.jsonl and
 the clips): a short pass first, which stops everything if the models are not on the wanted chip, then the timing run,
-30 minutes at most for both. The staged clips and models are then deleted. What is left: result.txt, whose last line
+30 minutes at most for both. Once a pass has started, the staged clips and models are deleted at the end; a stop before that keeps them,
+writes result-not-run-<time>.txt and can be run again. What is left: result.txt, whose last line
 says "done" or "stopped because ...", and the folder result\ with the timings (progress.jsonl keeps one line for every
 50 looks, so a run that was cut short still has them).
 
@@ -17,6 +22,9 @@ param(
     [int]$LimitMinutes = 30,
     [int]$LoopSeconds = 1200,
     [int]$ChooseSeconds = 450,
+    [double]$NeedGB = 6.0,
+    [int]$QuietSeconds = 60,
+    [int]$WaitQuietMinutes = 10,
     [switch]$AnyChip
 )
 $ErrorActionPreference = 'Stop'
@@ -31,7 +39,32 @@ function Say($text) {
     Add-Content -LiteralPath $said -Value $line
 }
 
+function Running {
+    $names = [ordered]@{ 'Docker Desktop' = 'Docker Desktop|com\.docker'; 'vmmem (WSL)' = '^vmmem'; 'Discord' = '^Discord'; 'OneDrive' = '^OneDrive'
+        'Edge' = '^msedge$'; 'Chrome' = '^chrome$'; 'Claude' = '^claude' }
+    $all = Get-Process
+    foreach ($k in $names.Keys) {
+        $p = @($all | Where-Object { $_.ProcessName -match $names[$k] })
+        if ($p) { Say ("running: {0}, {1} processes, {2:n1} GB" -f $k, $p.Count, (($p | Measure-Object WorkingSet64 -Sum).Sum / 1GB)) }
+        else { Say "not running: $k" }
+    }
+}
+
+function Wait-Quiet {
+    $until = (Get-Date).AddMinutes($WaitQuietMinutes)
+    $since = $null
+    while ((Get-Date) -lt $until) {
+        $load = (Get-CimInstance Win32_PerfFormattedData_PerfOS_Processor -Filter "Name='_Total'").PercentProcessorTime
+        if ($load -ge 25) { $since = $null }
+        elseif (-not $since) { $since = Get-Date }
+        elseif (((Get-Date) - $since).TotalSeconds -ge $QuietSeconds) { Say 'the processor has been quiet'; return }
+        Start-Sleep -Seconds 5
+    }
+    Say "the processor was never quiet for $QuietSeconds s in $WaitQuietMinutes minutes: starting anyway"
+}
+
 function Pass($name, $last, $loop, $choose) {
+    $script:passed = $true
     $a = "-m training.experiments.hare.laptop_run --game-dir `"$Folder\game`" --hare `"$Folder\hare`" --b-model `"$Folder\B.onnx`" --person-model `"$Folder\person.onnx`" --first 14400 --last $last --k 1 --keep keepc --loop-s $loop --choose-s $choose --stop-gb 2 --out `"$Folder\$name`""
     if ($AnyChip) { $a += ' --any-chip' }
     $p = Start-Process $Python -ArgumentList $a -WorkingDirectory $Repo -PassThru -NoNewWindow -RedirectStandardOutput "$result\$name.log" -RedirectStandardError "$result\$name.err"
@@ -54,15 +87,19 @@ function Pass($name, $last, $loop, $choose) {
 if (Test-Path $said) { throw "there is a result already: $said (it runs once)" }
 New-Item -ItemType Directory -Force $result | Out-Null
 $script:why = $null
+$script:passed = $false
 try {
     $os = Get-CimInstance Win32_OperatingSystem
     Say ("start; up since {0:HH:mm}; {1:n1} of {2:n1} GB free" -f $os.LastBootUpTime, ($os.FreePhysicalMemory / 1MB), ($os.TotalVisibleMemorySize / 1MB))
+    Running
     foreach ($f in $staged) { if (-not (Test-Path "$Folder\$f")) { throw "$f is not staged" } }
     if (-not (Get-ChildItem "$Folder\game" -Filter *.mp4)) { throw 'no clip is staged' }
     if ((Get-FileHash "$Folder\B.onnx").Hash -notlike '0207B0C170C6*') { throw 'B.onnx is another model' }
     if ((Get-FileHash "$Folder\hare\hare.onnx").Hash -notlike 'A8DDA9307157*') { throw 'hare.onnx is another model' }
     $drive = (Get-Item $Folder).PSDrive
     if ($drive.Free -lt 25GB) { throw "less than 25 GB free on $($drive.Name):" }
+    $free = $os.FreePhysicalMemory / 1MB
+    if ($free -lt $NeedGB) { throw ("only {0:n1} GB of memory is free and {1:n1} are needed: close programs, or restart, and run it again" -f $free, $NeedGB) }
     if (-not $AnyChip) {
         if (-not (Test-Path "$DirectML\onnxruntime\__init__.py")) { throw "no DirectML runtime in $DirectML" }
         $env:SOCCERCAM_DIRECTML_RUNTIME = $DirectML
@@ -71,6 +108,9 @@ try {
     $env:PYTHONDONTWRITEBYTECODE = '1'
     $env:PYTHONUNBUFFERED = '1'
 
+    Say 'waiting for a quiet processor (10 minutes at most)'
+    Wait-Quiet
+    $began = Get-Date  # the half hour runs from here
     Say 'short pass (under two minutes): are all the models on the wanted chip?'
     Pass 'short' 14480 60 30
     if (-not $script:why) {
@@ -85,8 +125,15 @@ try {
 } catch {
     $script:why = "$_"
 } finally {
-    $gone = @($staged) + @(Get-ChildItem "$Folder\game" -Filter *.mp4 -ErrorAction SilentlyContinue | ForEach-Object { "game\$($_.Name)" })
-    foreach ($f in $gone) { if (Test-Path "$Folder\$f") { Remove-Item -LiteralPath "$Folder\$f" } }
-    Say 'the staged clips and models are deleted'
-    if ($script:why) { Say "stopped because $script:why" } else { Say 'done' }
+    if ($script:passed) {
+        $gone = @($staged) + @(Get-ChildItem "$Folder\game" -Filter *.mp4 -ErrorAction SilentlyContinue | ForEach-Object { "game\$($_.Name)" })
+        foreach ($f in $gone) { if (Test-Path "$Folder\$f") { Remove-Item -LiteralPath "$Folder\$f" } }
+        Say 'the staged clips and models are deleted'
+        if ($script:why) { Say "stopped because $script:why" } else { Say 'done' }
+    } else {
+        Say "stopped because $script:why"
+        Say 'nothing was run and nothing was deleted'
+        Move-Item -LiteralPath $said "$Folder\result-not-run-$((Get-Date).ToString('HHmmss')).txt"
+        Remove-Item -LiteralPath $result -Recurse
+    }
 }
