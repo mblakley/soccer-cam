@@ -113,7 +113,8 @@ def pointed(asked: list[str]) -> list:
             if (
                 m := re.fullmatch(
                     POINTED,
-                    w.removesuffix("-wary-kept")
+                    w.removesuffix("-wary-field-kept")
+                    .removesuffix("-wary-kept")
                     .removesuffix("-wary")
                     .removesuffix("-line")
                     .removesuffix("-mid")
@@ -138,7 +139,9 @@ def choosing(way: str, work: Path, a, margin) -> list:
         call[call.index("--out") + 1] = work / "out" / way
         at = call.index("--every")
         return [*call[:at], "--players-every", 0, *call[at:]]
-    if way.endswith(("-wary", "-wary-kept")):  # two_stage_finds.WARY, WARY_KEPT
+    if way.endswith(
+        ("-wary", "-wary-kept", "-wary-field-kept")
+    ):  # two_stage_finds.WARY, WARY_KEPT, WARY_FIELD
         base = way[: way.index("-wary")]
         call = choosing(base, work, a, margin)
         told = [text.split("=", 1)[1].split(",") for text in a.other if text.startswith("s=")]  # fmt: skip
@@ -148,7 +151,8 @@ def choosing(way: str, work: Path, a, margin) -> list:
             call[call.index("--finds") + 1] = work / "finds" / f"{way}.json"
         call[call.index("--out") + 1] = work / "out" / way
         at = call.index("--every")
-        return [*call[:at], "--wary", *told[0], *call[at:]]
+        outside = ["--wary-field"] if way.endswith("-field-kept") else []
+        return [*call[:at], *outside, "--wary", *told[0], *call[at:]]
     if way.endswith("-twice"):  # two_stage_finds.TWICE
         call = choosing(way.removesuffix("-twice"), work, a, margin)
         at = call.index("--out")

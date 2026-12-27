@@ -207,8 +207,9 @@ AIMED = ("-line", "-mid")
 BASE |= {f"b-hare1s-prev-keepc{x}": "b-hare1s-prev-keepc" for x in AIMED}
 BASE[f"b-hare1s-prev-keepc{NO_PLAYERS}-line"] = f"b-hare1s-prev-keepc{NO_PLAYERS}"
 # a weak find must be confirmed before the path takes it up; with -kept also before Detector B's kept place moves to it
-WARY, WARY_KEPT = "-wary", "-wary-kept"
-BASE |= {f"b-hare1s-prev-keepc{x}": "b-hare1s-prev-keepc" for x in (WARY, WARY_KEPT)}  # fmt: skip
+# and with -field-kept finds outside the outline must be confirmed wherever they stand
+WARY, WARY_KEPT, WARY_FIELD = "-wary", "-wary-kept", "-wary-field-kept"
+BASE |= {f"b-hare1s-prev-keepc{x}": "b-hare1s-prev-keepc" for x in (WARY, WARY_KEPT, WARY_FIELD)}  # fmt: skip
 SEEN_PX = 60.0  # as near as the strong path is read (strong_path.APART_PX)
 LISTED_S = 5.0  # a hold this long is listed with its time
 SURE_S = 2.0  # a stretch on a wrong object this long has to be found out
@@ -421,16 +422,28 @@ def run_keep(grid, b, hare, looks, k: int, hold, expect_floor, centred: bool, sp
     return frames, counts, kept_n, doubt_n
 
 
-def run_wary(grid, b, hare, looks, k: int, hold, expect_floor, did=None) -> tuple:
+def run_wary(grid, b, hare, looks, k: int, hold, expect_floor, did=None, field=None) -> tuple:  # fmt: skip
     """``run_keep`` centred, but the kept place moves at once only to a find of ``WEAK`` or more, or to one inside the kept tile. A weaker
     one elsewhere is the candidate: for ``LOOKS_ON`` looks Detector B looks at a tile on it too, and once it is found there at ``SEEN_AGAIN``
-    of them, at one or more within ``SAME_PX`` of one of the Hare's best ``TOP``, the kept place moves to it. ``hare`` in the order that points."""
+    of them, at one or more within ``SAME_PX`` of one of the Hare's best ``TOP``, the kept place moves to it. ``hare`` in the order that points.
+    ``field``, the outline and the size of the picture: a find outside it under ``CLEAR`` moves the place only as a candidate that has moved
+    by more than the width of the ball, and has no tile of its own if it was first seen in the kept one."""
     from training.experiments.hare.clip_path import (  # noqa: PLC0415
+        CLEAR,
         LOOKS_ON,
         SAME_PX,
         SEEN_AGAIN,
         WEAK,
+        widths_outside,
     )
+
+    beyond: dict[tuple, float] = {}
+    if field:
+        every = list({(f[0], f[1]) for t in looks for f in b.get(t, []) if f[2] >= expect_floor})  # fmt: skip
+        beyond = dict(zip(every, widths_outside(every, *field).tolist(), strict=True))
+
+    def outside(f) -> float:
+        return beyond.get((f[0], f[1]), 0.0)
 
     def inside(f, place):
         return bool(place) and max(abs(f[0] - place[0]), abs(f[1] - place[1])) <= TILE / 2  # fmt: skip
@@ -441,6 +454,7 @@ def run_wary(grid, b, hare, looks, k: int, hold, expect_floor, did=None) -> tupl
     frames, counts, kept_n, doubt_n, first = {}, [], 0, 0, begins(looks)
     did = {} if did is None else did
     did.update(dict.fromkeys(("waits", "confirmed", "dropped", "moved within the tile by a weak find", "of them without the Hare"), 0))  # fmt: skip
+    did |= {"held back in the tile, outside the outline": 0} if field else {}
     last = wait = None
     for t in looks:
         if t in first:
@@ -450,17 +464,22 @@ def run_wary(grid, b, hare, looks, k: int, hold, expect_floor, did=None) -> tupl
             tiles |= grid.holding(f[0], f[1], hold)
         rows = b.get(t, [])
         kept, doubtful = strike(grid, rows, tiles)
-        squares = [p for p in (last, wait and wait["place"]) if p]
+        squares = [p for p in (last, wait and wait["own tile"] and wait["place"]) if p]  # fmt: skip
         kept += [f for f in rows if f not in kept and any(inside(f, p) for p in squares)]  # fmt: skip
         frames[t] = best(kept, TOP)
         counts.append(len(tiles) + len(squares))
         kept_n, doubt_n = kept_n + len(kept), doubt_n + doubtful
         sure = best([f for f in kept if f[2] >= expect_floor], len(kept))
-        if sure and sure[0][2] >= WEAK:
-            last, wait = sure[0], None
+        if clear := [f for f in sure if f[2] >= (CLEAR if outside(f) else WEAK)]:
+            last, wait = clear[0], None
             continue
-        waited, near = wait is not None, [f for f in sure if inside(f, last)]
-        top = sure[0] if sure and not inside(sure[0], last) else None
+        near = [f for f in sure if inside(f, last) and not outside(f)]
+        waited, top = wait is not None, None
+        if sure and (outside(sure[0]) or not inside(sure[0], last)):
+            top = sure[0]
+            own_tile = not inside(top, last)
+            if not own_tile:
+                did["held back in the tile, outside the outline"] += 1
         if near:
             last = near[0]
             did["moved within the tile by a weak find"] += 1
@@ -470,14 +489,17 @@ def run_wary(grid, b, hare, looks, k: int, hold, expect_floor, did=None) -> tupl
             if here := [f for f in sure if inside(f, wait["place"])]:
                 wait["place"], wait["found"] = here[0], wait["found"] + 1
                 wait["met"] |= met(here[0], t)
-            if wait["found"] >= SEEN_AGAIN and wait["met"]:
+            was = wait["first"]
+            far = outside(was) or outside(wait["place"])
+            moved = not far or np.hypot(wait["place"][0] - was[0], wait["place"][1] - was[1]) > far  # fmt: skip
+            if wait["found"] >= SEEN_AGAIN and wait["met"] and moved:
                 last, wait = wait["place"], None
                 did["confirmed"] += 1
             elif wait["looks"] == LOOKS_ON:
                 wait = None
                 did["dropped"] += 1
         if top and not waited:
-            wait = {"place": top, "looks": 0, "found": 0, "met": False}
+            wait = {"place": top, "first": top, "own tile": own_tile, "looks": 0, "found": 0, "met": False}  # fmt: skip
             did["waits"] += 1
     return frames, counts, kept_n, doubt_n
 
@@ -1802,6 +1824,8 @@ def main(argv=None):
                 if 1 in a.pointed:
                     more[f"b-hare1s-prev-keepc{WARY_KEPT}"] = run_wary(a.grid, b, others[x], looks, 1, a.hold, a.expect_floor, waited := {})  # fmt: skip
                     print(f"the kept place of {WARY_KEPT}: {waited}")
+                    more[f"b-hare1s-prev-keepc{WARY_FIELD}"] = run_wary(a.grid, b, others[x], looks, 1, a.hold, a.expect_floor, waited := {}, (polygon, a.size))  # fmt: skip
+                    print(f"the kept place of {WARY_FIELD}: {waited}")
                 result |= more
                 a.watched |= {w: other_row(crops_of_other[x]) for w in more}
             if a.pointed and ORDERED.get(x) in RARER:

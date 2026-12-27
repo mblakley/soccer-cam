@@ -522,13 +522,45 @@ def without_camera():
 # a find of the path under WEAK that it comes to by a restart, or more than BREAK_S after the one before, must be confirmed: of the next
 # LOOKS_ON looks the path is on finds linked to it at SEEN_AGAIN or more, at one or more of them within SAME_PX of a find of the Hare
 WEAK, BREAK_S, LOOKS_ON, SEEN_AGAIN, SAME_PX, WARY_ROUNDS = 0.3, 1.0, 3, 2, 60.0, 100
+# a find outside the field's outline is in doubt under this, wherever it stands, and must also move to be confirmed
+CLEAR = 0.5
 
 
-def unconfirmed(times, rows, choice, links, hare) -> list[tuple[int, int]]:
+def widths_outside(places, polygon, size) -> np.ndarray:
+    """How wide the ball should be at each place outside the outline, px; 0 for a place inside it or on it. Where the outline does not say
+    how wide, it is the width at its nearest point."""
+    import cv2  # noqa: PLC0415
+
+    from training.experiments.hare.scoreboard import (  # noqa: PLC0415
+        LEAST_PX,
+        widths_at,
+    )
+
+    places = np.asarray(places, float).reshape(-1, 2)
+    ring, out = np.asarray(polygon, np.float32).reshape(-1, 1, 2), np.zeros(len(places))
+    far = np.array([cv2.pointPolygonTest(ring, (float(x), float(y)), False) < 0 for x, y in places], bool)  # fmt: skip
+    if not far.any():
+        return out
+    out[far] = widths_at(places[far], polygon, size)
+    if (unknown := np.flatnonzero(np.isnan(out))).size:
+        a = np.asarray(polygon, float)
+        along = np.roll(a, -1, 0) - a
+        at = []
+        for p in places[unknown]:
+            share = np.clip(((p - a) * along).sum(1) / np.maximum((along**2).sum(1), 1e-9), 0, 1)  # fmt: skip
+            near = a + share[:, None] * along
+            at.append(near[np.hypot(*(near - p).T).argmin()])
+        out[unknown] = np.nan_to_num(widths_at(at, polygon, size), nan=LEAST_PX)
+    return out
+
+
+def unconfirmed(times, rows, choice, links, hare, outside=None) -> list[tuple[int, int]]:  # fmt: skip
     """The finds of the path, as (look, find), that are in doubt and not confirmed. The ones linked behind such a find are looked at as
     if the path came to each afresh. ``hare``: the places of the other finder at every look. The looks after half-time confirm nothing
-    before it, although the chooser may link over it."""
+    before it, although the chooser may link over it. ``outside``: ``widths_outside`` of every look's finds; one outside under ``CLEAR`` is in
+    doubt wherever it stands, must also have moved by more than that width, and the looks that confirm it are confirmed with it."""
     on, out, gone = np.flatnonzero(np.asarray(choice) >= 0), [], False
+    with_it: set[int] = set()
     reach = (LOOKS_ON + 0.5) * min(np.diff(times), default=0)
 
     def met(k):
@@ -537,22 +569,29 @@ def unconfirmed(times, rows, choice, links, hare) -> list[tuple[int, int]]:
     for n, k in enumerate(on):
         fresh = n == 0 or not links[k] or times[k] - times[on[n - 1]] > BREAK_S or gone
         gone = False
-        if fresh and rows[k][choice[k], 2] < WEAK:
+        score, wide = rows[k][choice[k], 2], outside[k][choice[k]] if outside else 0.0
+        if fresh and score < WEAK or wide and score < CLEAR:
             after = []
             for m in on[n + 1 :]:
                 if times[m] - times[k] > reach or not links[m]:
                     break
                 after.append(m)
             gone = not (len(after) >= SEEN_AGAIN and any(met(m) for m in after))
+            if wide and not gone:
+                m = after[-1]
+                gone = np.hypot(*(rows[m][choice[m], :2] - rows[k][choice[k], :2])) <= wide  # fmt: skip
+                with_it |= set() if gone else set(after)
+            gone = gone and k not in with_it
         if gone:
             out.append((int(k), int(choice[k])))
     return out
 
 
 @contextlib.contextmanager
-def wary(hare: dict[int, list]):
+def wary(hare: dict[int, list], field=None):
     """The chooser takes up no find that ``unconfirmed`` names: such finds are taken off its list and the path is chosen again, until none
-    is left. Only the choice is done again; the camera is planned once, from the last path. Gives what it did."""
+    is left. Only the choice is done again; the camera is planned once, from the last path. Gives what it did. ``field``: the outline and the
+    size of the picture, if finds outside it are to be confirmed too."""
     from video_grouper.inference import experiment_framer  # noqa: PLC0415
 
     was, looks, did = experiment_framer.track_ball, sorted(hare), {}
@@ -565,7 +604,11 @@ def wary(hare: dict[int, list]):
         first = np.array(choice)
         rest = [np.arange(len(r)) for r in rows]
         tick, taken, again = time.time(), [], 0
-        while (bad := unconfirmed(times, rows, choice, links, places)) and again < WARY_ROUNDS:  # fmt: skip
+        outside = None
+        if field and any(map(len, rows)):
+            every = np.concatenate([np.asarray(r, float).reshape(len(r), -1)[:, :2] for r in rows if len(r)])  # fmt: skip
+            outside = np.split(widths_outside(every, *field), np.cumsum([len(r) for r in rows])[:-1])  # fmt: skip
+        while (bad := unconfirmed(times, rows, choice, links, places, outside)) and again < WARY_ROUNDS:  # fmt: skip
             for k, i in bad:
                 rest[k] = rest[k][rest[k] != i]
                 taken.append([looks[k], *map(float, rows[k][i, :3])])
@@ -581,6 +624,7 @@ def wary(hare: dict[int, list]):
             "rounds": again, "taken off": taken, "seconds": time.time() - tick,
             "looks without a find before and after": [int((c < 0).sum()) for c in (first, choice)],
             "weak finds a linked step of over 280 px away": [looks[k] for k in steps],
+            "finds outside the outline before and after": outside and [sum(bool(outside[k][c]) for k, c in enumerate(cs) if c >= 0) for cs in (first, choice)],
         })  # fmt: skip
         return choice, links
 
@@ -857,6 +901,7 @@ def main(argv=None):
     ap.add_argument("--aim", choices=("line", "mid"), help="with --of: only the camera is planned anew, with this place to look at where the path has none (aiming)")  # fmt: skip
     ap.add_argument("--of", type=Path, metavar="SAME", help="folder of the finished path, chosen with this call; it stays as it is")  # fmt: skip
     ap.add_argument("--wary", type=Path, nargs="+", metavar="FILE", help="the Hare's finds: a weak find is taken up only if it is confirmed (unconfirmed)")  # fmt: skip
+    ap.add_argument("--wary-field", action="store_true", help="with --wary: a find outside the outline under CLEAR must be confirmed wherever it stands")  # fmt: skip
     ap.add_argument("--ball-px", type=float, help="px a model's crops are sized to the ball for (sized10: 10); none for crops of one size")  # fmt: skip
     ap.add_argument("--hare-margin", type=float, default=100, help="px beyond the outline the first finder's crops reach")  # fmt: skip
     ap.add_argument(
@@ -922,6 +967,8 @@ def main(argv=None):
         raise SystemExit("refused: --fill goes alone, and so does --aim")
     if a.wary and (a.fill or a.aim or a.ask or a.repair or a.check or a.strike_outside or a.between or saved or a.only or a.no_floor or a.find_weights):  # fmt: skip
         raise SystemExit("refused: --wary goes alone")
+    if a.wary_field and not a.wary:
+        raise SystemExit("refused: --wary-field needs --wary")
     if a.top < 1 or a.top != TOP and (a.check or a.repair):
         raise SystemExit("refused: --top is 1 or more, without --check and --repair")
     if a.near_far and not a.also:
@@ -1109,7 +1156,9 @@ def main(argv=None):
                 raise SystemExit(f"refused: {folder} is of another video or step")
         base = paths[0]["final"]
         put_in = empty_looks(base, paths[1]["final"], list(map(int, finds)), clip["fps"])  # fmt: skip
-    told, doubted = {}, {}
+    told, doubted, about = {}, {}, None
+    if a.wary_field:
+        about = json.loads(a.field.read_bytes())["polygon"], clip["size"]
     if a.wary:
         reading = time.time()
         theirs = {str(t): rows for t, rows in join(a.wary)[0].items()}
@@ -1132,7 +1181,7 @@ def main(argv=None):
         path, choosings = base, done["choosings"]
     else:
         aimed = {}
-        with filling(put_in) if a.fill else contextlib.nullcontext(), wary(told) if a.wary else contextlib.nullcontext({}) as doubted:  # fmt: skip
+        with filling(put_in) if a.fill else contextlib.nullcontext(), wary(told, about) if a.wary else contextlib.nullcontext({}) as doubted:  # fmt: skip
             path = chosen()
         for t in {s[0] for s in doubted.get("taken off", ())}:
             # a line that passes a find taken off is a line, not a find
@@ -1234,7 +1283,8 @@ def main(argv=None):
     if doubted:
         n, m = (len(doubted[k]) for k in ("taken off", "weak finds a linked step of over 280 px away"))  # fmt: skip
         print(f"wary: chosen again {doubted['rounds']} times in {doubted['seconds']:.0f} s, {n} finds taken off, {m} weak finds a linked "
-              f"step of over 280 px away stay, looks without a find {doubted['looks without a find before and after']}")  # fmt: skip
+              f"step of over 280 px away stay, looks without a find {doubted['looks without a find before and after']}, "
+              f"finds outside the outline {doubted['finds outside the outline before and after']}")  # fmt: skip
 
 
 if __name__ == "__main__":

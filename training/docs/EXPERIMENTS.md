@@ -22,7 +22,9 @@ About one mark in eight lies outside the outline, mostly balls in the air and at
 - *Not confirmed* means taken off the chooser's list and the path chosen again, as in `-wary`, in place of a price just above a miss.
 - *The kept place.* A find outside under 0.5 does not move it, not even from within the kept tile. It can be the candidate, and is confirmed as in `-wary-kept` if it has also moved by more than a width of the ball since it was first seen. A candidate that is seen first within the kept tile costs no tile of its own: it is looked for among the finds of the tiles looked at. If a look has several finds, the best one that may move the place does.
 
-**What it does not reach:** a person walking or a ball on another field moves too, and passes if the Hare sees it; a ball at rest outside the outline before a restart is taken off.
+**What it does not reach:** a person walking or a ball on another field moves too, and passes if the Hare sees it; a ball at rest outside the outline before a restart is taken off. A path that hops between two things at rest outside also counts as moved.
+
+(Changed after an independent review of the code, before a count: the last sentence.)
 
 **Judged and printed** as the other two rows: "better" only if on each game it has fewer times of 5 s or more on which both references agree, or as many with fewer over 8 s, and loses no more than 2 marks in the picture. Beside it the moments judged by a person's places. **What could go wrong, printed:** the marks in play outside the outline that were in the picture before and are not after.
 

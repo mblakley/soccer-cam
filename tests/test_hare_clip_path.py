@@ -842,6 +842,44 @@ def test_a_weak_find_after_a_restart_or_a_break_must_be_confirmed():
     assert bad([0.5, 0.2, 0.2, 0.2], [off, on, on, on], gap=1.1) == [1, 2, 3]
 
 
+def test_a_find_outside_the_outline_must_be_confirmed_and_move():
+    def bad(x, scores, outside, links=None, hare=True):
+        n = len(x)
+        rows = [np.array([[float(v), 500.0, s]]) for v, s in zip(x, scores, strict=True)]  # fmt: skip
+        links = [k > 0 for k in range(n)] if links is None else links
+        there = [r[:, :3].tolist() if hare else [] for r in rows]
+        wide = [np.array([10.0 if o else 0.0]) for o in outside]
+        return [k for k, _ in clip_path.unconfirmed(np.arange(n) * 0.4, rows, np.zeros(n, int), np.array(links, bool), there, wide)]  # fmt: skip
+
+    out, still, moves = [False] + [True] * 5, [0, 9, 9, 9, 9, 9], [0, 20, 40, 60, 80, 100]  # fmt: skip
+    # a thing at rest outside goes although it is linked, not weak by the other measure and seen by both; one that moves stays to its end
+    assert bad(still, [0.6] + [0.4] * 5, out) == [1, 2, 3, 4, 5]
+    assert bad(moves, [0.6] + [0.4] * 5, out) == []
+    assert bad(moves, [0.6] + [0.4] * 5, out, hare=False) == [1, 2, 3, 4, 5]
+    # exactly a width is not enough, 0.5 passes by itself and inside the outline nothing changes
+    assert bad([0, 5, 10, 15, 20, 25], [0.6] + [0.4] * 5, out) == []
+    assert bad([0, 0, 4, 7, 10, 10], [0.6] + [0.4] * 5, out) == [1, 2, 3, 4, 5]
+    assert bad(still, [0.6] + [0.5] * 5, out) == []
+    assert bad(still, [0.6] + [0.4] * 5, [False] * 6) == []
+    # the looks that confirmed a moving one are confirmed; what rests behind them is not
+    assert bad([0, 20, 40, 60, 80, 80, 80, 80, 80], [0.6] + [0.4] * 8, [False] + [True] * 8) == [7, 8]  # fmt: skip
+
+
+def test_how_wide_the_ball_is_at_a_place_outside_the_outline():
+    from tests.test_flight_arc import LENGTH, WIDTH, PanoramaCamera
+    from video_grouper.inference.world_geometry import _touchline_world_points
+
+    camera = PanoramaCamera()
+    ground = _touchline_world_points(LENGTH, WIDTH)
+    outline = camera.pixels(np.column_stack([ground, np.zeros(len(ground))]))
+    within = camera.pixels(np.array([[LENGTH / 2, WIDTH / 2, 0.0]]))[0]
+    lowest = outline[outline[:, 1].argmax()]
+    places = [within, [lowest[0], lowest[1] + 50], [within[0], 1.0]]
+    got = clip_path.widths_outside(places, outline.tolist(), SIZE)
+    assert got[0] == 0 and (got[1:] >= 6).all() and np.isfinite(got).all()
+    assert clip_path.widths_outside([within], outline.tolist(), SIZE).tolist() == [0.0]
+
+
 def test_the_path_is_chosen_again_without_what_nobody_confirms(tmp_path, mock_file_system, monkeypatch):  # fmt: skip
     pytest.importorskip("scipy")
     from tests.test_flight_arc import LENGTH, WIDTH, PanoramaCamera
@@ -905,6 +943,12 @@ def test_the_path_is_chosen_again_without_what_nobody_confirms(tmp_path, mock_fi
     receipt = json.loads((tmp_path / "main" / "cpu-receipt.json").read_text())
     assert not at_thing(path) and len(receipt["wary"]["taken off"]) > 20
     assert 0 < receipt["wary"]["seconds"] < receipt["choose_seconds"]
+    assert receipt["wary"]["finds outside the outline before and after"] is None
+    clip_path.main([str(a) for a in [*args, "--wary-field", "--wary", alone, "--out", tmp_path / "field"]])  # fmt: skip
+    receipt = json.loads((tmp_path / "field" / "cpu-receipt.json").read_text())
+    assert receipt["wary"]["finds outside the outline before and after"] == [0, 0]
+    with pytest.raises(SystemExit, match="wary-field needs"):
+        clip_path.main([str(a) for a in [*args, "--wary-field", "--out", tmp_path / "no"]])  # fmt: skip
     with pytest.raises(SystemExit, match="wary goes alone"):
         clip_path.main([str(a) for a in [*args, "--wary", alone, "--strike-outside", 5, "--out", tmp_path / "no"]])  # fmt: skip
 

@@ -435,6 +435,42 @@ def test_the_kept_place_waits_for_a_weak_find_elsewhere_to_be_confirmed():
     assert counts == [1, 2, 1, 0, 0]
 
 
+def test_a_find_outside_the_outline_moves_the_kept_place_only_once_it_has_moved(monkeypatch):  # fmt: skip
+    from training.experiments.hare import clip_path
+
+    # everything right of 5,000 px is outside, and the ball is 10 px wide there
+    monkeypatch.setattr(clip_path, "widths_outside", lambda places, polygon, size: np.where(np.asarray(places, float).reshape(-1, 2)[:, 0] > 5000, 10.0, 0.0))  # fmt: skip
+
+    def run(x, score, hare=True):
+        b = {8 * n: [[float(v), 1200.0, score, 8.0]] for n, v in enumerate(x)}
+        first = {0: [[float(x[0]), 1200.0, 0.9, 8.0]]}
+        seen = {t: [[*rows[0][:2], 0.9, 8.0]] for t, rows in b.items()} if hare else first  # fmt: skip
+        did: dict = {}
+        frames, counts, *_ = two_stage_finds.run_wary(GRID, b, seen, sorted(b), 1, "nearest", 0.2, did, ("outline", "size"))  # fmt: skip
+        return counts, did, frames
+
+    # at rest: never kept, only waited for; 0.5 keeps it at once
+    counts, did, _ = run([6000] * 9, 0.4)
+    assert counts == [1, 2, 2, 2, 1, 2, 2, 2, 1]
+    assert (did["waits"], did["confirmed"], did["dropped"]) == (3, 0, 2)
+    counts, did, _ = run([6000] * 9, 0.5)
+    assert counts == [1] + [2] * 8 and did["waits"] == 0
+    # one that moves is confirmed at the second look and kept; from then on it is in the kept tile and has none of its own
+    counts, did, _ = run([6000 + 20 * n for n in range(9)], 0.4)
+    assert counts == [1] + [2] * 8 and did["confirmed"] == 3
+    assert did["held back in the tile, outside the outline"] > 0
+    assert did["moved within the tile by a weak find"] == 0
+    # nor does a thing at rest at the line, seen first just inside it and then just outside
+    first = {0: [[4998.0, 1200.0, 0.25, 8.0]]}
+    b = first | {8 * n: [[5002.0, 1200.0, 0.4, 8.0]] for n in range(1, 5)}
+    did = {}
+    two_stage_finds.run_wary(GRID, b, b, sorted(b), 1, "nearest", 0.2, did, ("outline", "size"))  # fmt: skip
+    assert did["waits"] == 2 and did["confirmed"] == 0
+    # inside the outline a find of 0.3 moves the place at once, as without the outline
+    counts, did, _ = run([3000] * 9, 0.4)
+    assert counts == [1] + [2] * 8 and did["waits"] == 0
+
+
 def test_the_hare_also_searches_at_a_look_between_once_detector_b_lost_the_ball():
     ball, away = [3000.0, 600.0, 0.6, 8.0], [6000.0, 1200.0, 0.6, 8.0]
     looks = [0, 8, 16, 24, 32, 40, 1000, 1008]
@@ -514,7 +550,7 @@ def test_the_way_that_asks_comes_with_its_files_and_changes_no_other(tmp_path):
         assert found["frames"] == {t: rows[:n] for t, rows in many.items()}
     # the pointer: with the other form the Hare points at another tile, where Detector B sees nothing
     pointers = {f"{w}.json" for w in ("b-hare1", "b-hare1-prev", "b-prev1", "b-hare1-prev-100", "b-hare1s-prev", "b-hare1s-prev-150", "b-hare1s-prev-2nd", "b-hare1s-prev-keep", "b-hare1s-prev-keepc", "b-hare1-prev-keep", "b-hare1-prev-keepc", "b-hare1-prev-2nd", "b-hare1-prev-keep-2nd", "b-hare1-prev-keepc-2nd", "b-hare1s-prev-keep-2nd", "b-hare1s-prev-keepc-2nd")}  # fmt: skip
-    pointers |= {f"{w}.json" for w in ("b-hare1s-prev-4th", "b-hare1s-prev-keep-4th", "b-hare1s-prev-keepc-4th", "b-hare1s-prev-keepc-2nd-lost", "b-hare1s-prev-keepc-wary-kept", "b-hare-mix0-2nd", "b-hare-mix0-4th")}  # fmt: skip
+    pointers |= {f"{w}.json" for w in ("b-hare1s-prev-4th", "b-hare1s-prev-keep-4th", "b-hare1s-prev-keepc-4th", "b-hare1s-prev-keepc-2nd-lost", "b-hare1s-prev-keepc-wary-kept", "b-hare1s-prev-keepc-wary-field-kept", "b-hare-mix0-2nd", "b-hare-mix0-4th")}  # fmt: skip
     assert more == {"b-hare-h.json", "asked.json"} | mapped | others | pointers
     one, two = (json.loads((tmp_path / "with" / f"b-hare1-prev{x}.json").read_text())["frames"] for x in ("", "-100"))  # fmt: skip
     assert len(one["8"]) == 1 and not any(two.values())
