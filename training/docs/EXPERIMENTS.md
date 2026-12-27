@@ -38,6 +38,8 @@ Rule by the lead, 12:01 PM; the points marked * are details I settled. The measu
 - *Unreadable* is a place where fewer than half the samples carry a position. The samples meant are those of the disputed time itself, without the ones at which the clock is stopped.* It stays disputed and is named.
 - *Every stretch counts by itself; one that overlaps an agreed time already counted is not counted twice.* One that runs to the edge of what was read is given as "at least".*
 - *Result per game:* confirmed losses of 5 s or more and over 8 s, added to the agreed ones; unreadable places by name. The disputed times of 5 to 8 s are not read, so the number of times of 5 s or more stays a lower bound; "none over 8 s" is what this can settle.*
+- *Added when the reader's samples had come and before they were judged (the lead):* the clock stops at D13 (frames 5578 to 5688 of the segment) and nowhere else. At D6 the reader only guesses that the ball went out; a second figure with a stop from 2435 to 2575 is printed there and used for no verdict. A sample marked as a weak read counts as a position; where a verdict would change without these, that is said. Four samples of D3 filled from their neighbours, the ball at rest, count.
+- *The column for the open question* (a visible ball off the field and out of play stops the clock too) then also stops at D3 until 3118, at D11 until 2252, and at D5 while Mark's answers say "out of play".
 
 ## 2026-12-27 — Planned: `+window` on the live paths of the primary and the second, for the players' figures. Written before it was counted
 
