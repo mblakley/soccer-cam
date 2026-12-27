@@ -2,6 +2,15 @@
 
 Each experiment has: hypothesis, method, result, conclusion. Failures are as valuable as successes.
 
+## 2026-12-26 — Planned: the fastest way that reaches the picture target, without a search for players (`b-hare1s-prev-keepc-noplayers`). Written after both games were read, before either count
+
+`b-hare1s-prev-keepc` has the ball in the picture at 268 of 280 and 498 of 504 marks and is out by 0.10 h (entry below). The search for players is reckoned at 0.80 h, so without it the way would take about 7.1 and 7.3 h. The same is counted for `b-hare2s-prev`, whose other paths are made anyway.
+
+- **The way:** the same finds and the same tiles. Nothing is charged for a place far from the players, and the camera has no players to turn to when there is no ball. The second is the risk.
+- **Flag:** added after both games were read. It can be second under the third form of the naming rule, never the name. It reaches the target only with 266 of 280 and 479 of 504 in the picture.
+- **Printed:** all columns, the picture with its counts, the longest run of marks out of the picture, the seconds the strong path's place is outside the view, and the paired differences, with their intervals, against the same way with players: in the picture, right, and within 3 widths.
+- No row is dropped for it. Both ways are counted first in the queue, before the rows added after 7 PM.
+
 ## 2026-12-26 — Result, both games on the retrained Hare's finds (`mined`): no way under 8 hours keeps the ball in the picture at 95% of the marks on both. The provisional name is `b-hare3s-prev-keepc-2nd-twice`; the fastest way that reaches the target, `b-hare1s-prev-keepc`, takes 8.10 hours
 
 MacBook; paths and marks at commit 0b2c4e82, the rule and the two camera columns at a44fa23f. The rule (0ab174ca) was committed at 6:57 PM, the last path of Lakefront 06.07 was counted at 7:00 PM and its table was read after that. Lakefront has 504 marks in play (near 98, far 406). The camera's settings are the same for every way. "Strong place out of view" is a stand-in: the strong path is not the ball. "With strips" stays empty. The ways were shaped on these two games.
