@@ -72,6 +72,21 @@ def pointed(looks: list[int], hare: dict, grid, seen, k: int, keep: str, size) -
     return finds, tiles
 
 
+def pointed_wary(looks: list[int], hare: dict, grid, seen, k: int, size, polygon) -> tuple[dict, dict, dict]:  # fmt: skip
+    """``two_stage_finds.run_wary`` with the outline (``-wary-field-kept``), Detector B run as it asks. ``seen`` and the first two
+    returns as ``pointed``; the third says what waited. The path still has to be chosen with ``clip_path --wary --wary-field``."""
+    tiles: dict = {}
+
+    def detect(t, held, squares):
+        origins = [(int(grid.origins[i][0]), int(grid.origins[i][1])) for i in sorted(held)]  # fmt: skip
+        tiles[t] = origins + [centred(p, size) for p in squares]
+        return seen(t, tiles[t])
+
+    did: dict = {}
+    finds = two.run_wary(grid, {}, hare, looks, k, "nearest", FLOOR, did, (polygon, size), detect)[0]  # fmt: skip
+    return finds, tiles, did
+
+
 def between_places(path: dict, looks: list[int], fps: float) -> dict:
     """``{frame between two looks: the place the path has there, or None}``, filled in as ``clip_path.look_between`` does."""
     from training.experiments.hare.game_table import BRIDGE_S  # noqa: PLC0415
@@ -140,7 +155,7 @@ def main(argv=None):
     ap.add_argument("--stage", type=Path, required=True)
     ap.add_argument("--out", type=Path, required=True)
     ap.add_argument("--k", type=int)
-    ap.add_argument("--keep", choices=("none", "keep", "keepc"), default="none")
+    ap.add_argument("--keep", choices=("none", "keep", "keepc", "wary"), default="none")
     ap.add_argument("--every-second", action="store_true")
     ap.add_argument("--path", type=Path, help="the first path: the pass between the looks")  # fmt: skip
     ap.add_argument("--looks", type=int, help="only this many looks, for a trial")
@@ -178,7 +193,11 @@ def main(argv=None):
             hare = {t: hare[t] for t in two.every_second(looks)}
         tiles_of = Tiles(session, a.game_dir, gj, looks, a.stage)
         grid = two.Grid(two.field_band_rect(gj["field_polygon"], *size))  # fmt: skip
-        finds, tiles = pointed(looks, hare, grid, tiles_of, a.k, a.keep, size)
+        if a.keep == "wary":
+            finds, tiles, did = pointed_wary(looks, hare, grid, tiles_of, a.k, size, gj["field_polygon"])  # fmt: skip
+            print(f"the kept place: {did}")
+        else:
+            finds, tiles = pointed(looks, hare, grid, tiles_of, a.k, a.keep, size)
     out = {
         "schema": SCHEMA, "game": gj["game_id"], "k": a.k, "keep": a.keep, "every_second": a.every_second, "between": bool(a.path),
         "looks": len(finds), "tiles_a_look": sum(map(len, tiles.values())) / max(1, len(tiles)), "seconds": time.time() - began,

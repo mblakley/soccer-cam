@@ -43,3 +43,20 @@ def test_between_two_looks_the_tile_is_where_the_path_is():
     assert places[4] == (140.0, 200.0)
     assert lp.centred(places[4], SIZE) == (0, 0)
     assert lp.centred((1990, 900), SIZE) == (1440, 440)
+
+
+def test_the_wary_way_run_live_keeps_what_the_replay_keeps():
+    looks = [0, 8, 16, 24, 32, 40]
+    hare = {t: [[100 if t == 0 else 1700, 100, 0.9, 9]] for t in looks}
+    # a sure find, then a weak one far off that is seen again and near the Hare's find
+    b = {0: [[100, 100, 0.9, 9]], 8: [[1700, 100, 0.25, 9]], 16: [[1700, 100, 0.25, 9]], 24: [[1700, 100, 0.25, 9]]}  # fmt: skip
+    polygon = [[0, 0], [2000, 0], [2000, 1000], [0, 1000]]
+    replay = two.run_wary(GRID, b, hare, looks, 1, "nearest", lp.FLOOR, None, (polygon, SIZE))[0]  # fmt: skip
+
+    def seen(t, origins):
+        inside = lambda f: any(x <= f[0] < x + two.TILE and y <= f[1] < y + two.TILE for x, y in origins)  # fmt: skip  # noqa: E731
+        return [f for f in b.get(t, []) if inside(f)]
+
+    finds, tiles, did = lp.pointed_wary(looks, hare, GRID, seen, 1, SIZE, polygon)
+    assert finds == replay
+    assert did["waits"] and did["confirmed"] and len(tiles[16]) > 1
