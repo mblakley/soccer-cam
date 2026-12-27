@@ -1,5 +1,8 @@
 """The hours of 90 minutes from seconds a part."""
 
+import subprocess
+import sys
+
 from training.experiments.hare import laptop_run as lr
 
 
@@ -31,3 +34,20 @@ def test_a_models_first_run_is_kept_apart():
         clock.add(part, 0.0)
     assert clock.units["hare"] == 1 and clock.units["decode"] == 1
     assert list(clock.first) == ["hare"]
+
+
+def test_the_runtime_is_chosen_before_anything_imports_onnx_runtime():
+    # the choice does nothing once ONNX Runtime is imported, so it must run first
+    code = """
+import runpy, sys
+from video_grouper.inference import runtime_select
+
+def choose():
+    print("loaded early" if "onnxruntime" in sys.modules else "in time")
+    raise SystemExit(0)
+
+runtime_select.select_onnx_runtime = choose
+runpy.run_module("training.experiments.hare.laptop_run", run_name="__main__")
+"""
+    done = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, check=True)  # fmt: skip
+    assert done.stdout.strip() == "in time"

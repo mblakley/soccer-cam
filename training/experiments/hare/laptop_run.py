@@ -18,11 +18,18 @@ import sys
 import time
 from pathlib import Path
 
-import numpy as np
-import psutil
+from video_grouper.inference.runtime_select import select_onnx_runtime
 
-from training.experiments.hare import live_pointer as pointer
-from training.experiments.hare import two_stage_finds as two
+# As the installed service does at its start: the runtime is chosen before anything imports ONNX Runtime, and
+# some of the imports below do.
+if __name__ == "__main__":
+    select_onnx_runtime()
+
+import numpy as np  # noqa: E402
+import psutil  # noqa: E402
+
+from training.experiments.hare import live_pointer as pointer  # noqa: E402
+from training.experiments.hare import two_stage_finds as two  # noqa: E402
 
 EVERY, PLAYERS_EVERY, BATCH, MARGIN, FLOOR = 8, 4, 8, 200, 0.05
 FRAMES, LOOKS = 108_000, 13_500  # 90 minutes at 20 frames a second
@@ -105,12 +112,6 @@ def decoded(game_dir: Path, segments: list, first: int, last: int, needed: set, 
 
 def run(a) -> dict:
     began = time.perf_counter()
-    from video_grouper.inference.runtime_select import (  # noqa: PLC0415
-        select_onnx_runtime,
-    )
-
-    # as the installed service does, before anything imports ONNX Runtime
-    select_onnx_runtime()
     from training.experiments.hare.field_score import (  # noqa: PLC0415
         crops_of,
         load_model,
