@@ -2,6 +2,14 @@
 
 Each experiment has: hypothesis, method, result, conclusion. Failures are as valuable as successes.
 
+## 2026-12-27 — Rule, fixed before the count: a floor of 0.1 on the live run's finds, Lakefront and Fairport 05.30
+
+The favourite way run live on Lakefront 06.07 is behind its replay at the marks (423 right against 458 of 504, 344
+within 3 ball widths against 368). Finds scoring under 0.1 are dropped from the saved live file before the path is
+chosen, nothing else changed (the choice of tiles does not depend on them, so no new search is needed). The gap counts
+as closed if right and within 3 widths are each no more than 10 marks (2% of 504) under the replay's 458 and 368. On
+05.30 (live 231 right, 196 within 3 widths of 280) the floor must lose no more than 2% of the marks (5) on either.
+
 ## 2026-12-26 — Planned: one timing run on the laptop (i7-1270P, Iris Xe). Fixed before the run
 
 One run of at most 30 minutes, tonight, by `laptop_run.py`; a hard stop in the script ends it at 30 minutes. It is applied once, to every way alike.
