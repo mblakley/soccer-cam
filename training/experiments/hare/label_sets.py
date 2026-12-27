@@ -4,9 +4,15 @@ plus a sample of its finds for a person to check.
 ``pick`` reads a game's stored full-game rows and its ``hare_reference/1`` finds and writes the
 frames to label. ``build`` writes one set per game (manifest, full-frame strips, and the context
 frames the page steps through). Training games only.
+
+``moments`` writes, for judged games, sets that ask where the ball is at one frame a second through
+the times a way's camera may have lost it (a CSV of stretches: moment, game, way, first, last,
+seconds, kind). A click answers for every way, by whether the place lies in that way's picture. These
+sets carry no bookkeeping a merge could place their answers with, so they never enter a game's labels.
 """
 
 import argparse
+import csv
 import json
 from pathlib import Path
 
@@ -49,6 +55,31 @@ def pick_frames(frames, finds, n_hard: int, n_check: int, seed: int = 0):
     return sorted(checks + hard, key=lambda r: r[0])
 
 
+def moment_frames(rows, first_ways, cap: int, fps: int = 20) -> dict[str, list[int]]:
+    """``{game: frames}``, one frame a second through each stretch, ``cap`` over all games. Every stretch of ``first_ways``
+    comes before the others'; within each, the disputed before those the references agree on, the longest first."""
+
+    def order(r):
+        return (r["way"] not in first_ways, r["kind"] != "disputed", -float(r["seconds"]))  # fmt: skip
+
+    taken: dict[str, set] = {}
+    total = 0
+    for r in sorted(rows, key=order):
+        have = taken.setdefault(r["game"], set())
+        for t in range(int(r["first"]), int(r["last"]) + 1, fps):
+            # a frame within half a second of one taken shows the same moment
+            if total < cap and all(abs(t - u) >= fps // 2 for u in have):
+                have.add(t)
+                total += 1
+    return {g: sorted(v) for g, v in taken.items() if v}
+
+
+ASK = (
+    "Where is the game ball? Click it (B first if it is hidden behind someone). N if it cannot be seen in the picture, "
+    "O if the play has stopped. Step with , and . to find it."
+)
+
+
 def build(
     picks,
     game_dir: Path,
@@ -57,21 +88,24 @@ def build(
     sets: Path,
     ctx: Path,
     radius: int,
+    judged: int | None = None,
 ):
+    """With ``judged`` (the set's priority) the set is one of ``moments``: a judged game, every frame asked whether it
+    has a label or not, no suggestion, and nothing a merge could place an answer with."""
     import cv2  # noqa: PLC0415
 
     from training.data_prep.segment_decode import (
         iter_frames_from_segments,  # noqa: PLC0415
     )
 
-    refuse_role(game_id, "train")
+    refuse_role(game_id, "train" if judged is None else "test")
     gj_bytes = (game_dir / "game.json").read_bytes()
     gj = json.loads(gj_bytes)
     segs = sorted(gj["segments"], key=lambda s: int(s["global_offset"]))
     labels = game_dir / "ball_labels.jsonl"
     verdicts = (
         verdict_tuples(label_verdicts(labels, game_id=game_id))
-        if labels.exists()
+        if labels.exists() and judged is None
         else {}
     )
 
@@ -141,30 +175,33 @@ def build(
     (ctx_out / "index.json").write_text(
         json.dumps({"set": set_name, "radius": radius, "frames": have})
     )
-    (out / "manifest.json").write_text(
-        json.dumps(
-            {
-                "set": set_name,
-                "game_id": game_id,
-                "game_json_sha256": sha256_bytes(gj_bytes),
-                "frame_basis": "game.json segments global_offset + f",
-                "src_w": w,
-                "src_h": h,
-                "crop_w": w,
-                "crop_h": h,
-                "full_frame": True,
-                "view_w": 2048,
-                "review_all": True,
-                "criteria": "Mark the game ball. Step with , and . to see it move. A green "
-                "suggestion is a guess: confirm it, move it, or say there is no game ball.",
-                "hint_source": "reference model",
-                "polygon": gj["field_polygon"],
-                "priority": 1,
-                "n_frames": len(entries),
-                "frames": entries,
-            }
-        )
-    )
+    manifest = {
+        "set": set_name,
+        "game_id": game_id,
+        "game_json_sha256": sha256_bytes(gj_bytes),
+        "frame_basis": "game.json segments global_offset + f",
+        "src_w": w,
+        "src_h": h,
+        "crop_w": w,
+        "crop_h": h,
+        "full_frame": True,
+        "view_w": 2048,
+        "review_all": True,
+        "criteria": "Mark the game ball. Step with , and . to see it move. A green "
+        "suggestion is a guess: confirm it, move it, or say there is no game ball.",
+        "hint_source": "reference model",
+        "polygon": gj["field_polygon"],
+        "priority": 1,
+        "n_frames": len(entries),
+        "frames": entries,
+    }
+    if judged is not None:
+        del manifest["frame_basis"], manifest["hint_source"]
+        for e in entries:
+            del e["seg"], e["f"]
+            e["reason"] = "moment"
+        manifest |= {"criteria": ASK, "priority": judged}
+    (out / "manifest.json").write_text(json.dumps(manifest))
     print(f"{set_name}: {len(entries)} frames, {len(have)} context", flush=True)
 
 
@@ -340,6 +377,15 @@ def main(argv=None):
     b.add_argument("--ctx", required=True)
     b.add_argument("--suffix", default="hare_b1")
     b.add_argument("--radius", type=int, default=6)
+    m = sub.add_parser("moments")
+    m.add_argument("--stretches", required=True, help="CSV of the times to ask about")
+    m.add_argument("--games", required=True, help='JSON {name in the CSV: {"game_id": .., "folder": ..}}')  # fmt: skip
+    m.add_argument("--first-ways", nargs="+", required=True, help="their times come before all others")  # fmt: skip
+    m.add_argument("--sets", required=True)
+    m.add_argument("--ctx", required=True)
+    m.add_argument("--suffix", default="hare_view1")
+    m.add_argument("--cap", type=int, default=400)
+    m.add_argument("--radius", type=int, default=4)
     z = sub.add_parser("size")
     z.add_argument("--data", required=True)
     z.add_argument("--sets", required=True)
@@ -353,6 +399,17 @@ def main(argv=None):
     a = ap.parse_args(argv)
     if a.cmd == "clips":
         clip_sets(Path(a.data), Path(a.sets), a.side)
+        return
+    if a.cmd == "moments":
+        with open(a.stretches, newline="") as f:
+            frames = moment_frames(list(csv.DictReader(f)), set(a.first_ways), a.cap)
+        games = json.loads(Path(a.games).read_bytes())
+        for priority, name in enumerate(games, 1):
+            game = games[name]["game_id"]
+            build(
+                [[t, None, None] for t in frames[name]], Path(games[name]["folder"]), game,
+                f"{game}__{a.suffix}", Path(a.sets), Path(a.ctx), a.radius, judged=priority,
+            )  # fmt: skip
         return
     if a.cmd == "size":
         size_sets(Path(a.data), Path(a.sets), a.air, a.other, a.side)

@@ -1,5 +1,13 @@
 {
   "sets": {
+    "heat__2026.05.30_vs_Fairport_away__hare_view1": {
+      "date": "2026-12-26",
+      "reason": "asks where the ball is at times a path may have lost it, on a judged game; a count of those times, not labels"
+    },
+    "heat__2026.06.07_vs_Lakefront_SC_home__hare_view1": {
+      "date": "2026-12-26",
+      "reason": "asks where the ball is at times a path may have lost it, on a judged game; a count of those times, not labels"
+    },
     "heat_0615_masked_near": {
       "date": "2026-12-21",
       "reason": "wrong rows: 21 of its 26 answers equal the pre-placed hint, and on at least 7 of the judged images there is no ball at the answer"
