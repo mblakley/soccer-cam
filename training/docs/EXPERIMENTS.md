@@ -2,6 +2,14 @@
 
 Each experiment has: hypothesis, method, result, conclusion. Failures are as valuable as successes.
 
+## 2026-12-27 — Planned: the live run of Fairport 05.28 without its finds under 0.1. Written before the path was chosen
+
+A check of the live program against the replay, not a new way: it gives no row to the naming rule. The live file's finds under 0.1 are left out, everything else stays, and the path is chosen as both were (`clip_path.py`, the saved players at every 4th look). Live, live with the cut and the replay stand side by side at the 90 marks and over the looks in play.
+
+- *The cut restores the replay* if the path is within 60 px of the strong path at no less than 1 point under the replay's share (64.8%, so 63.8% or more), there are no more than 7 times of 5 s or more out of the picture on which both references agree and no more than 1 of them over 8 s, and no more than 1 mark fewer than the replay is in the picture. Then a floor of 0.1 is proposed for the live search.
+- *If not*, the replays read too good on this game, by the differences between the live run as it is and the replay.
+- Beside it, for Fairport 05.30: how many finds the chooser got from the live run and from the replay, in all and under 0.1.
+
 ## 2026-12-27 — Result: a live run of `b-hare1s-prev-keepc` on Fairport 05.28 beside its replay from saved finds: the same at the marks, further from the strong path between them
 
 The search ran live on the recording (54b34397, a laptop with an RTX 4070, 12,423 looks, 2.0 tiles a look), its path was chosen on the MacBook at 6d70f8b as the replay's was (f11f9e4). The players are the saved ones in both, so this tests the search for the ball and not the one for players. No rule was written for it. The 90 marks were counted first; the rest of the table was added after they showed no difference while the two paths lay apart at many looks.
