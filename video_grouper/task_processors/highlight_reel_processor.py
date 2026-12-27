@@ -17,7 +17,9 @@ via the work poller. Per-reel flow, every report through the same port:
    for clips a coach cut from the full-field upload). If any source is missing
    on this install, report ``blocked`` (once) and skip the reel WITHOUT
    claiming — another camera-manager may have it.
-3. ``claim`` (None = another camera-manager has it: skip).
+3. ``claim`` (None = another camera-manager has it: skip), then ``details`` again: the
+   clips may have changed since step 1 (a tag moved to another player). From the claim on,
+   TTT ends it when a clip leaves the reel, or asks for another render.
 4. Trim each clip from that video using the clip's offsets (``progress`` per
    stage).
 5. Concatenate via the existing ``HighlightCompilationTask`` (FFmpeg concat
@@ -881,6 +883,56 @@ class HighlightReelProcessor(QueueProcessor):
 
         await self._process_reel_from_clips(work_item, clips, extract_offsets, version)
 
+    def _resolve_sources(
+        self, clips: list[dict]
+    ) -> tuple[list[tuple[dict, str]], str | None]:
+        """Each clip with the local video it is cut from, and why the reel can't be cut
+        here (None when every clip has its video)."""
+        # Defensive dedup: TTT should return each clip once, but if the
+        # backend ever leaks duplicates we don't want to render them.
+        unique: dict = {}
+        for clip in clips:
+            if clip.get("id"):
+                unique.setdefault(clip["id"], clip)
+        resolved: list[tuple[dict, str]] = []
+        for idx, clip in enumerate(unique.values()):
+            group_dir = clip.get("recording_group_dir")
+            if group_dir is None:
+                return [], f"Clip {idx} source unavailable: recording_group_dir is None"
+            recording_dir = resolve_recording_dir(self.storage_path, group_dir)
+            if not recording_dir:
+                return [], (
+                    f"Clip {idx} source dir not found on this camera-manager: {group_dir}"
+                )
+            source = reel_source_for(recording_dir, clip)
+            if not source:
+                return [], (
+                    f"Clip {idx}: no trimmed game video in {recording_dir}. "
+                    "The game must be trimmed (match info + trim) before a "
+                    "reel can be cut; recordings from before trimming "
+                    "existed only have combined.mp4 and can't be used."
+                )
+            resolved.append((clip, source))
+        return resolved, None
+
+    async def _sources_after_claim(self, work_item: WorkItem) -> list[tuple[dict, str]]:
+        """The reel's clips as they are now that it is claimed, with their local videos: the
+        ones fetched before may include a clip that has left the reel since. If they can't be
+        fetched, nothing is cut from the old ones: the run stops and is tried again later."""
+        try:
+            clips = (await self.work.details(work_item)).get("clips") or []
+        except Exception as exc:
+            raise ClaimLostError(
+                f"reel {work_item.id}: couldn't fetch its clips after the claim: {exc}",
+                conflict=False,
+            ) from exc
+        resolved, missing = self._resolve_sources(clips)
+        if missing:
+            raise RuntimeError(missing)
+        if not resolved:
+            raise RuntimeError("The reel has no clips any more")
+        return resolved
+
     async def _cut(
         self,
         work_item: WorkItem,
@@ -982,66 +1034,17 @@ class HighlightReelProcessor(QueueProcessor):
         self._not_before.pop(reel_id, None)
 
         try:
-            # Defensive dedup: TTT should return each clip once, but if the
-            # backend ever leaks duplicates we don't want to render them.
-            seen: set = set()
-            deduped: list[dict] = []
-            for clip in clips:
-                cid = clip.get("id")
-                if cid and cid not in seen:
-                    seen.add(cid)
-                    deduped.append(clip)
-            clips = deduped
-
             # Resolve every clip's source BEFORE claiming. If any are missing on
             # this install, another camera-manager may have them — bare return,
             # no claim, no fail.
-            resolved_sources = []
-            for idx, clip in enumerate(clips):
-                recording_group_dir = clip.get("recording_group_dir")
-                resolved_dir = resolve_recording_dir(
-                    self.storage_path, recording_group_dir
-                )
-                if not resolved_dir:
-                    self._remember_unrenderable(reel, clips, version)
-                    if reel_id not in self._already_skipped:
-                        reason = (
-                            f"Clip {idx} source unavailable: "
-                            f"recording_group_dir is None"
-                            if recording_group_dir is None
-                            else f"Clip {idx} source dir not found on this camera-manager: "
-                            f"{recording_group_dir}"
-                        )
-                        logger.info(
-                            "HIGHLIGHT_REEL: reel %s skipped — clip %d source not local "
-                            "(recording_group_dir=%r)",
-                            reel_id,
-                            idx,
-                            recording_group_dir,
-                        )
-                        self._already_skipped.add(reel_id)
-                        await self.work.blocked(work_item, reason)
-                    return
-                source = reel_source_for(resolved_dir, clip)
-                if not source:
-                    self._remember_unrenderable(reel, clips, version)
-                    if reel_id not in self._already_skipped:
-                        reason = (
-                            f"Clip {idx}: no trimmed game video in {resolved_dir}. "
-                            "The game must be trimmed (match info + trim) before a "
-                            "reel can be cut; recordings from before trimming "
-                            "existed only have combined.mp4 and can't be used."
-                        )
-                        logger.info(
-                            "HIGHLIGHT_REEL: reel %s skipped — clip %d has no trimmed game video in %s",
-                            reel_id,
-                            idx,
-                            resolved_dir,
-                        )
-                        self._already_skipped.add(reel_id)
-                        await self.work.blocked(work_item, reason)
-                    return
-                resolved_sources.append((clip, source))
+            resolved_sources, missing = self._resolve_sources(clips)
+            if missing:
+                self._remember_unrenderable(reel, clips, version)
+                if reel_id not in self._already_skipped:
+                    logger.info("HIGHLIGHT_REEL: reel %s skipped: %s", reel_id, missing)
+                    self._already_skipped.add(reel_id)
+                    await self.work.blocked(work_item, missing)
+                return
 
             # We resolved this reel — clear any prior skip suppression so a
             # future state change re-logs.
@@ -1060,6 +1063,7 @@ class HighlightReelProcessor(QueueProcessor):
             claimed = True
             self._claim_lost.discard(reel_id)
             self._unsettled.add(reel_id)
+            resolved_sources = await self._sources_after_claim(work_item)
             # A re-render of a reel that already has a video: the server keeps that video
             # until a new one is reported, and says so with ``upload_new_video``. Its id must
             # not be reported back as if it were the new cut. Without the flag (older
