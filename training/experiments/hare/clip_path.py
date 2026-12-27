@@ -965,8 +965,8 @@ def main(argv=None):
         raise SystemExit("refused: --aim and --of go together")
     if (a.fill or a.aim) and (a.ask or a.repair or a.check or a.strike_outside or a.between or saved or a.ball_only or a.only or a.fill and a.aim):  # fmt: skip
         raise SystemExit("refused: --fill goes alone, and so does --aim")
-    if a.wary and (a.fill or a.aim or a.ask or a.repair or a.check or a.strike_outside or a.between or saved or a.only or a.no_floor or a.find_weights):  # fmt: skip
-        raise SystemExit("refused: --wary goes alone")
+    if a.wary and (a.fill or a.ask or a.repair or a.check or a.strike_outside or a.between or saved or a.only or a.no_floor or a.find_weights):  # fmt: skip
+        raise SystemExit("refused: --wary goes alone, or with --aim")
     if a.wary_field and not a.wary:
         raise SystemExit("refused: --wary-field needs --wary")
     if a.top < 1 or a.top != TOP and (a.check or a.repair):
@@ -1171,8 +1171,10 @@ def main(argv=None):
         if (done["source_sha256"], done["every"]) != (clip["source_sha256"], a.every):
             raise SystemExit(f"refused: {a.of} is of another video or step")
         base = base["final"]
-        with aiming(a.aim, people, clip["size"], base) as given:
+        with aiming(a.aim, people, clip["size"], base) as given, wary(told, about) if a.wary else contextlib.nullcontext({}) as doubted:  # fmt: skip
             path = chosen()
+        if doubted.get("taken off") != (done.get("wary") or {}).get("taken off"):
+            raise SystemExit(f"refused: chosen again, other finds are taken off than for {a.of}")  # fmt: skip
         found = {t: p for t, p in base.items() if p[2] == "chosen"}
         if found != {t: path.get(t) for t in found}:
             raise SystemExit(f"refused: chosen again, the path of {a.of} is another")  # fmt: skip

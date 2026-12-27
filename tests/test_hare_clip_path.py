@@ -947,6 +947,16 @@ def test_the_path_is_chosen_again_without_what_nobody_confirms(tmp_path, mock_fi
     clip_path.main([str(a) for a in [*args, "--wary-field", "--wary", alone, "--out", tmp_path / "field"]])  # fmt: skip
     receipt = json.loads((tmp_path / "field" / "cpu-receipt.json").read_text())
     assert receipt["wary"]["finds outside the outline before and after"] == [0, 0]
+    # the camera on the line over the gaps: the same path, the same finds taken off
+    first = tmp_path / "main"
+    line = ["--wary", alone, "--aim", "line", "--of", first, "--out", tmp_path / "line"]
+    clip_path.main([str(a) for a in [*args, *line]])
+    assert json.loads((tmp_path / "line" / "hare-track-evidence.json").read_text())["final"] == path  # fmt: skip
+    again = json.loads((tmp_path / "line" / "cpu-receipt.json").read_text())
+    taken = json.loads((first / "cpu-receipt.json").read_text())["wary"]["taken off"]
+    assert again["wary"]["taken off"] == taken and again["aimed"]["looks"] > 0
+    with pytest.raises(SystemExit, match="is another|other finds are taken off"):
+        clip_path.main([str(a) for a in [*args, *line[2:-1], tmp_path / "no-line"]])
     with pytest.raises(SystemExit, match="wary-field needs"):
         clip_path.main([str(a) for a in [*args, "--wary-field", "--out", tmp_path / "no"]])  # fmt: skip
     with pytest.raises(SystemExit, match="wary goes alone"):

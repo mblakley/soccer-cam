@@ -471,6 +471,30 @@ def test_a_find_outside_the_outline_moves_the_kept_place_only_once_it_has_moved(
     assert counts == [1] + [2] * 8 and did["waits"] == 0
 
 
+def test_with_the_hare_at_every_second_look_only_the_looks_it_made_confirm():
+    ball, far = [3000.0, 600.0, 0.6, 8.0], [6000.0, 1200.0, 0.25, 8.0]
+    looks = list(range(0, 80, 8))
+    b = {t: [ball] if t == 0 else [far] for t in looks}
+    every = {t: [[*far[:2], 0.9, 8.0]] for t in looks} | {0: [[*ball[:2], 0.9, 8.0]]}
+    own = {t: every[t] if t % 16 == 0 else [] for t in looks}
+    spare = {t: every[t] for t in looks if t % 16}
+    did, made = {}, []
+
+    def run(b):
+        did.clear()
+        made.clear()
+        return two_stage_finds.run_wary(GRID, b, own, looks, 1, "nearest", 0.2, did, None, spare, made)  # fmt: skip
+
+    # at 8 nothing is in the kept tile, the Hare does not search and points nowhere; at 16 it does by itself and finds the candidate;
+    # at 24 it need not search between, and that look does not confirm; at 32 it does
+    frames, counts, *_ = run(b)
+    assert made == [] and did["waits"] == 1 and did["confirmed"] == 1
+    assert frames[8] == [] and frames[16] == [far] and counts[:5] == [1, 1, 2, 2, 3]
+    # nothing in any tile at the look before: it searches between too, but not at the first look of a half
+    run(b | {t: [] for t in (16, 32, 48)})
+    assert made == [24, 40, 56]
+
+
 def test_the_hare_also_searches_at_a_look_between_once_detector_b_lost_the_ball():
     ball, away = [3000.0, 600.0, 0.6, 8.0], [6000.0, 1200.0, 0.6, 8.0]
     looks = [0, 8, 16, 24, 32, 40, 1000, 1008]
@@ -550,7 +574,7 @@ def test_the_way_that_asks_comes_with_its_files_and_changes_no_other(tmp_path):
         assert found["frames"] == {t: rows[:n] for t, rows in many.items()}
     # the pointer: with the other form the Hare points at another tile, where Detector B sees nothing
     pointers = {f"{w}.json" for w in ("b-hare1", "b-hare1-prev", "b-prev1", "b-hare1-prev-100", "b-hare1s-prev", "b-hare1s-prev-150", "b-hare1s-prev-2nd", "b-hare1s-prev-keep", "b-hare1s-prev-keepc", "b-hare1-prev-keep", "b-hare1-prev-keepc", "b-hare1-prev-2nd", "b-hare1-prev-keep-2nd", "b-hare1-prev-keepc-2nd", "b-hare1s-prev-keep-2nd", "b-hare1s-prev-keepc-2nd")}  # fmt: skip
-    pointers |= {f"{w}.json" for w in ("b-hare1s-prev-4th", "b-hare1s-prev-keep-4th", "b-hare1s-prev-keepc-4th", "b-hare1s-prev-keepc-2nd-lost", "b-hare1s-prev-keepc-wary-kept", "b-hare1s-prev-keepc-wary-field-kept", "b-hare-mix0-2nd", "b-hare-mix0-4th")}  # fmt: skip
+    pointers |= {f"{w}.json" for w in ("b-hare1s-prev-4th", "b-hare1s-prev-keep-4th", "b-hare1s-prev-keepc-4th", "b-hare1s-prev-keepc-2nd-lost", "b-hare1s-prev-keepc-wary-kept", "b-hare1s-prev-keepc-wary-field-kept", "b-hare1s-prev-keepc-wary-field-kept-2nd-lost", "hare-b-hare1s-prev-keepc-wary-field-kept-2nd-lost", "b-hare-mix0-2nd", "b-hare-mix0-4th")}  # fmt: skip
     assert more == {"b-hare-h.json", "asked.json"} | mapped | others | pointers
     one, two = (json.loads((tmp_path / "with" / f"b-hare1-prev{x}.json").read_text())["frames"] for x in ("", "-100"))  # fmt: skip
     assert len(one["8"]) == 1 and not any(two.values())

@@ -106,25 +106,9 @@ def needed(only: list[str]) -> set[str]:
 
 def pointed(asked: list[str]) -> list:
     """The options that make the finds of the ways in ``asked`` that look at a few tiles only."""
-    several = sorted(
-        {
-            int(m[1])
-            for w in asked
-            if (
-                m := re.fullmatch(
-                    POINTED,
-                    w.removesuffix("-wary-field-kept")
-                    .removesuffix("-wary-kept")
-                    .removesuffix("-wary")
-                    .removesuffix("-line")
-                    .removesuffix("-mid")
-                    .removesuffix("-fill")
-                    .removesuffix("-noplayers")
-                    .removesuffix("-twice"),
-                )
-            )
-        }
-    )
+    endings = r"-(?:wary(?:-field)?(?:-kept)?|line|mid|fill|noplayers|twice)(?=-|$)"
+    ways = (re.fullmatch(POINTED, re.sub(endings, "", w)) for w in asked)
+    several = sorted({int(m[1]) for m in ways if m})
     more = ["--asked"] if any(w.startswith("b-hare-h") for w in asked) else []
     return more + (["--pointed", *several] if several else [])
 
@@ -139,20 +123,19 @@ def choosing(way: str, work: Path, a, margin) -> list:
         call[call.index("--out") + 1] = work / "out" / way
         at = call.index("--every")
         return [*call[:at], "--players-every", 0, *call[at:]]
-    if way.endswith(
-        ("-wary", "-wary-kept", "-wary-field-kept")
-    ):  # two_stage_finds.WARY, WARY_KEPT, WARY_FIELD
-        base = way[: way.index("-wary")]
-        call = choosing(base, work, a, margin)
+    # two_stage_finds.WARY, WARY_KEPT, WARY_FIELD, and the last with the Hare not at every look
+    if m := re.fullmatch(r"(.+?)(-wary(?:-field)?(?:-kept)?)(-2nd-lost)?", way):
+        call = choosing(m[1], work, a, margin)
         told = [text.split("=", 1)[1].split(",") for text in a.other if text.startswith("s=")]  # fmt: skip
         if not told:
             raise SystemExit(f"refused: {way} needs --other s=...")
-        if way.endswith("-kept"):
+        if m[2].endswith("-kept"):
             call[call.index("--finds") + 1] = work / "finds" / f"{way}.json"
         call[call.index("--out") + 1] = work / "out" / way
         at = call.index("--every")
-        outside = ["--wary-field"] if way.endswith("-field-kept") else []
-        return [*call[:at], *outside, "--wary", *told[0], *call[at:]]
+        outside = ["--wary-field"] if "-field" in m[2] else []
+        hares = [work / "finds" / f"hare-{way}.json"] if m[3] else told[0]
+        return [*call[:at], *outside, "--wary", *hares, *call[at:]]
     if way.endswith("-twice"):  # two_stage_finds.TWICE
         call = choosing(way.removesuffix("-twice"), work, a, margin)
         at = call.index("--out")

@@ -222,6 +222,20 @@ def test_a_filled_way_is_made_from_two_paths():
         with pytest.raises(SystemExit, match="needs --other"):
             call(w, pointed_players_every=4, other=[])
     assert t.finds_of(f"{one}-wary") == one
+    # the last of them without players and with the line, and with the Hare's finds of the looks it made
+    kept = f"{one}-wary-field-kept"
+    w = f"{kept}-noplayers-line"
+    told = call(w, pointed_players_every=4, other=["s=p,q"])
+    assert f"--finds w/finds/{kept}.json " in told and "--wary-field --wary p q --players-every 0 " in told  # fmt: skip
+    assert f"--aim line --of w/out/{kept}-noplayers --out w/out/{w} " in told and told.count("--players-every") == 1  # fmt: skip
+    assert t.finds_of(w) == t.finds_of(f"{kept}-noplayers") == kept
+    assert count_ways.needed([w]) >= {one, kept, f"{kept}-noplayers", w}
+    w = f"{kept}-2nd-lost"
+    told = call(w, pointed_players_every=4, other=["s=p,q"])
+    assert f"--finds w/finds/{w}.json " in told and f"--wary-field --wary w/finds/hare-{w}.json --every 8 " in told  # fmt: skip
+    assert "--players-every 4 " in told and count_ways.needed([w]) >= {one, kept, w}
+    for w in (f"{kept}-noplayers-line", f"{kept}-2nd-lost", f"{one}-2nd-lost", "b-hare2s-prev-2nd-twice"):  # fmt: skip
+        assert count_ways.pointed([w]) == ["--pointed", 2 if "2s" in w else 1]
     none = f"{one}-noplayers"
     w = f"{none}-line"
     assert count_ways.pointed([w]) == ["--pointed", 1] and t.finds_of(w) == one
