@@ -2,6 +2,27 @@
 
 Each experiment has: hypothesis, method, result, conclusion. Failures are as valuable as successes.
 
+## 2026-12-27 — Result: the remedy in fewer hours: neither without a search for players nor with the Hare at every second look is it as good
+
+By the rule of c729e8dc. MacBook, one count of all rows at c366f8a. `-wary-field-kept` came out as at f11f9e4 in every column but the hours, whose measured part (the repeated choosing) moves them by 0.004 h: 7.998 there and 8.002 here on Fairport 05.30, so that way lies on the line of 8 hours and not on one side of it. Late rows, made after both games were read. "Times" are times of 5 s or more out of the picture: how many, over 8 s, the longest.
+
+| way, after `b-hare1s-prev-keepc-wary-field-kept` | Fairport 05.30: in the picture | both references agree | disputed | Lakefront: in the picture | both references agree | disputed | hours |
+|---|---|---|---|---|---|---|---|
+| itself | 267 of 280 | 1, 1, 9.3 s | 6, 2, 20.3 s | 496 of 504 | 2, 2, 17.6 s | 7, 4, 19.7 s | 8.002 / 8.170 |
+| `-noplayers` | 266 | 4, 1, 9.3 s | 12, 6, 15.8 s | 482 | 7, 4, 20.5 s | 14, 7, 20.9 s | 7.211 / 7.384 |
+| `-noplayers-line` | 268 | 4, 1, 9.7 s | 12, 5, 20.7 s | 481 | 6, 4, 20.1 s | 11, 6, 20.9 s | 7.204 / 7.369 |
+| `-2nd-lost` | 262 | 3, 3, 15.4 s | 7, 3, 14.6 s | 475 | 3, 2, 8.8 s | 7, 3, 20.9 s | 6.325 / 6.037 |
+
+**Verdict.** `-noplayers-line` loses 15 marks in the picture on Lakefront and has 4 and 6 agreed times against 1 and 2: not as good. It is under 8 h with 95% of the marks in the picture on both games (266 and 479 needed), so by the third form of the naming rule it is a possible second; it misses the goal in times. `-2nd-lost` loses 5 and 21 marks, has 3 agreed times on each game against 1 and 2, and is under 95% on both: not as good.
+
+By a person's places on Fairport 05.30, first part (10 of 20 moments open): confirmed 5 s, over 8 s, the longest, places in view of 100: itself 2, 0, 8 s or more, 77; `-noplayers` 4, 1, 12 s, 65; `-noplayers-line` 3, 1, 10 s, 68; `-2nd-lost` 2, 0, 8 s, 75. Times outside the list, which nobody has looked at: 0, 3, 5 and 1.
+
+1. Paired with the way itself, Fairport 05.30 and Lakefront. In the picture: `-noplayers-line` +1 (-13.6 to +12.3), -15 (-33.7 to +2.4); `-2nd-lost` -5 (-15.4 to +2.2), -21 (-41.9 to -2.5). Right (223 and 451): `-noplayers-line` +4 (-1.2 to +8.7), -8 (-21.9 to +4.0); `-2nd-lost` -10 (-17.9 to 0), -37 (-60.1 to -14.2).
+2. Within 3 widths: itself 190 and 365 (near 62 of 70 and 88 of 98, far 128 of 210 and 277 of 406); `-noplayers-line` 194 and 361 (64, 130; 86, 275); `-2nd-lost` 179 and 339 (62, 117; 87, 252). Right player, near and far: 34 of 38 and 46 of 73, Lakefront 64 of 66 and 93 of 127; 35, 45, 60, 94; 33, 42, 62, 87.
+3. Marks lost from the picture: `-noplayers-line` 6 and 17, 2 and 3 of them outside the outline; `-2nd-lost` 6 and 21, 1 and 3 outside. Longest run of marks out: itself 2 (1.4 s) and 3 (0.4 s); `-noplayers-line` 6 (6.1 s) and 6 (8.0 s); `-2nd-lost` 4 (4.1 s) and 11 (7.6 s).
+4. The Hare of `-2nd-lost` searched at 64% and 56% of the looks: 1,202 and 594 looks more than every second.
+5. So the search for players is worth its 0.8 h to the camera, with the remedy as without it: the path does not get worse on Fairport 05.30, the camera leaves the ball two to four times as often.
+
 ## 2026-12-27 — Result: Fairport 05.28, which shaped neither: `-wary-field-kept` is better by its rule there too; no way meets the goal in times out of the picture
 
 MacBook, one count at f11f9e4, table at f11f9e4. The game confirms and names nothing. It has 90 marks in play in 25 passages, 6 of them outside the outline: the ball in the picture says little here (86 of 90 needed, every way has 88 or more). The Hare's order is by weights fitted on the other two games. "Times" are times of 5 s or more out of the picture: how many, over 8 s, the longest.
