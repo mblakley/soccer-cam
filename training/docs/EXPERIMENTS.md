@@ -24,6 +24,8 @@ One run of at most 30 minutes, tonight, by `laptop_run.py`; a hard stop in the s
 
 **Hours for 90 minutes at 20 frames a second:** (decoding x 108,000 + film x 108,000 + Hare x 13,500 x its share of looks + tile x 13,500 x tiles a look + players x 3,375 + choosing x 13,500 x passes + window x its windows + loading) / 3600, with each way's own counts from its counted tables. The film with shake correction is not timed: it keeps its 41 ms a frame. A part with fewer than 30 units keeps the figure used so far, and the result says so. The hours reckoned so far and the timed hours are both shown.
 
+**Added at 7:20 PM, before the run, on the counting side's two corrections.** A `-twice` way's second choosing works on twice the looks, so its choosing counts 3 passes' worth, not 2. It also reads the film once more for the tiles between looks: that is not timed and keeps the reckoned 0.2 h. The Hare's time a look is for 300 crops (05.30); Lakefront's 315 are charged 315/300 of it. `b` has a search for players at every look, the other ways at every 4th. A look at which the Hare does not run is charged no Hare.
+
 If the stretch cannot cover all parts in the time, the players' search is dropped first and that is said before the run. The run stops its looks after 25 minutes; what it did by then is what it reports.
 
 ## 2026-12-26 — Result: the second round of mining ends at its check; turn 1's model stands

@@ -26,21 +26,30 @@ from training.experiments.hare import two_stage_finds as two
 
 EVERY, PLAYERS_EVERY, BATCH, MARGIN, FLOOR = 8, 4, 8, 200, 0.05
 FRAMES, LOOKS = 108_000, 13_500  # 90 minutes at 20 frames a second
+CROPS = 300  # of a look over the whole field on the timed game
 PARTS = ("decode", "hare", "tiles", "players", "window", "choose")
 MODELS = ("hare", "tiles", "players", "window")
 
 
 def hours(each: dict, way: dict, film_s: float = two.FILM_S) -> float:
     """90 minutes of a way. ``each``: seconds a frame decoded, a look of the Hare, a tile, a search for players, a window, and a
-    look and pass of choosing. ``way``: tiles a look, and where they differ from one, the share of looks the Hare searches and the
-    passes of choosing; windows in 90 minutes. The film is not timed here and keeps its figure."""
+    look and pass of choosing. ``way``: tiles a look; the share of looks the Hare searches (``hare_share``, 1) and its crops at a
+    look (``crops``, 300, as timed); choosings in looks of one pass (``passes``, 1; 3 for a second choosing over twice the looks);
+    searches for players (``searches``, every 4th look); windows; and hours kept from the reckoning for what is not timed
+    (``reread_h``). The film is not timed here and keeps its figure."""
     total = (each["decode"] + film_s) * FRAMES
-    total += each["hare"] * LOOKS * way.get("hare_share", 1.0)
+    total += (
+        each["hare"]
+        * LOOKS
+        * way.get("hare_share", 1.0)
+        * way.get("crops", CROPS)
+        / CROPS
+    )
     total += each["tiles"] * LOOKS * way["tiles_a_look"]
-    total += each["players"] * LOOKS / PLAYERS_EVERY
+    total += each["players"] * way.get("searches", LOOKS / PLAYERS_EVERY)
     total += each["choose"] * LOOKS * way.get("passes", 1)
     total += each["window"] * way.get("windows", 0)
-    return (total + each.get("overhead", 0.0)) / 3600
+    return (total + each.get("overhead", 0.0)) / 3600 + way.get("reread_h", 0.0)
 
 
 class Clock:
