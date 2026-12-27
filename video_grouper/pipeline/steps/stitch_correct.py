@@ -32,6 +32,7 @@ from video_grouper.pipeline import register_step
 from video_grouper.pipeline.base import PipelineStep, StepContext
 from video_grouper.pipeline.manifest import PipelineManifest
 from video_grouper.utils.recording_timeline import read_media_spans, save_media_spans
+from video_grouper.utils.settings_note import copy_note
 from video_grouper.utils.video_rotation import RotatedVideoError, refuse_rotated
 
 if TYPE_CHECKING:
@@ -340,6 +341,7 @@ class StitchCorrectStep(PipelineStep[StitchCorrectStepConfig]):
             return True
 
         # The stitch rewrite keeps the presentation timestamps while changing pixels.
+        await asyncio.to_thread(copy_note, str(in_path), str(out_path))
         save_media_spans(str(out_path), read_media_spans(str(in_path)))
         manifest.put("stitched_path", str(out_path))
         manifest.put("input_path", str(out_path))

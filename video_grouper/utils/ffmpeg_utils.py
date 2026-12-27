@@ -14,6 +14,7 @@ from .recording_timeline import (
     save_media_spans,
     trim_media_spans,
 )
+from .settings_note import add_joined_note, add_trimmed_note
 
 
 # ``av`` is loaded lazily via the proxy below. The tray PyInstaller
@@ -827,6 +828,11 @@ async def trim_video(
             timeline_bounds,
         )
         if result:
+            if len(timeline_bounds) == 3:
+                origin, _, end = timeline_bounds
+                await asyncio.to_thread(
+                    add_trimmed_note, input_path, temp_output, origin, end
+                )
             async with (
                 replacing(temp_output, output_path) if replacing else nullcontext()
             ):
@@ -1371,6 +1377,7 @@ async def combine_videos(
     camera_name: str | None = None,
     camera_type: str | None = None,
     corrupt_starts: dict[str, float] | None = None,
+    settings_note: bool = False,
 ) -> bool:
     """Combines multiple video files into a single MP4 using PyAV.
 
@@ -1386,6 +1393,8 @@ async def combine_videos(
             becomes undecodable (from :func:`detect_video_decode_corruption`).
             Each such segment's video is cut at that point so the dead region is
             dropped rather than muxed as garbage.
+        settings_note: The files are a game's recordings: keep the camera settings
+            they carry, as one note for the game (utils/settings_note.py).
     """
     logger.info(
         f"Combining {len(file_paths)} videos to {os.path.basename(output_path)}"
@@ -1405,6 +1414,10 @@ async def combine_videos(
             timeout=timeout,
         )
         if result:
+            if settings_note:
+                await asyncio.to_thread(
+                    add_joined_note, file_paths, timeline, temp_output
+                )
             os.replace(temp_output, output_path)
             save_media_spans(output_path, timeline)
             logger.info(

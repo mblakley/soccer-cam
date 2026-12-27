@@ -5408,3 +5408,24 @@ taps after it. A tap during a hole is left out. The phone's measured clock error
 - **Everyone's taps are asked for,** whichever tagging session of the recording they were made in, each person
   once per whistle. A server that doesn't offer that yet gives only those of the session tied to the recording.
 - **Not tried with taps from a real game yet.**
+
+## 2026-12-26: The camera's settings stay in the game video
+
+**Context.** Joining and trimming copy only picture and sound, so the note a recording carries (see "Settings
+a recording carries itself", 2026-12-25) was lost in the video people keep.
+
+**Decision.** `combined.mp4` and the trimmed game each get one note for the whole game, in the same format
+(`video_grouper/utils/settings_note.py`): the settings at the start, and every change with its time.
+
+- **It is the last box in the file.** Nothing before it moves; picture and sound stay byte for byte the same.
+- **A difference between two recordings counts as a change,** at the time the later one starts. A setting
+  the first recordings don't have is listed as changed from `unknown`.
+- **`cam:changes_at` says how many seconds into the video each change is.** The camera's clock alone can't,
+  because there can be gaps between recordings. With it a trim knows which settings were in force where it
+  starts, and leaves out changes after its end. `xmp:CreateDate` stays the start of the game's first recording.
+- **Only picture, sound, exposure and lining-up settings go in,** by name. A game video gets shared, so
+  anything else in a recording's note, now or later, is left out.
+- **The note can't harm the video.** It is written before the file gets its final name. When it can't be
+  written, the file is cut back to what it was, and the game goes on without it.
+- **The ball-following film Soccer-Cam makes carries the note too.** It shows the same stretch of the game, so
+  the note is copied. Clips and highlight reels don't: they are other cuts, and have no note.
