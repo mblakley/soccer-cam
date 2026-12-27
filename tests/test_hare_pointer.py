@@ -8,6 +8,7 @@ import pytest
 
 from video_grouper.inference import hare_pointer, hare_search
 from video_grouper.inference.hare_scorer import edge_px, rescore
+from video_grouper.pipeline.steps import ball_detect
 from video_grouper.pipeline.steps.clip_framer import empty_places
 
 SQUARE = np.array([[0, 0], [2000, 0], [2000, 1000], [0, 1000]], np.float32)
@@ -97,11 +98,16 @@ class _Detector:
         return [(600.0, 100.0, 0.5, 8.0)] if origins else []
 
 
-def _video(count):
+def _video(*counts):
+    """A recording; ``counts`` are the frames each further reading decodes."""
+    readings = list(counts)
+
     def frames(wanted):
+        count = readings.pop(0) if len(readings) > 1 else readings[0]
         for i in range(count):
             if wanted(i):
                 yield i, np.full((2, 2, 3), i, np.uint8)
+        return count
 
     return frames
 
@@ -129,6 +135,25 @@ def test_two_readings_give_the_finds_and_players_of_every_look():
     assert (
         detector.asked == [[], [(0, 0)], [(0, 0), (496, 0)]] + [[(0, 0), (496, 0)]] * 2
     )
+
+
+def test_readings_of_unequal_length_are_refused_though_they_hold_the_same_looks():
+    with pytest.raises(ValueError, match="40 and 33 frames"):
+        hare_pointer.run(
+            _video(40, 33),
+            _Search(),
+            lambda bgr: [],
+            _Detector(),
+            WEIGHTS,
+            20.0,
+            "b-hare2s-prev",
+        )
+
+
+def test_an_outline_that_repeats_its_first_corner_measures_the_same():
+    closed = np.vstack((SQUARE, SQUARE[:1]))
+    points = np.array([[1000, 500], [1000, -50], [-3, -4]])
+    assert edge_px(closed, points).tolist() == edge_px(SQUARE, points).tolist()
 
 
 def test_search_grid_leaves_out_what_is_far_from_the_field():
@@ -174,3 +199,17 @@ def test_a_fill_way_stands_in_only_where_the_track_has_no_place():
     # a short hole is bridged by the track itself
     track["ball_xy"] = [None if t == 80 else [100.0, 100.0] for t in looks]
     assert empty_places(track, finds, alone, other, 0, 20.0) == {}
+
+
+def test_the_cache_binding_holds_the_hare_files(tmp_path):
+    for name in ("hare.onnx", "manifest.json", "scorer.json"):
+        (tmp_path / name).write_bytes(name.encode())
+    info = {"source": "path", "sha256": "a" * 64}
+    before = ball_detect._model_identity(
+        info | {"hare_sha256": ball_detect._hare_digests(tmp_path)}
+    )
+    (tmp_path / "scorer.json").write_bytes(b"other weights")
+    after = ball_detect._model_identity(
+        info | {"hare_sha256": ball_detect._hare_digests(tmp_path)}
+    )
+    assert before != after

@@ -27,6 +27,8 @@ def edge_px(outline: np.ndarray, points: np.ndarray) -> np.ndarray:
     inside = np.zeros(len(points), bool)
     for (ax, ay), (bx, by) in zip(poly, np.roll(poly, -1, axis=0), strict=True):
         vx, vy = bx - ax, by - ay
+        if vx == 0 and vy == 0:  # an outline that repeats a corner
+            continue
         t = np.clip(((x - ax) * vx + (y - ay) * vy) / (vx * vx + vy * vy), 0, 1)
         distance = np.minimum(distance, np.hypot(x - (ax + t * vx), y - (ay + t * vy)))
         if vy != 0:

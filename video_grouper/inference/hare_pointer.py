@@ -9,7 +9,8 @@ twice. The finds go to the same framer as the detector's whole-field finds.
 
 from __future__ import annotations
 
-from collections.abc import Callable, Iterator
+import time
+from collections.abc import Callable, Generator
 from typing import Any
 
 import numpy as np
@@ -27,8 +28,9 @@ WAYS = {"b-hare2s-prev": 2, "b-hare1s-prev-fill": 1}
 #: ways whose framer also chooses a track from the Hare's own finds, to stand in where the other has none
 FILL_WAYS = ("b-hare1s-prev-fill",)
 
-#: ``frames(wanted)`` yields ``(index, bgr)`` of the frames ``wanted(index)`` accepts, in order from the start
-Frames = Callable[[Callable[[int], bool]], Iterator[tuple[int, np.ndarray]]]
+#: ``frames(wanted)`` yields ``(index, bgr)`` of the frames ``wanted(index)`` accepts, in order from the start, and
+#: returns how many frames it decoded
+Frames = Callable[[Callable[[int], bool]], Generator[tuple[int, np.ndarray], None, int]]
 
 
 def best(rows: list, k: int) -> list:
@@ -53,6 +55,16 @@ def tiles_of_look(
     points += [f for f in best(previous, 1) if f[2] >= PREVIOUS_FLOOR]
     held = {holding(origins, p[0], p[1]) for p in points} - {None}
     return [origins[i] for i in sorted(i for i in held if i is not None)]
+
+
+def counted(frames: Frames, counts: list[int]) -> Frames:
+    """``frames``, noting in ``counts`` how many frames each finished reading decoded."""
+
+    def reading(wanted):
+        counts.append((yield from frames(wanted)))
+        return counts[-1]
+
+    return reading
 
 
 def search_and_players(
@@ -112,14 +124,28 @@ def run(
     fps: float,
     way: str,
 ) -> dict:
-    """``{"frames": finds by look, "people": boxes by look, "tiles_a_look": mean}``; a way of ``FILL_WAYS`` also
+    """``{"frames": finds by look, "people": boxes by look, "tiles_a_look": mean, "decoded": frames of the
+    recording, "scored_s": when the second reading began}``; a way of ``FILL_WAYS`` also
     gives ``"alone"``, the Hare's best ``TOP`` finds by its own score at every look."""
+    counts: list[int] = []
+    frames = counted(frames, counts)
     hare, people, looks = search_and_players(frames, search, persons)
     if not looks:
         raise ValueError("hare: the recording has no frames")
     scored = rescore(hare, search.polygon, weights, fps)
+    second = time.monotonic()
     finds, tiles_a_look = detect_tiles(frames, detector, scored, WAYS[way])
-    out = {"frames": finds, "people": people, "tiles_a_look": tiles_a_look}
+    if counts[0] != counts[1]:
+        raise ValueError(
+            f"hare: the two readings decoded {counts[0]} and {counts[1]} frames"
+        )
+    out = {
+        "frames": finds,
+        "people": people,
+        "tiles_a_look": tiles_a_look,
+        "decoded": counts[0],
+        "scored_s": second,
+    }
     if way in FILL_WAYS:
         out["alone"] = {t: best(rows, TOP) for t, rows in hare.items()}
     return out

@@ -32,6 +32,7 @@ import asyncio
 import json
 import logging
 import threading
+import time
 from collections.abc import Callable
 from hashlib import file_digest, sha256
 from pathlib import Path
@@ -251,7 +252,17 @@ def _model_identity(info: Any) -> dict | None:
         return None
     if evidence := info.get("evidence_sha256"):
         identity["evidence_sha256"] = evidence
+    if hare := info.get("hare_sha256"):
+        identity["hare_sha256"] = hare
     return identity
+
+
+def _hare_digests(folder: Path) -> dict[str, str]:
+    """The files of the Hare model folder: candidates are reused only from the same ones."""
+    return {
+        name: sha256((folder / name).read_bytes()).hexdigest()
+        for name in ("hare.onnx", "manifest.json", "scorer.json")
+    }
 
 
 def _matches_cached_input(
@@ -719,6 +730,7 @@ def _run_hare_pointer(
         fps = float(rate)
         expected = stream.frames or int(float(probe.duration or 0) / 1e6 * fps)
 
+    began = time.monotonic()
     readings: list[int] = []  # frames of each finished reading
 
     def frames(wanted):
@@ -733,6 +745,7 @@ def _run_hare_pointer(
                         done = len(readings) * expected + count
                         on_position(done, max(2 * expected, done), 0)
         readings.append(count)
+        return count
 
     detector = DetrBoxDetector(
         session, DetectorConfig(polygon, width, height, stride=hare_pointer.LOOK)
@@ -752,13 +765,21 @@ def _run_hare_pointer(
     logger.info(
         "detect: %s looked at %.2f tiles a look", cfg.hare_way, found["tiles_a_look"]
     )
+    searched = time.monotonic()
+    with open(video_path, "rb") as video:  # the file's bytes: no third decode
+        video_sha256 = file_digest(video, "sha256").hexdigest()
+    seconds = {
+        "first_reading": round(found["scored_s"] - began, 1),
+        "second_reading": round(searched - found["scored_s"], 1),
+        "hashing": round(time.monotonic() - searched, 1),
+    }
     artifact = {
         "schema": "candidates/2",
         "stride": hare_pointer.LOOK,
         "src_w": width,
         "src_h": height,
         "fps": fps,
-        "n_frames": readings[-1],
+        "n_frames": found["decoded"],
         "detector_family": "box_query",
         "frames": {str(t): rows for t, rows in found["frames"].items()},
         "people": {str(t): boxes for t, boxes in found["people"].items()},
@@ -768,6 +789,7 @@ def _run_hare_pointer(
             "sha256": hare_sha256,
             "scorer_sha256": sha256(scorer).hexdigest(),
             "tiles_a_look": found["tiles_a_look"],
+            "seconds": seconds,
         },
     }
     status = execution(session, use_gpu, None)
@@ -781,8 +803,11 @@ def _run_hare_pointer(
         artifact["hare_alone_frames"] = {
             str(t): rows for t, rows in found["alone"].items()
         }
-    with open(video_path, "rb") as video:
-        video_sha256 = file_digest(video, "sha256").hexdigest()
+    # end to end, both readings and the hashing, for each look
+    status["seconds_per_detected_frame"] = round(
+        sum(seconds.values()) / len(found["frames"]), 3
+    )
+    logger.info("detect: %s took %s s", cfg.hare_way, seconds)
     artifact["input_binding"] = {
         "video_sha256": video_sha256,
         "polygon_sha256": polygon_sha256(polygon),
@@ -856,6 +881,10 @@ class BallDetectStep(PipelineStep[BallDetectStepConfig]):
             ):
                 model_info["evidence_sha256"] = await asyncio.to_thread(
                     _evidence_digests, evidence_models
+                )
+            if cfg.hare_model_path:
+                model_info["hare_sha256"] = await asyncio.to_thread(
+                    _hare_digests, Path(cfg.hare_model_path)
                 )
             if cfg.reuse_raw_detections:
                 detections = in_path.with_name("detections.json")
