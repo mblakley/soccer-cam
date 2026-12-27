@@ -275,7 +275,8 @@ def choose(a, done: list, clock: Clock) -> dict:
             except psutil.Error:
                 pass
             if time.perf_counter() - began > a.choose_s:
-                child.kill()
+                for p in [*psutil.Process(child.pid).children(recursive=True), child]:
+                    p.kill()
                 child.wait()
             else:
                 time.sleep(0.2)
