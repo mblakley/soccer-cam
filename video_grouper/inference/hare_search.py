@@ -1,0 +1,164 @@
+"""The Hare: a small model that searches the whole field for the ball, 256 px crops at a time.
+
+The model folder holds ``hare.onnx``, its ``manifest.json`` (the input it was trained on and its digest) and
+``scorer.json`` (see :mod:`video_grouper.inference.hare_scorer`). Its input is the frame in colour, and two frames
+beside it in grey with their difference from it; it answers a heat map and the offset within each heat cell.
+"""
+
+from __future__ import annotations
+
+import json
+import math
+from hashlib import sha256
+from pathlib import Path
+from typing import Any
+
+import cv2
+import numpy as np
+
+MARGIN = (
+    200.0  # px beyond the field outline that is searched and from which a find is kept
+)
+BATCH = 8  # every run holds this many crops: a new input size makes a GPU runtime set itself up again
+STEP = 192  # px between crop corners
+SPACING = 30.0  # two finds closer than this are one object
+FLOOR = 0.05  # weaker peaks are not finds
+STRIDE = 4  # one heat cell per 4 crop px
+_LEVELS = (np.arange(256, dtype=np.float32) / 255.0 - 0.5) * 4.0
+
+Find = list[float]  # x, y, score
+
+
+def _edge_px(polygon: np.ndarray, x: float, y: float) -> float:
+    return cv2.pointPolygonTest(polygon, (float(x), float(y)), True)
+
+
+def timestamp_region(
+    width: int, height: int
+) -> tuple[float, float, float, float] | None:
+    """The band of the clock a Reolink Duo panorama burns into its picture, top right; no find is taken there."""
+    if width < 1920 or width * 9 != height * 32:
+        return None
+    return width * 0.8, height * (24 / 2160), float(width), height * (152 / 2160)
+
+
+def _in(x: float, y: float, box: tuple[float, float, float, float] | None) -> bool:
+    return box is not None and box[0] <= x < box[2] and box[1] <= y < box[3]
+
+
+def search_grid(
+    width: int, height: int, crop: int, polygon: np.ndarray
+) -> list[tuple[int, int]]:
+    """Crop centres that cover the field and ``MARGIN`` px around it."""
+
+    def centres(size: int) -> list[int]:
+        return sorted(
+            {
+                min(v, size - crop) + crop // 2
+                for v in range(0, size - crop + STEP, STEP)
+            }
+        )
+
+    reach = MARGIN + crop * math.sqrt(0.5)
+    return [
+        (x, y)
+        for y in centres(height)
+        for x in centres(width)
+        if _edge_px(polygon, x, y) >= -reach
+    ]
+
+
+def crop_input(
+    views: dict[int, np.ndarray], offsets: list[int], out: np.ndarray
+) -> None:
+    """One crop's channels into ``out``: RGB of the frame, then for each other frame its grey and its difference."""
+    for k in range(3):  # RGB from BGR
+        cv2.LUT(cv2.extractChannel(views[0], 2 - k), _LEVELS, dst=out[k])
+    now = cv2.LUT(cv2.cvtColor(views[0], cv2.COLOR_BGR2GRAY), _LEVELS)
+    for i, offset in enumerate(o for o in offsets if o != 0):
+        grey = out[3 + 2 * i]
+        cv2.LUT(cv2.cvtColor(views[offset], cv2.COLOR_BGR2GRAY), _LEVELS, dst=grey)
+        cv2.subtract(grey, now, dst=out[4 + 2 * i])
+
+
+def peaks(heat: np.ndarray, offset: np.ndarray) -> list[tuple[float, float, float]]:
+    """Every local maximum (3x3) of ``FLOOR`` or more, as ``(x, y, score)`` in crop px."""
+    h = np.asarray(heat, np.float32)
+    top = (h == cv2.dilate(h, np.ones((3, 3), np.uint8))) & (h >= FLOOR)
+    ys, xs = np.nonzero(top)
+    return [
+        (
+            float((xs[i] + 0.5 + offset[0, ys[i], xs[i]]) * STRIDE),
+            float((ys[i] + 0.5 + offset[1, ys[i], xs[i]]) * STRIDE),
+            float(h[ys[i], xs[i]]),
+        )
+        for i in np.argsort(-h[ys, xs])
+    ]
+
+
+def ranked(found: list[tuple], polygon: np.ndarray) -> list[Find]:
+    """The finds on or near the field, best first, one per object."""
+    keep: list[tuple] = []
+    for p in sorted(found, key=lambda p: -p[2]):
+        if _edge_px(polygon, p[0], p[1]) >= -MARGIN and all(
+            math.dist(p[:2], q[:2]) > SPACING for q in keep
+        ):
+            keep.append(p)
+    return [list(map(float, p[:3])) for p in keep]
+
+
+def read_manifest(folder: Path) -> tuple[dict, str]:
+    """The model's input description and digest; refuses a model this module cannot feed."""
+    manifest = json.loads((folder / "manifest.json").read_bytes())
+    spec = manifest["input"]
+    unsupported = ("pos", "pre", "extra", "ball_px", "colour_all")
+    if not spec.get("diff") or any(spec.get(name) for name in unsupported):
+        raise ValueError("hare: this model's input is not supported")
+    digest = manifest["onnx_sha256"]
+    if sha256((folder / "hare.onnx").read_bytes()).hexdigest() != digest:
+        raise ValueError("hare: hare.onnx does not match its manifest")
+    return spec, digest
+
+
+class HareSearch:
+    """Whole-field search of one video. ``search`` needs the pictures at ``offsets`` around the frame."""
+
+    def __init__(
+        self, session: Any, spec: dict, polygon: np.ndarray, width: int, height: int
+    ):
+        self.session = session
+        self.offsets: list[int] = list(spec["offsets"])
+        self.crop: int = spec["crop"]
+        self.polygon = np.asarray(polygon, np.float32)
+        self.stamp = timestamp_region(width, height)
+        self.size = width, height
+        self.grid = search_grid(width, height, self.crop, self.polygon)
+        channels = 3 + 2 * sum(o != 0 for o in self.offsets)
+        self._batch = np.empty((BATCH, channels, self.crop, self.crop), np.float32)
+
+    def search(self, pictures: dict[int, np.ndarray]) -> list[Find]:
+        """``pictures`` maps each of ``offsets`` to its BGR frame; finds of the whole field, best first."""
+        width, height = self.size
+        c = self.crop
+        corners = [
+            (
+                int(np.clip(x - c // 2, 0, width - c)),
+                int(np.clip(y - c // 2, 0, height - c)),
+            )
+            for x, y in self.grid
+        ]
+        found: list[tuple] = []
+        for at in range(0, len(corners), BATCH):
+            part = corners[at : at + BATCH]
+            for i, (x0, y0) in enumerate(part):
+                views = {o: pictures[o][y0 : y0 + c, x0 : x0 + c] for o in self.offsets}
+                crop_input(views, self.offsets, self._batch[i])
+            self._batch[len(part) :] = self._batch[0]
+            heat, offset = self.session.run(["heat", "offset"], {"crops": self._batch})
+            for i, (x0, y0) in enumerate(part):
+                found += [
+                    (x0 + x, y0 + y, score)
+                    for x, y, score in peaks(heat[i, 0], offset[i])
+                    if not _in(x0 + x, y0 + y, self.stamp)
+                ]
+        return ranked(found, self.polygon)

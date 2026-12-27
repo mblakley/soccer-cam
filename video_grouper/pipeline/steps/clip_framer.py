@@ -222,9 +222,14 @@ def solve_clip_framer(
     view = WIDER_VIEW
     if not reference:  # that profile repeats an older result exactly
         view = view_for_recording(settings.select_framer_view, obs["width"])
-    only_beside = (
-        not reference and settings.select_framer_doubt_far_balls == "beside_the_field"
-    )
+    doubt = settings.select_framer_doubt_far_balls
+    # The Hare pointer's finds were counted with the second form; it holds for them unless another is asked for.
+    if (
+        "hare" in art
+        and "select_framer_doubt_far_balls" not in settings.model_fields_set
+    ):
+        doubt = "beside_the_field"
+    only_beside = not reference and doubt == "beside_the_field"
     track_cfg, path_cfg = config_from_overrides(
         {
             "track": {

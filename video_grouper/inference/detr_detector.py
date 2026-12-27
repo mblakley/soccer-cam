@@ -333,6 +333,24 @@ class DetrBoxDetector:
                         rows.append((x + cx, y + cy, s, d))
         return merge(rows, MERGE_RADIUS, TOP_K)
 
+    def detect_tiles(
+        self, bgr: np.ndarray, origins: list[tuple[int, int]]
+    ) -> list[CandidateRow]:
+        """The balls of just these tiles of a frame (each one of ``self.origins``)."""
+        if not origins:
+            return []
+        x0, y0 = self._read_rect[:2]
+        x1, y1 = self._read_rect[2:]
+        rgb = cv2.cvtColor(bgr[y0:y1, x0:x1], cv2.COLOR_BGR2RGB)
+        rows: list[CandidateRow] = []
+        for x, y in origins:
+            blob, th, tw = self._tile(rgb, (x, y))
+            out = self._run_tile(blob)
+            for cx, cy, s, d in decode(out[0], out[1], TILE, SCORE_FLOOR):
+                if cx < tw and cy < th:
+                    rows.append((x + cx, y + cy, s, d))
+        return merge(rows, MERGE_RADIUS, TOP_K)
+
     def close(self) -> None:
         """Stops the tile-preparation threads, if any."""
         if self._pool is not None:
