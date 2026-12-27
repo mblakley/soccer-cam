@@ -101,6 +101,7 @@ def detect_tiles(
     detector: Any,
     finds: dict[int, list],
     k: int,
+    ran: Callable[[], None] = lambda: None,
 ) -> tuple[dict[int, list], float]:
     """The second reading: the detector on the tiles of every look. Returns its finds and the tiles a look."""
     rows_of: dict[int, list] = {}
@@ -115,6 +116,8 @@ def detect_tiles(
             previous = detector.detect_tiles(bgr, origins)
             rows_of[i] = best(previous, TOP)
             tiles += len(origins)
+            if origins:
+                ran()
     if rows_of.keys() != finds.keys():
         raise ValueError("hare: the two readings of the recording differ")
     return rows_of, tiles / max(1, len(rows_of))
@@ -128,6 +131,7 @@ def run(
     weights: dict,
     fps: float,
     way: str,
+    ran: Callable[[], None] = lambda: None,
 ) -> dict:
     """``{"frames": finds by look, "people": boxes by look, "tiles_a_look": mean, "decoded": frames of the
     recording, "scored_s": when the second reading began}``; a way of ``FILL_WAYS`` also
@@ -139,7 +143,7 @@ def run(
         raise ValueError("hare: the recording has no frames")
     scored = rescore(hare, search.polygon, weights, fps)
     second = time.monotonic()
-    finds, tiles_a_look = detect_tiles(frames, detector, scored, WAYS[way])
+    finds, tiles_a_look = detect_tiles(frames, detector, scored, WAYS[way], ran)
     if counts[0] != counts[1]:
         raise ValueError(
             f"hare: the two readings decoded {counts[0]} and {counts[1]} frames"

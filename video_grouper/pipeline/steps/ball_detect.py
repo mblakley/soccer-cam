@@ -819,6 +819,19 @@ def _run_hare_pointer(
     detector = DetrBoxDetector(
         session, DetectorConfig(polygon, width, height, stride=hare_pointer.LOOK)
     )
+    placement: list[dict | None] = []
+
+    def measure_once() -> None:
+        # As the whole-field detector does: after the first inference the trace
+        # says where the nodes run, and profiling ends there.
+        if not placement:
+            placement.append(measure_placement(session))
+            status = execution(session, use_gpu, placement[0])
+            if status["gpu_fallback"]:
+                _log_status(status)
+                if on_status is not None:
+                    on_status(status)
+
     try:
         found = hare_pointer.run(
             frames,
@@ -830,9 +843,11 @@ def _run_hare_pointer(
             json.loads(scorer),
             fps,
             cfg.hare_way,
+            measure_once,
         )
     finally:
         detector.close()
+        measure_placement(session)  # ends profiling + deletes its trace if not read
     logger.info(
         "detect: %s looked at %.2f tiles a look", cfg.hare_way, found["tiles_a_look"]
     )
@@ -863,7 +878,7 @@ def _run_hare_pointer(
             "seconds": seconds,
         },
     }
-    status = execution(session, use_gpu, None)
+    status = execution(session, use_gpu, placement[0] if placement else None)
     _log_status(status)
     if status["providers"] is not None:
         if model_info is not None:

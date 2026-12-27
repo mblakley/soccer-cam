@@ -601,3 +601,71 @@ def test_held_moves_the_camera_only_where_the_ball_comes_back_to_that_place():
     conf = on.astype(float)
     out, sure = exit_hold.held(frames, times, xy, conf, xy, conf, OUTLINE)
     assert np.array_equal(sure, conf)
+
+
+@pytest.mark.parametrize("fails", [False, True])
+def test_profiling_ends_and_the_placement_is_reported(tmp_path, monkeypatch, fails):
+    monkeypatch.setattr(av, "open", REAL_AV_OPEN)
+    path = tmp_path / "in.mp4"
+    with av.open(str(path), "w") as box:
+        stream = box.add_stream("h264", rate=Fraction(20))
+        stream.width, stream.height, stream.pix_fmt = 64, 48, "yuv420p"
+        for i in range(9):
+            picture = np.full((48, 64, 3), i * 8, np.uint8)
+            box.mux(stream.encode(av.VideoFrame.from_ndarray(picture, format="bgr24")))
+        box.mux(stream.encode())
+    (tmp_path / "hare.onnx").write_bytes(b"model")
+    (tmp_path / "scorer.json").write_text("{}")
+    measured, asked = [], []
+
+    class Closing:
+        def __init__(self, *_):
+            pass
+
+        def close(self):
+            pass
+
+    def run(frames, search, persons, detector, weights, fps, way, ran):
+        ran()
+        ran()
+        assert measured == ["session"]  # once, during the run
+        if fails:
+            raise RuntimeError("model")
+        return {
+            "frames": {0: []},
+            "people": {0: []},
+            "tiles_a_look": 1.0,
+            "decoded": 9,
+            "scored_s": 0.0,
+            "hare_finds": {0: []},
+        }
+
+    def execution(session, use_gpu, placement):
+        asked.append(placement)
+        return {"providers": None, "gpu_fallback": False, "warning": None}
+
+    monkeypatch.setattr(ball_detect, "is_box_query_model", lambda session: True)
+    monkeypatch.setattr(ball_detect, "read_manifest", lambda folder: ({}, "h"))
+    monkeypatch.setattr(ball_detect, "open_model", lambda *_: None)
+    monkeypatch.setattr(ball_detect, "HareSearch", Closing)
+    monkeypatch.setattr(ball_detect, "DetrBoxDetector", Closing)
+    monkeypatch.setattr(ball_detect.hare_pointer, "run", run)
+    monkeypatch.setattr(ball_detect, "execution", execution)
+    monkeypatch.setattr(
+        ball_detect,
+        "measure_placement",
+        lambda session: measured.append("session") or {"nodes": 1},
+    )
+    cfg = ball_detect.BallDetectStepConfig(
+        hare_model_path=str(tmp_path),
+        person_model_path=str(tmp_path / "hare.onnx"),
+        hardware_decode=False,
+    )
+    args = (str(path), str(tmp_path / "out.json"), None, SQUARE, cfg, None)
+    if fails:
+        with pytest.raises(RuntimeError, match="model"):
+            ball_detect._run_hare_pointer(*args, False, None, None)
+    else:
+        ball_detect._run_hare_pointer(*args, False, None, None)
+        assert asked == [{"nodes": 1}, {"nodes": 1}]
+    assert len(measured) == 2  # and again at the end, which ends what was not read
