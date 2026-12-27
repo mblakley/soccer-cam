@@ -156,6 +156,8 @@ def _reference_candidates(
     moved_people: dict[str, list] = {}
     alone = art.get("hare_alone_frames")
     moved_alone: dict[str, list] = {}
+    small = art.get("hare_finds_frames")
+    moved_small: dict[str, list] = {}
     for index, rows in art["frames"].items():
         g = int(index)
         if not 0 <= g < len(motion.frames):
@@ -172,6 +174,9 @@ def _reference_candidates(
         if alone is not None:
             moved_alone[index] = []
             groups.append((alone[index], moved_alone[index]))
+        if small is not None:
+            moved_small[index] = []
+            groups.append((small[index], moved_small[index]))
         boxes = people.get(index, []) if people is not None else []
         if people is not None:
             moved_people[index] = []
@@ -196,6 +201,8 @@ def _reference_candidates(
     referenced = art | {"frames": frames}
     if alone is not None:
         referenced["hare_alone_frames"] = moved_alone
+    if small is not None:
+        referenced["hare_finds_frames"] = moved_small
     if "raw_candidate_frames" in art:
         referenced["raw_candidate_frames"] = raw_frames if raw is not None else None
     if people is not None:

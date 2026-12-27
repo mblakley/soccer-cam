@@ -54,6 +54,9 @@ class ClipFramerSettings(BaseModel):
     # A ball far from all players is doubted: "anywhere", or only when it is "beside_the_field". The second keeps
     # long and cleared balls that the first gives up.
     select_framer_doubt_far_balls: Literal["anywhere", "beside_the_field"] = "anywhere"
+    # For the Hare pointer only: a weak find the track comes to afresh, or one outside the field without a strong
+    # score, is taken up only if it is confirmed; until then the last place is kept.
+    select_framer_confirm_finds: bool = False
 
 
 def view_for_recording(view: str, width: int) -> dict:
@@ -307,6 +310,16 @@ def solve_clip_framer(
         "recover_camera_track": not reference,
         "reference_projection": reference,
     }
+
+    if settings.select_framer_confirm_finds and "hare" in art:
+        if "hare_finds_frames" not in art:
+            raise ValueError(
+                "clip framer: confirming finds needs the Hare's own finds in the candidates"
+            )
+        options["confirm"] = {
+            int(frame) + offset: rows
+            for frame, rows in art["hare_finds_frames"].items()
+        }
 
     def plan(seen: dict, **more):
         return plan_clip(seen, near, start + offset, end + offset, **options, **more)

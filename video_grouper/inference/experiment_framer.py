@@ -1049,6 +1049,7 @@ def plan_clip(
     recover_camera_track: bool = False,
     reference_projection: bool = True,
     put_in: dict[int, tuple[float, float]] | None = None,
+    confirm: dict[int, list] | None = None,
 ):
     """Plan a camera path for global frames ``[g_start, g_end)``.
 
@@ -1061,7 +1062,9 @@ def plan_clip(
     Set reference_projection to the renderer's projection mode for the planned output.
     ``camera_model``: a :class:`~video_grouper.inference.camera_model.CameraModel` with the
     game's pose, needed when ``path_cfg.zoom_size_source == "camera_model"``.
-    ``put_in``: ``{frame: (x, y)}`` places for the ball once its track is chosen, as good as finds for the camera."""
+    ``put_in``: ``{frame: (x, y)}`` places for the ball once its track is chosen, as good as finds for the camera.
+    ``confirm``: ``{frame: [[x_px, y_px, score], ...]}``, the Hare's own finds; with them a doubtful find must be confirmed
+    (:mod:`video_grouper.inference.hare_confirm`)."""
     if path_cfg.zoom_size_source not in ("flat", "camera_model"):
         raise ValueError(f"unknown zoom_size_source {path_cfg.zoom_size_source!r}")
     if path_cfg.zoom_size_source == "camera_model" and camera_model is None:
@@ -1163,19 +1166,31 @@ def plan_clip(
 
         lo_y, hi_y = field_lateral_yaw_extent(polygon, width, SRC_HFOV)
         f_yaw_span = float(hi_y - lo_y)
-    choice, is_link = track_ball(
-        times[span],
-        rows,
-        geometry,
-        feet,
-        track_cfg,
-        image_size=(width, height),
-        player_angles=p_angles,
-        field_yaw_span_deg=f_yaw_span,
-        play_zone_support=play_zone_support,
-        gap_diameter_px=NEAR_PX * width / NATIVE[0] if near_canvas else NEAR_PX,
-        outline=polygon,
-    )
+
+    def choose(these: list):
+        return track_ball(
+            times[span],
+            these,
+            geometry,
+            feet,
+            track_cfg,
+            image_size=(width, height),
+            player_angles=p_angles,
+            field_yaw_span_deg=f_yaw_span,
+            play_zone_support=play_zone_support,
+            gap_diameter_px=NEAR_PX * width / NATIVE[0] if near_canvas else NEAR_PX,
+            outline=polygon,
+        )
+
+    if confirm is None:
+        choice, is_link = choose(rows)
+    else:
+        from video_grouper.inference.hare_confirm import confirmed  # noqa: PLC0415
+
+        hare = [confirm[int(f)] for f in frames[span]]
+        choice, is_link = confirmed(
+            choose, times[span], rows, hare, polygon, (width, height)
+        )
     ball_xy, conf = ball_series(times[span], rows, choice, is_link, geometry, track_cfg)
     straight = ball_xy.copy()
     arc_xy, lifted = lift_flights(

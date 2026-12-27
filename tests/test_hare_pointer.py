@@ -8,7 +8,7 @@ import av
 import numpy as np
 import pytest
 
-from video_grouper.inference import hare_pointer, hare_search
+from video_grouper.inference import hare_confirm, hare_pointer, hare_search
 from video_grouper.inference.hare_scorer import edge_px, rescore
 from video_grouper.pipeline.steps import ball_detect
 from video_grouper.pipeline.steps.clip_framer import empty_places
@@ -484,3 +484,36 @@ def test_players_are_searched_for_as_person_tiles_says(tmp_path, monkeypatch, ti
             str(path), "", None, SQUARE, cfg, None, False, None, None
         )
     assert used == ["tiled" if tiled else "whole"]
+
+
+def _choose_the_first(rows):
+    """A chooser that takes each look's first find and links them all."""
+    choice = np.array([0 if len(r) else -1 for r in rows])
+    return choice, np.array([c >= 0 for c in choice])
+
+
+def test_a_weak_find_is_taken_up_only_if_it_is_confirmed():
+    times = np.arange(6) * 0.4
+    weak = np.array([[500.0, 500.0, 0.2]])
+    rows = [weak] * 6
+    seen = [[[500, 500, 0.9]]] * 6
+    size = (2000, 1000)
+    choice, _ = hare_confirm.confirmed(
+        _choose_the_first, times, rows, seen, SQUARE, size
+    )
+    assert choice[0] == 0
+    choice, _ = hare_confirm.confirmed(
+        _choose_the_first, times, rows, [[]] * 6, SQUARE, size
+    )
+    assert list(choice) == [-1] * 6
+
+
+def test_a_still_thing_outside_the_outline_is_not_confirmed():
+    times = np.arange(6) * 0.4
+    outline = np.array([[100, 100], [900, 100], [900, 900], [100, 900]], np.float32)
+    rows = [np.array([[1500.0, 500.0, 0.4]])] * 6
+    seen = [[[1500, 500, 0.9]]] * 6
+    choice, _ = hare_confirm.confirmed(
+        _choose_the_first, times, rows, seen, outline, (2000, 1000)
+    )
+    assert choice[0] == -1
