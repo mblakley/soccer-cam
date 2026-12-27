@@ -2,6 +2,56 @@
 
 Each experiment has: hypothesis, method, result, conclusion. Failures are as valuable as successes.
 
+## 2026-12-27 — Result: holding the camera where the ball left the field fails its rule: it mends the throw-in on Fairport 05.28 and loses the ball elsewhere, because it starts 104 to 207 times a game
+
+**A late way; all three games are development evidence for it.** Rule e04df12f, committed before it was built. MacBook, 032cb9ce, live paths; against live `b-hare2s-prev` with the confirming choice, whose path it keeps. Losses are the agreed ones, Mark's and the reader's together, by the measure since 1:20 PM: 5 s or more, over 8 s, the longest.
+
+| game | losses, without -> with the hold | agreed times of 5 s or more | in the picture | lost / won, of the marks in it before | held, share of the halves |
+|---|---|---|---|---|---|
+| Fairport 05.30 | 2, 0, 7.5 s -> **6, 3, 13.6 s** | 0 -> **3** | 270 -> 268 of 280 | **4** / 2 of 270 | **19.5%** (681 s, 147 holds) |
+| Lakefront | 2, 0, 8.0 s -> 2, 0, 8.0 s | 1 -> 1 | 493 -> 493 of 504 | 1 / 1 of 493 | 10.0% (408 s, 104 holds) |
+| Fairport 05.28 | 2, 1, 10.0 s or more -> **4, 0, 6.8 s** | 1 -> **4** | 90 -> 90 of 90 | 0 / 0 of 90 | **17.2%** (857 s, 207 holds) |
+
+| condition | verdict |
+|---|---|
+| (i) a restart loss over 8 s gone, none added | **fails:** D13 is gone, but Fairport 05.30 gets three over 8 s |
+| (ii) at most 2 fewer marks in the picture, net | passes (2, 0 and 0 fewer) |
+| (ii) stricter: at most 2 marks newly out | **fails** on Fairport 05.30 (4) |
+| (iii) no more agreed times of 5 s or more | **fails** on both Fairport games |
+| (iv) held for at most 15% | **fails** on both Fairport games |
+
+**The three restarts**
+
+| place | loss without | with the hold | at the return |
+|---|---|---|---|
+| D13 | 10.0 s or more | none: **gone** | in the picture from the first frame it is visible again to the end of the reading; held 20.1 s at (427, 1272), let go 90 px away |
+| L3 | 9.6 s, stopped by the clock | the same | no hold begins there |
+| D5 | 6.1 s | **10.1 s** | not in the picture at the return, before or after: held for 15.8 s at (4711, 355), far from the ball at x about 6000 |
+
+Restart line, at once / within 2 s, without -> with: L1 yes / yes both; F1 no / no both; G4 not known; D13 no / no -> yes at every sample read.
+
+**The holds with the longest new miss** (a stretch in which both references agree that the ball was in the picture without the hold and is out of it with it):
+
+| game | from frame (minute) | held | let go, px away | marks lost / won | longest new miss | place held |
+|---|---|---|---|---|---|---|
+| 05.30 | 63376 (53.6) | 4.5 s | 651 | 0 / 0 | 6.1 s | (3304, 268) |
+| 05.30 | 66352 (56.1) | 26.8 s | 886 | 0 / 0 | 4.5 s, 10.1 s in all | (2116, 408) |
+| 05.30 | 16976 (14.4) | 13.0 s | 5246 | 0 / 0 | 4.1 s, 7.3 s in all | (230, 1196) |
+| 05.28 | 22480 (18.8) | 15.3 s | 2016 | 0 / 0 | 3.6 s | (6085, 731) |
+| 05.30 | 17376 (14.7) | 4.1 s | 2783 | 0 / 0 | 2.4 s | (5427, 397) |
+| 05.28 | 15448 (12.9) | 17.3 s | 1095 | 0 / 0 | 2.4 s, 5.6 s in all | (4782, 463) |
+| 05.28 | 64424 (53.9) | 11.2 s | 1283 | 0 / 0 | 2.4 s | (4921, 562) |
+
+Lakefront has none over 1.2 s. Of the 458 holds 20 have no look on which the references agree. Newly out of the picture on such looks, with the hold and without: 40 and 4 s, 4 and 2 s, 32 and 12 s (05.30, Lakefront, 05.28).
+
+1. **The trigger does not mean "out of bounds".** Only 22, 29 and 38 holds end within 150 px of the held place, 124, 75 and 169 further away: the ball was still in play and was found elsewhere.
+2. *Most holds are on the far side:* 122 of 147, 69 of 104 and 148 of 207 have their place above y 700. There 150 px of picture are many metres of field, and the track often loses the ball for 2 s while play goes on. But the hold behind the 11.8 s on Fairport 05.30 is at the near left corner, so the far side is not all of it.
+3. *The other new losses over 8 s on Fairport 05.30:* 11.8 s from 17008 (agreed), 10.1 s at D5 and 13.6 s from 39480 (both by Mark's answers).
+4. *The second of lead:* the picture leaves the held place 0.0 to 0.1 s before the three looks in the middle, up to 5.9 s; more than 1.5 s before them at 28 of 146, 9 of 104 and 29 of 207.
+5. Marks right are the same by construction. At D6 on Fairport 05.30, which stays unreadable, the readable samples would make a loss of 11.7 s with the hold. New disputed times over 8 s at places nobody has read: 65000 (05.30, 8.1 s), 72200 (Lakefront, 8.8 s), 94552 (05.28, 9.6 s).
+
+By the order it is the first follow-up after the freeze and no part of it.
+
 ## 2026-12-27 — Planned: the camera holds where the ball left the field (`-hold`), on live `b-hare2s-prev` with the confirming choice. Written before it was built or counted
 
 Mark's words: "if the ball goes out of bounds in the near left corner, just hold the camera on the near left corner until the ball re-enters play.  Don't swing around all over the field - we know where the play is going to restart". The idea, its five numbers and the pass rule are the lead's (1:34 and 1:35 PM); what is marked * I settled in the framer's terms. **A late way; all three games are development evidence for it. One attempt, no second set of numbers today.**
