@@ -6,7 +6,7 @@ training/docs/EXPERIMENTS.md ("third form"), after the first game's tables on th
 3. Of those: the fewest hours (the higher of a way's games). Ways within ``LEVEL_H`` of the fewest are level: the better share within
    3 widths in the worse game decides, then the fewer hours.
 4. If none qualifies: the best share in the picture in the worse game; then the fewer hours.
-5. The ways of ``late`` (``-fill`` and those added after the rule) are never named. One that would have been is "second".
+5. The ways of ``late`` (``-fill``, ``-noplayers`` and those added after the rule) are never named. One that would have been is "second".
 6. Beside the name: the ways whose paired difference in marks in the picture has an interval with zero in it on every game, "not told
    apart from the name". The fastest of them is the challenger.
 
@@ -29,7 +29,7 @@ import json
 from pathlib import Path
 
 from training.experiments.hare.strong_path import apart
-from training.experiments.hare.two_stage_finds import FILL, FOURTH, LOST
+from training.experiments.hare.two_stage_finds import FILL, FOURTH, LOST, NO_PLAYERS
 
 LOSS_LOOKS = 13  # 5 s at every 8th frame
 TOO_LONG_H, CLOSE, LOSSES = 8.0, 0.85, 4
@@ -38,8 +38,8 @@ ADDED = {"b-hare2s-prev-keepc", "b-hare1s-prev-keepc-2nd", "b-hare2s-prev-keepc-
 
 
 def late(way: str) -> bool:
-    """Whether a way was added after the rule, or is filled: it is counted, but not named."""
-    return way in ADDED or way.endswith((FILL, FOURTH, LOST))
+    """Whether a way was added after the rule, is filled, or has no search for players: it is counted, but not named."""
+    return way in ADDED or way.endswith((FILL, FOURTH, LOST, NO_PLAYERS))
 
 
 def needed(marks: int) -> int:
