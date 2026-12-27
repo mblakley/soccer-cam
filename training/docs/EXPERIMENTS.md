@@ -2,6 +2,81 @@
 
 Each experiment has: hypothesis, method, result, conclusion. Failures are as valuable as successes.
 
+## 2026-12-27 — Result: the ways whose replay is fair, on three games, and the naming rule on them alone: no way meets it
+
+The table was changed after the count, because the replay of the centred tile was found unfair (863d07d1). This is no fresh choice by a rule set beforehand: the rule is the third form (0ab174ca), read again on fewer rows whose numbers were known. Nothing was counted anew except the live rows. MacBook; `mined`'s finds; Fairport 05.30 and Lakefront at 0b2c4e8 (`-fill` at 322a621), Fairport 05.28 at f11f9e4; live finds from 54b34397, paths at 6d70f8b. Times are those of 5 s or more out of the picture: how many, over 8 s, the longest. The hours of the live rows are reckoned like all others, not timed.
+
+**Fairport 05.30, 280 marks**
+
+| way | in the picture | right | within 3 widths | near | far | both agree | disputed | hours |
+|---|---|---|---|---|---|---|---|---|
+| `b` | 270 (96.4%) | 237 | 198 | 62 of 70 | 136 of 210 | 4, 2, 11.8 s | 3, 1, 23.1 s | 32.808 |
+| `b-hare1s-prev` | 263 (93.9%) | 215 | 188 | 63 of 70 | 125 of 210 | 1, 1, 8.9 s | 8, 4, 22.7 s | 7.457 |
+| `b-hare2s-prev` | 269 (96.1%) | 227 | 194 | 62 of 70 | 132 of 210 | 1, 1, 8.5 s | 9, 2, 23.1 s | 7.959 |
+| `b-hare3s-prev` | 272 (97.1%) | 227 | 197 | 62 of 70 | 135 of 210 | 1, 1, 8.5 s | 8, 1, 20.7 s | 8.417 |
+| `b-hare6s-prev` | 270 (96.4%) | 232 | 195 | 61 of 70 | 134 of 210 | 3, 1, 9.3 s | 6, 1, 22.7 s | 9.636 |
+| `b-hare2s-prev-2nd` | 262 (93.6%) | 186 | 154 | 54 of 70 | 100 of 210 | 3, 3, 15.4 s | 6, 2, 16.2 s | 5.493 |
+| `b-hare3s-prev-2nd` | 260 (92.9%) | 192 | 156 | 54 of 70 | 102 of 210 | 1, 1, 9.7 s | 7, 1, 16.6 s | 5.734 |
+| `b-hare2s-prev-2nd-twice` | 261 (93.2%) | 182 | 171 | 57 of 70 | 114 of 210 | 3, 3, 11.4 s | 4, 1, 10.1 s | 6.720 |
+| `b-hare3s-prev-2nd-twice` | 260 (92.9%) | 190 | 178 | 57 of 70 | 121 of 210 | 1, 1, 8.9 s | 6, 1, 10.1 s | 6.991 |
+| `b-hare1-prev` | 260 (92.9%) | 194 | 172 | 58 of 70 | 114 of 210 | 3, 3, 22.3 s | 6, 2, 22.7 s | 7.408 |
+| `b-hare2-prev` | 267 (95.4%) | 213 | 187 | 62 of 70 | 125 of 210 | 3, 3, 15.4 s | 5, 3, 23.1 s | 7.915 |
+| `b-hare3-prev` | 262 (93.6%) | 217 | 192 | 62 of 70 | 130 of 210 | 2, 2, 9.3 s | 7, 2, 23.1 s | 8.398 |
+| `b-hare6-prev` | 269 (96.1%) | 224 | 193 | 61 of 70 | 132 of 210 | 4, 3, 9.7 s | 6, 1, 23.1 s | 9.722 |
+| `b-hare1s-prev-fill` | 268 (95.7%) | 235 | 194 | 63 of 70 | 131 of 210 | 0, 0, 0.0 s | 10, 6, 23.1 s | 7.795 |
+| `b-hare2s-prev-noplayers` | 269 (96.1%) | 227 | 196 | 63 of 70 | 133 of 210 | 3, 1, 9.7 s | 11, 5, 23.1 s | 7.162 |
+| `b-hare1s-prev-keepc`, **live** | 264 (94.3%) | 231 | 196 | 63 of 70 | 133 of 210 | 3, 2, 9.7 s | 6, 3, 14.6 s | 7.897 |
+
+**Lakefront, 504 marks**
+
+| way | in the picture | right | within 3 widths | near | far | both agree | disputed | hours |
+|---|---|---|---|---|---|---|---|---|
+| `b` | 497 (98.6%) | 460 | 379 | 84 of 98 | 295 of 406 | 1, 1, 9.2 s | 4, 2, 11.2 s | 42.089 |
+| `b-hare1s-prev` | 488 (96.8%) | 438 | 355 | 85 of 98 | 270 of 406 | 4, 1, 8.4 s | 6, 4, 19.7 s | 7.707 |
+| `b-hare2s-prev` | 491 (97.4%) | 451 | 365 | 84 of 98 | 281 of 406 | 4, 3, 10.0 s | 9, 4, 19.7 s | 8.214 |
+| `b-hare3s-prev` | 497 (98.6%) | 453 | 367 | 82 of 98 | 285 of 406 | 3, 2, 12.4 s | 7, 4, 19.3 s | 8.666 |
+| `b-hare6s-prev` | 496 (98.4%) | 449 | 365 | 81 of 98 | 284 of 406 | 3, 2, 12.4 s | 6, 4, 19.3 s | 9.799 |
+| `b-hare2s-prev-2nd` | 480 (95.2%) | 385 | 301 | 76 of 98 | 225 of 406 | 2, 1, 12.0 s | 7, 3, 37.3 s | 5.680 |
+| `b-hare3s-prev-2nd` | 472 (93.7%) | 398 | 313 | 81 of 98 | 232 of 406 | 4, 1, 12.0 s | 5, 2, 19.7 s | 5.921 |
+| `b-hare2s-prev-2nd-twice` | 478 (94.8%) | 392 | 372 | 78 of 98 | 294 of 406 | 4, 1, 11.6 s | 6, 2, 19.7 s | 7.021 |
+| `b-hare3s-prev-2nd-twice` | 470 (93.3%) | 405 | 385 | 83 of 98 | 302 of 406 | 4, 1, 16.0 s | 3, 1, 19.7 s | 7.284 |
+| `b-hare1-prev` | 479 (95.0%) | 399 | 318 | 74 of 98 | 244 of 406 | 11, 4, 29.7 s | 9, 5, 19.7 s | 7.713 |
+| `b-hare2-prev` | 475 (94.2%) | 423 | 342 | 76 of 98 | 266 of 406 | 8, 4, 17.6 s | 9, 5, 19.7 s | 8.233 |
+| `b-hare3-prev` | 484 (96.0%) | 445 | 358 | 79 of 98 | 279 of 406 | 3, 0, 8.0 s | 8, 5, 19.3 s | 8.710 |
+| `b-hare6-prev` | 489 (97.0%) | 443 | 360 | 76 of 98 | 284 of 406 | 0, 0, 0.0 s | 6, 4, 19.7 s | 9.972 |
+| `b-hare1s-prev-fill` | 495 (98.2%) | 468 | 369 | 86 of 98 | 283 of 406 | 2, 2, 8.8 s | 6, 3, 19.7 s | 8.045 |
+| `b-hare2s-prev-noplayers` | 490 (97.2%) | 457 | 372 | 90 of 98 | 282 of 406 | 8, 5, 20.9 s | 10, 4, 20.9 s | 7.418 |
+| `b-hare1s-prev-keepc`, **live** | 476 (94.4%) | 423 | 344 | 78 of 98 | 266 of 406 | 5, 4, 17.6 s | 6, 4, 19.7 s | 8.103 |
+
+**Fairport 05.28, 90 marks**
+
+| way | in the picture | right | within 3 widths | near | far | both agree | disputed | hours |
+|---|---|---|---|---|---|---|---|---|
+| `b` | 89 (98.9%) | 87 | 78 | 62 of 67 | 16 of 23 | 3, 1, 8.8 s | 6, 3, 12.0 s | 42.089 |
+| `b-hare1s-prev` | 89 (98.9%) | 77 | 70 | 56 of 67 | 14 of 23 | 6, 3, 16.1 s | 10, 5, 17.3 s | 8.107 |
+| `b-hare2s-prev` | 90 (100.0%) | 81 | 73 | 59 of 67 | 14 of 23 | 3, 0, 8.0 s | 10, 5, 17.7 s | 8.626 |
+| `b-hare3s-prev` | 90 (100.0%) | 84 | 75 | 61 of 67 | 14 of 23 | 1, 0, 6.0 s | 12, 6, 17.7 s | 9.084 |
+| `b-hare2s-prev-2nd` | 89 (98.9%) | 74 | 61 | 50 of 67 | 11 of 23 | 7, 2, 16.1 s | 11, 6, 14.0 s | 5.842 |
+| `b-hare1-prev` | 88 (97.8%) | 77 | 71 | 57 of 67 | 14 of 23 | 8, 2, 10.0 s | 12, 5, 13.2 s | 8.131 |
+| `b-hare2-prev` | 89 (98.9%) | 81 | 73 | 59 of 67 | 14 of 23 | 8, 4, 15.7 s | 10, 4, 17.3 s | 8.663 |
+| `b-hare3-prev` | 90 (100.0%) | 84 | 76 | 61 of 67 | 15 of 23 | 5, 1, 11.6 s | 11, 5, 12.0 s | 9.158 |
+| `b-hare1s-prev-keepc`, **live** | 89 (98.9%) | 84 | 76 | 61 of 67 | 15 of 23 | 7, 3, 28.1 s | 9, 5, 17.3 s | 8.496 |
+
+**The name, three things side by side.**
+
+| | named | meets the rule | second, of the late ways |
+|---|---|---|---|
+| as it stood, all rows | `b-hare3s-prev-keepc-2nd-twice`, by step 4 (none met it) | no | none |
+| voided | every row with `-keepc`: its replay fills the centred tile with finds of the grid's tiles, and live Detector B does not see the same there | | |
+| rows with a fair replay | **no qualifier**; first in the order of step 4 is `b-hare1s-prev` (263 of 280, 266 needed) | no | `b-hare2s-prev-noplayers` |
+
+`b-hare2s-prev` misses it by hours on Lakefront (8.214, under 8.00 needed), the challenger `b-hare2s-prev-2nd` by 4 marks on Fairport 05.30. `b-hare2s-prev-noplayers` meets it (269 and 490; 7.162 and 7.418 h) and misses the goal in times on Lakefront: 8 on which both references agree, 5 of them over 8 s. So a choice from here is one of judgement on live runs, not of this rule.
+
+1. `b-hare1s-prev-fill` has no centred tile and belongs in the table: 268 and 495 in the picture, 235 and 468 right (`b` 237 and 460), agreed times 0 and 2, at 7.795 and 8.045 h. It misses the rule by 0.045 h on Lakefront. It is a late way, not counted on Fairport 05.28, and by a person's places on 05.30 it has 2 confirmed times, 1 of them over 8 s.
+2. *How fair is fair.* These ways look only at tiles of the grid the saved search looked at. One difference is left: the saved search kept the best 12 finds of the whole field, a live look keeps 12 of its own tiles, so weak finds are missing from the replay. A live run of `b-hare2s-prev` will show what that is worth.
+3. *The tile whose centre is nearest the last find* is what `-prev` takes already (`Grid.holding`, "nearest", in the replay and in the live program). There is no such row to add.
+4. *The finds missing in the centred tile* (0.2 or more, only in the replay, in the centred tile and in no other): 925 on Lakefront, 1,177 on 05.28, 750 on 05.30, at looks with both tiles. They are weak ones, median 0.27 against 0.40 for those both have; 91, 118 and 58 have 0.5 or more. They come from all over the grid (32 to 35 tiles) and from the middle of its tiles, 120 to 141 px from the edge at the median. In the centred tile they lie nearer its edge: 101, 127 and 124 px at the median, against 176, 234 and 229 for those both have; under 56 px 30%, 24% and 27%, against 7%, 5% and 5%. On a marked ball: 7, 0 and 0, of 49, 17 and 24 that both have there. So they are mostly not the ball at a mark; the 16 marks that putting them back brings back (863d07d1) must come through the looks around them.
+
 ## 2026-12-27 — Planned: the remedy on the ways without a centred tile, `b-hare2s-prev` and `b-hare3s-prev`. Written before it was built
 
 The replay of a centred tile was found to read too good (863d07d1), so the results of `-wary-field-kept` on `b-hare1s-prev-keepc` are withdrawn until measured again. This is that measurement, on ways whose tiles are all of the grid the saved search looked at.
@@ -96,14 +171,16 @@ The Hare's search in wide strips exists in two layouts, with 384 px high strips 
 
 ## 2026-12-27 — Result: the remedy in fewer hours: neither without a search for players nor with the Hare at every second look is it as good
 
+**Withdrawn 2026-12-27.** These rows, the times confirmed by a person's places among them, were read on replays of a centred tile, which read too good (863d07d1). The remedy is measured again on ways without one.
+
 By the rule of c729e8dc. MacBook, one count of all rows at c366f8a. `-wary-field-kept` came out as at f11f9e4 in every column but the hours, whose measured part (the repeated choosing) moves them by 0.004 h: 7.998 there and 8.002 here on Fairport 05.30, so that way lies on the line of 8 hours and not on one side of it. Late rows, made after both games were read. "Times" are times of 5 s or more out of the picture: how many, over 8 s, the longest.
 
 | way, after `b-hare1s-prev-keepc-wary-field-kept` | Fairport 05.30: in the picture | both references agree | disputed | Lakefront: in the picture | both references agree | disputed | hours |
 |---|---|---|---|---|---|---|---|
-| itself | 267 of 280 | 1, 1, 9.3 s | 6, 2, 20.3 s | 496 of 504 | 2, 2, 17.6 s | 7, 4, 19.7 s | 8.002 / 8.170 |
-| `-noplayers` | 266 | 4, 1, 9.3 s | 12, 6, 15.8 s | 482 | 7, 4, 20.5 s | 14, 7, 20.9 s | 7.211 / 7.384 |
-| `-noplayers-line` | 268 | 4, 1, 9.7 s | 12, 5, 20.7 s | 481 | 6, 4, 20.1 s | 11, 6, 20.9 s | 7.204 / 7.369 |
-| `-2nd-lost` | 262 | 3, 3, 15.4 s | 7, 3, 14.6 s | 475 | 3, 2, 8.8 s | 7, 3, 20.9 s | 6.325 / 6.037 |
+| itself (replay too good, not for judging) | 267 of 280 | 1, 1, 9.3 s | 6, 2, 20.3 s | 496 of 504 | 2, 2, 17.6 s | 7, 4, 19.7 s | 8.002 / 8.170 |
+| `-noplayers` (replay too good, not for judging) | 266 | 4, 1, 9.3 s | 12, 6, 15.8 s | 482 | 7, 4, 20.5 s | 14, 7, 20.9 s | 7.211 / 7.384 |
+| `-noplayers-line` (replay too good, not for judging) | 268 | 4, 1, 9.7 s | 12, 5, 20.7 s | 481 | 6, 4, 20.1 s | 11, 6, 20.9 s | 7.204 / 7.369 |
+| `-2nd-lost` (replay too good, not for judging) | 262 | 3, 3, 15.4 s | 7, 3, 14.6 s | 475 | 3, 2, 8.8 s | 7, 3, 20.9 s | 6.325 / 6.037 |
 
 **Verdict.** `-noplayers-line` loses 15 marks in the picture on Lakefront and has 4 and 6 agreed times against 1 and 2: not as good. It is under 8 h with 95% of the marks in the picture on both games (266 and 479 needed), so by the third form of the naming rule it is a possible second; it misses the goal in times. `-2nd-lost` loses 5 and 21 marks, has 3 agreed times on each game against 1 and 2, and is under 95% on both: not as good.
 
@@ -117,14 +194,16 @@ By a person's places on Fairport 05.30, first part (10 of 20 moments open): conf
 
 ## 2026-12-27 — Result: Fairport 05.28, which shaped neither: `-wary-field-kept` is better by its rule there too; no way meets the goal in times out of the picture
 
+**Withdrawn 2026-12-27.** These rows, the times confirmed by a person's places among them, were read on replays of a centred tile, which read too good (863d07d1). The remedy is measured again on ways without one.
+
 MacBook, one count at f11f9e4, table at f11f9e4. The game confirms and names nothing. It has 90 marks in play in 25 passages, 6 of them outside the outline: the ball in the picture says little here (86 of 90 needed, every way has 88 or more). The Hare's order is by weights fitted on the other two games. "Times" are times of 5 s or more out of the picture: how many, over 8 s, the longest.
 
 | way | in the picture | both references agree | disputed | right | within 3 widths | near | far | right player near, far | hours |
 |---|---|---|---|---|---|---|---|---|---|
-| `b-hare3s-prev-keepc-2nd-twice` (the name) | 89 of 90 | 7, 5, 11.6 s | 13, 5, 17.7 s | 83 | 76 | 60 of 67 | 16 of 23 | 19 of 21, 4 of 8 | 7.744 |
+| `b-hare3s-prev-keepc-2nd-twice` (the name) (replay too good, not for judging) | 89 of 90 | 7, 5, 11.6 s | 13, 5, 17.7 s | 83 | 76 | 60 of 67 | 16 of 23 | 19 of 21, 4 of 8 | 7.744 |
 | `b-hare2s-prev-2nd` (the challenger) | 89 | 7, 2, 16.1 s | 11, 6, 14.0 s | 74 | 61 | 50 | 11 | 15, 2 | 5.842 |
-| `b-hare1s-prev-keepc` | 89 | 7, 1, 10.8 s | 10, 8, 20.5 s | 85 | 75 | 61 | 14 | 18, 4 | 8.496 |
-| `b-hare1s-prev-keepc-wary-field-kept` | 89 | 6, 0, 7.6 s | 10, 5, 16.5 s | 82 | 73 | 59 | 14 | 16, 4 | 8.581 |
+| `b-hare1s-prev-keepc` (replay too good, not for judging) | 89 | 7, 1, 10.8 s | 10, 8, 20.5 s | 85 | 75 | 61 | 14 | 18, 4 | 8.496 |
+| `b-hare1s-prev-keepc-wary-field-kept` (replay too good, not for judging) | 89 | 6, 0, 7.6 s | 10, 5, 16.5 s | 82 | 73 | 59 | 14 | 16, 4 | 8.581 |
 | `b` | 89 | 3, 1, 8.8 s | 6, 3, 12.0 s | 87 | 78 | 62 | 16 | 19, 4 | 42.089 |
 
 **Verdict by the rule of the remedy rows** (9f3c8378), here on a game that shaped nothing of it: fewer agreed times (6 against 7), none over 8 s (1 before), no mark lost from the picture: better, by little. Of the five it is the only one without an agreed time over 8 s; of the base ways counted along with them `b-hare2s-prev` (3, 0, 8.0 s; 8.6 h) and `b-hare3s-prev` (1, 0, 6.0 s; 9.1 h) have none either and fewer agreed times, at more hours. The goal, at most 4 times and none over 8 s, is missed: 6 agreed ones, and 5 disputed ones over 8 s.
@@ -153,14 +232,16 @@ MacBook, one count at f11f9e4, table at f11f9e4. The game confirms and names not
 
 ## 2026-12-26 — Result: a find in doubt must be confirmed: `-wary-field-kept` is better by the rule on both games, `-wary` and `-wary-kept` are not, by one mark
 
+**Withdrawn 2026-12-27.** These rows, the times confirmed by a person's places among them, were read on replays of a centred tile, which read too good (863d07d1). The remedy is measured again on ways without one.
+
 By the rules of 19cff054, 731f5b43 and 9f3c8378. MacBook, one count of all rows at f11f9e4 (code a6c0082a). **All three were designed after the times out of the picture on these two games had been read, and the 0.5 and the outline of the third were read from their marks: these games cannot confirm them. Fairport 05.28 and the unseen game are the test.** Late rows. "Times" are times of 5 s or more out of the picture: how many, over 8 s, the longest.
 
 | way | Fairport 05.30: in the picture | both references agree | disputed | Lakefront: in the picture | both references agree | disputed | hours |
 |---|---|---|---|---|---|---|---|
-| `b-hare1s-prev-keepc` | 268 of 280 | 3, 1, 9.3 s | 8, 2, 23.1 s | 498 of 504 | 4, 2, 17.6 s | 6, 4, 19.3 s | 7.897 / 8.103 |
-| `-wary` | 270 | 1, 1, 9.3 s | 7, 2, 22.7 s | 495 | 4, 2, 17.6 s | 6, 4, 19.3 s | 7.940 / 8.138 |
-| `-wary-kept` | 270 | 2, 1, 9.3 s | 7, 2, 19.9 s | 495 | 4, 2, 17.6 s | 6, 4, 19.3 s | 7.977 / 8.157 |
-| `-wary-field-kept` | 267 | 1, 1, 9.3 s | 6, 2, 20.3 s | 496 | 2, 2, 17.6 s | 7, 4, 19.7 s | 7.998 / 8.167 |
+| `b-hare1s-prev-keepc` (replay too good, not for judging) | 268 of 280 | 3, 1, 9.3 s | 8, 2, 23.1 s | 498 of 504 | 4, 2, 17.6 s | 6, 4, 19.3 s | 7.897 / 8.103 |
+| `-wary` (replay too good, not for judging) | 270 | 1, 1, 9.3 s | 7, 2, 22.7 s | 495 | 4, 2, 17.6 s | 6, 4, 19.3 s | 7.940 / 8.138 |
+| `-wary-kept` (replay too good, not for judging) | 270 | 2, 1, 9.3 s | 7, 2, 19.9 s | 495 | 4, 2, 17.6 s | 6, 4, 19.3 s | 7.977 / 8.157 |
+| `-wary-field-kept` (replay too good, not for judging) | 267 | 1, 1, 9.3 s | 6, 2, 20.3 s | 496 | 2, 2, 17.6 s | 7, 4, 19.7 s | 7.998 / 8.167 |
 
 **Verdict.** `-wary-field-kept` has fewer agreed times on both games (1 against 3, 2 against 4) and loses 1 and 2 marks in the picture: better. `-wary` and `-wary-kept` have as many agreed times as before on Lakefront, with as many over 8 s, and lose 3 marks there: not better. The goal, at most 4 times and none over 8 s, is met by none; one agreed time over 8 s stays on Fairport 05.30 and two on Lakefront. All are over 8 hours on Lakefront, as the way itself.
 
@@ -168,10 +249,10 @@ By a person's places on Fairport 05.30, first part (10 of 20 moments still open)
 
 | way | confirmed 5 s | over 8 s | longest | in the picture, of 100 places |
 |---|---|---|---|---|
-| `b-hare1s-prev-keepc` | 4 | 1 | 10 s or more | 53 |
-| `-wary` | 2 | 0 | 8 s or more | 76 |
-| `-wary-kept` | 2 | 1 | 9 s or more | 77 |
-| `-wary-field-kept` | 2 | 0 | 8 s or more | 77 |
+| `b-hare1s-prev-keepc` (replay too good, not for judging) | 4 | 1 | 10 s or more | 53 |
+| `-wary` (replay too good, not for judging) | 2 | 0 | 8 s or more | 76 |
+| `-wary-kept` (replay too good, not for judging) | 2 | 1 | 9 s or more | 77 |
+| `-wary-field-kept` (replay too good, not for judging) | 2 | 0 | 8 s or more | 77 |
 
 1. Paired with the way itself, Fairport 05.30 and Lakefront. In the picture: `-wary` +2 (0 to +5.0), -3 (-13.9 to +2.8); `-wary-kept` +2 (-2.5 to +5.9), -3 (-13.9 to +2.8); `-wary-field-kept` -1 (-8.3 to +3.8), -2 (-8.7 to +3.0). Right (224 and 458): +1, +1; +3, +1; -1 (-9.1 to +5.6), -7 (-24.7 to +4.0).
 2. What was feared: marks in play outside the outline (59 and 99) that were in the picture and are not after: `-wary` and `-wary-kept` 0 and 4, `-wary-field-kept` 0 and 3. The 4 are one passage of about 1 s, the 3 another. In all, `-wary-field-kept` loses 3 marks inside the outline on Fairport 05.30.
@@ -185,11 +266,11 @@ By the rules of b18b2b1d and fd113443. MacBook, counts at 84797a9 (Fairport 05.3
 
 | way | Fairport 05.30: in the picture | both references agree | disputed | Lakefront: in the picture | both references agree | disputed | hours |
 |---|---|---|---|---|---|---|---|
-| `b-hare1s-prev-keepc` (as now) | 268 of 280 | 3, 1, 9.3 s | 8, 2, 23.1 s | 498 of 504 | 4, 2, 17.6 s | 6, 4, 19.3 s | 7.897 / 8.103 |
-| `-line` | 273 of 280 | 4, 1, 9.3 s | 9, 2, 23.1 s | 500 of 504 | 4, 2, 16.4 s | 7, 4, 19.3 s | 7.897 / 8.103 |
-| `-mid` | 272 of 280 | 4, 1, 9.3 s | 9, 2, 23.1 s | 500 of 504 | 4, 2, 16.0 s | 6, 4, 19.3 s | 7.897 / 8.103 |
-| `-noplayers` | 266 of 280 | 7, 2, 9.3 s | 12, 5, 23.1 s | 488 of 504 | 6, 4, 21.3 s | 10, 6, 20.9 s | 7.100 / 7.306 |
-| `-noplayers-line` | 272 of 280 | 9, 2, 9.7 s | 11, 5, 23.1 s | 486 of 504 | 6, 4, 21.3 s | 11, 7, 20.9 s | 7.100 / 7.306 |
+| `b-hare1s-prev-keepc` (as now) (replay too good, not for judging) | 268 of 280 | 3, 1, 9.3 s | 8, 2, 23.1 s | 498 of 504 | 4, 2, 17.6 s | 6, 4, 19.3 s | 7.897 / 8.103 |
+| `-line` (replay too good, not for judging) | 273 of 280 | 4, 1, 9.3 s | 9, 2, 23.1 s | 500 of 504 | 4, 2, 16.4 s | 7, 4, 19.3 s | 7.897 / 8.103 |
+| `-mid` (replay too good, not for judging) | 272 of 280 | 4, 1, 9.3 s | 9, 2, 23.1 s | 500 of 504 | 4, 2, 16.0 s | 6, 4, 19.3 s | 7.897 / 8.103 |
+| `-noplayers` (replay too good, not for judging) | 266 of 280 | 7, 2, 9.3 s | 12, 5, 23.1 s | 488 of 504 | 6, 4, 21.3 s | 10, 6, 20.9 s | 7.100 / 7.306 |
+| `-noplayers-line` (replay too good, not for judging) | 272 of 280 | 9, 2, 9.7 s | 11, 5, 23.1 s | 486 of 504 | 6, 4, 21.3 s | 11, 7, 20.9 s | 7.100 / 7.306 |
 
 **Verdict:** `-line` and `-mid` have no fewer marks in the picture on either game, but not fewer agreed times on either (4 against 3, 4 against 4). `-noplayers-line` has 12 fewer marks in the picture than `b-hare1s-prev-keepc` on Lakefront and two to three times the agreed times on Fairport 05.30. None is better.
 
@@ -233,8 +314,8 @@ By the rule of 18557694, committed before the answers were opened. MacBook, coun
 
 | way | confirmed 5 s | over 8 s | longest, pictures in a row | refuted or shorter | not yet answered | stand-in, same moments: times, over 8 s, longest |
 |---|---|---|---|---|---|---|
-| `b-hare1s-prev-keepc` | 4 | 1 | 11 (10 s or more) | 6 | 10 | 11, 3, 23.1 s |
-| `b-hare3s-prev-keepc-2nd-twice` | 2 | 0 | 7 (6 s or more) | 8 | 10 | 10, 3, 12.2 s |
+| `b-hare1s-prev-keepc` (replay too good, not for judging) | 4 | 1 | 11 (10 s or more) | 6 | 10 | 11, 3, 23.1 s |
+| `b-hare3s-prev-keepc-2nd-twice` (replay too good, not for judging) | 2 | 0 | 7 (6 s or more) | 8 | 10 | 10, 3, 12.2 s |
 | `b-hare2s-prev-2nd` | 2 | 0 | 8 (7 s or more) | 8 | 10 | 9, 5, 16.2 s |
 | `b-hare1s-prev-fill` | 2 | 1 | 14 (13 s or more) | 8 | 10 | 10, 6, 23.1 s |
 | `b` | 1 | 0 | 6 (5 s or more) | 9 | 10 | 5, 2, 23.1 s |
@@ -244,8 +325,8 @@ The stand-in's labels against the person, the times of the first five ways:
 
 | way | both agree: confirmed, refuted, open | disputed: confirmed, refuted, open |
 |---|---|---|
-| `b-hare1s-prev-keepc` | 2, 0, 1 | 1, 2, 5 |
-| `b-hare3s-prev-keepc-2nd-twice` | 1, 0, 3 | 0, 2, 4 |
+| `b-hare1s-prev-keepc` (replay too good, not for judging) | 2, 0, 1 | 1, 2, 5 |
+| `b-hare3s-prev-keepc-2nd-twice` (replay too good, not for judging) | 1, 0, 3 | 0, 2, 4 |
 | `b-hare2s-prev-2nd` | 1, 0, 2 | 1, 2, 3 |
 | `b-hare1s-prev-fill` | 0, 0, 0 | 2, 3, 5 |
 | `b` | 0, 0, 2 | 0, 2, 1 |
@@ -259,8 +340,8 @@ Diagnosis, no mark of the goal. These pictures are harder than the marks in play
 
 | way | in the picture | within 1 | 1 to 3 | 3 to 10 | over 10 | no position |
 |---|---|---|---|---|---|---|
-| `b-hare1s-prev-keepc` | 53 of 100 | 11 | 4 | 1 | 38 | 46 |
-| `b-hare3s-prev-keepc-2nd-twice` | 72 of 100 | 14 | 1 | 2 | 31 | 52 |
+| `b-hare1s-prev-keepc` (replay too good, not for judging) | 53 of 100 | 11 | 4 | 1 | 38 | 46 |
+| `b-hare3s-prev-keepc-2nd-twice` (replay too good, not for judging) | 72 of 100 | 14 | 1 | 2 | 31 | 52 |
 | `b-hare2s-prev-2nd` | 75 of 100 | 13 | 1 | 1 | 17 | 68 |
 | `b-hare1s-prev-fill` | 57 of 100 | 14 | 4 | 4 | 76 | 2 |
 | `b` | 87 of 100 | 17 | 10 | 7 | 43 | 23 |
@@ -327,10 +408,10 @@ By the rule of 0cd483e9. MacBook, counts at a44fa23, table by f044dade. Both way
 
 | way | game | in the picture | out of it 5 s or more, both agree: times, over 8 s, longest | the same, disputed | seconds out in all | most marks in a row out | within 3 widths, near | far | hours |
 |---|---|---|---|---|---|---|---|---|---|
-| `b-hare1s-prev-keepc` | Fairport 05.30 | 268/280 (95.7%) | 3, 1, 9.3 s | 8, 2, 23.1 s | 207 | 2 (1.4 s) | 62/70 (89%) | 125/210 (60%) | 7.90 |
-| `b-hare1s-prev-keepc-noplayers` | | 266/280 (95.0%) | 7, 2, 9.3 s | 12, 5, 23.1 s | 277 | 3 (0.4 s) | 63/70 (90%) | 127/210 (60%) | 7.1 |
-| `b-hare1s-prev-keepc` | Lakefront | 498/504 (98.8%) | 4, 2, 17.6 s | 6, 4, 19.3 s | 198 | 2 (0.4 s) | 86/98 (88%) | 282/406 (69%) | 8.10 |
-| `b-hare1s-prev-keepc-noplayers` | | 488/504 (96.8%) | 6, 4, 21.3 s | 10, 6, 20.9 s | 280 | 5 (1.6 s) | 87/98 (89%) | 281/406 (69%) | 7.3 |
+| `b-hare1s-prev-keepc` (replay too good, not for judging) | Fairport 05.30 | 268/280 (95.7%) | 3, 1, 9.3 s | 8, 2, 23.1 s | 207 | 2 (1.4 s) | 62/70 (89%) | 125/210 (60%) | 7.90 |
+| `b-hare1s-prev-keepc-noplayers` (replay too good, not for judging) | | 266/280 (95.0%) | 7, 2, 9.3 s | 12, 5, 23.1 s | 277 | 3 (0.4 s) | 63/70 (90%) | 127/210 (60%) | 7.1 |
+| `b-hare1s-prev-keepc` (replay too good, not for judging) | Lakefront | 498/504 (98.8%) | 4, 2, 17.6 s | 6, 4, 19.3 s | 198 | 2 (0.4 s) | 86/98 (88%) | 282/406 (69%) | 8.10 |
+| `b-hare1s-prev-keepc-noplayers` (replay too good, not for judging) | | 488/504 (96.8%) | 6, 4, 21.3 s | 10, 6, 20.9 s | 280 | 5 (1.6 s) | 87/98 (89%) | 281/406 (69%) | 7.3 |
 | `b-hare2s-prev` | Fairport 05.30 | 269/280 (96.1%) | 1, 1, 8.5 s | 9, 2, 23.1 s | 170 | 2 (1.4 s) | 62/70 (89%) | 132/210 (63%) | 7.96 |
 | `b-hare2s-prev-noplayers` | | 269/280 (96.1%) | 3, 1, 9.7 s | 11, 5, 23.1 s | 223 | 3 (0.4 s) | 63/70 (90%) | 133/210 (63%) | 7.2 |
 | `b-hare2s-prev` | Lakefront | 491/504 (97.4%) | 4, 3, 10.0 s | 9, 4, 19.7 s | 191 | 7 (28.0 s) | 84/98 (86%) | 281/406 (69%) | 8.21 |
@@ -340,7 +421,7 @@ Paired differences, without players less with players (95% interval, over passag
 
 | way | game | in the picture | right | within 3 widths |
 |---|---|---|---|---|
-| `b-hare1s-prev-keepc` | Fairport 05.30 | -2 (-8 to +4) | +1 (-6 to +7) | +3 (-4 to +9) |
+| `b-hare1s-prev-keepc` (replay too good, not for judging) | Fairport 05.30 | -2 (-8 to +4) | +1 (-6 to +7) | +3 (-4 to +9) |
 | | Lakefront | -10 (-27 to +2) | -2 (-17 to +9) | 0 (-14 to +11) |
 | `b-hare2s-prev` | Fairport 05.30 | 0 (-6 to +6) | 0 (-8 to +7) | +2 (-5 to +8) |
 | | Lakefront | -1 (-9 to +5) | +6 (+1 to +14) | +7 (+1 to +16) |
@@ -365,23 +446,23 @@ By the rule of 276f2f85, committed before the second reference was read against 
 |---|---|---|---|---|---|---|---|---|---|
 | `b-hare2s-prev-2nd` | 262/280 (93.6%) | 3, 3, 15.4 s | 6, 2, 16.2 s | 197 | 54/70 (77%) | 100/210 (48%) | 33/38 (87%) | 31/73 (42%) | 5.5 |
 | `b-hare3s-prev-2nd` | 260/280 (92.9%) | 1, 1, 9.7 s | 7, 1, 16.6 s | 184 | 54/70 (77%) | 102/210 (49%) | 33/38 (87%) | 35/73 (48%) | 5.7 |
-| `b-hare3s-prev-keepc-2nd` | 264/280 (94.3%) | 4, 2, 12.6 s | 7, 1, 10.1 s | 196 | 61/70 (87%) | 110/210 (52%) | 33/38 (87%) | 39/73 (53%) | 6.1 |
+| `b-hare3s-prev-keepc-2nd` (replay too good, not for judging) | 264/280 (94.3%) | 4, 2, 12.6 s | 7, 1, 10.1 s | 196 | 61/70 (87%) | 110/210 (52%) | 33/38 (87%) | 39/73 (53%) | 6.1 |
 | `b-hare-mix0` | 254/280 (90.7%) | 6, 3, 10.6 s | 12, 7, 37.3 s | 319 | 52/70 (74%) | 117/210 (56%) | 29/38 (76%) | 44/73 (60%) | 6.7 |
 | `b-hare2s-prev-2nd-twice` | 261/280 (93.2%) | 3, 3, 11.4 s | 4, 1, 10.1 s | 172 | 57/70 (81%) | 114/210 (54%) | 33/38 (87%) | 33/73 (45%) | 6.7 |
 | `b-hare3s-prev-2nd-twice` | 260/280 (92.9%) | 1, 1, 8.9 s | 6, 1, 10.1 s | 171 | 57/70 (81%) | 121/210 (58%) | 33/38 (87%) | 37/73 (51%) | 7.0 |
 | `b-hare-w1a` | 226/280 (80.7%) | 24, 10, 33.3 s | 6, 2, 11.4 s | 471 | 39/70 (56%) | 55/210 (26%) | 23/38 (61%) | 26/73 (36%) | 7.3 |
 | `b-hare1-prev` | 260/280 (92.9%) | 3, 3, 22.3 s | 6, 2, 22.7 s | 215 | 58/70 (83%) | 114/210 (54%) | 30/38 (79%) | 42/73 (58%) | 7.4 |
-| `b-hare3s-prev-keepc-2nd-twice` | 264/280 (94.3%) | 4, 2, 12.2 s | 6, 1, 10.1 s | 192 | 61/70 (87%) | 131/210 (62%) | 33/38 (87%) | 42/73 (58%) | 7.4 |
+| `b-hare3s-prev-keepc-2nd-twice` (replay too good, not for judging) | 264/280 (94.3%) | 4, 2, 12.2 s | 6, 1, 10.1 s | 192 | 61/70 (87%) | 131/210 (62%) | 33/38 (87%) | 42/73 (58%) | 7.4 |
 | `b-hare1s-prev` | 263/280 (93.9%) | 1, 1, 8.9 s | 8, 4, 22.7 s | 174 | 63/70 (90%) | 125/210 (60%) | 34/38 (89%) | 45/73 (62%) | 7.5 |
 | `b-hare1s-prev-keep` | 263/280 (93.9%) | 3, 1, 8.9 s | 7, 2, 20.3 s | 200 | 63/70 (90%) | 123/210 (59%) | 34/38 (89%) | 45/73 (62%) | 7.62 |
 | `b-hare1s-prev-fill` | 268/280 (95.7%) | 0, 0, 0.0 s | 10, 6, 23.1 s | 217 | 63/70 (90%) | 131/210 (62%) | 34/38 (89%) | 48/73 (66%) | 7.79 |
-| `b-hare1-prev-keepc` | 259/280 (92.5%) | 7, 3, 15.4 s | 7, 2, 22.7 s | 248 | 60/70 (86%) | 124/210 (59%) | 32/38 (84%) | 45/73 (62%) | 7.85 |
-| `b-hare1s-prev-keepc` | 268/280 (95.7%) | 3, 1, 9.3 s | 8, 2, 23.1 s | 207 | 62/70 (89%) | 125/210 (60%) | 34/38 (89%) | 47/73 (64%) | 7.90 |
+| `b-hare1-prev-keepc` (replay too good, not for judging) | 259/280 (92.5%) | 7, 3, 15.4 s | 7, 2, 22.7 s | 248 | 60/70 (86%) | 124/210 (59%) | 32/38 (84%) | 45/73 (62%) | 7.85 |
+| `b-hare1s-prev-keepc` (replay too good, not for judging) | 268/280 (95.7%) | 3, 1, 9.3 s | 8, 2, 23.1 s | 207 | 62/70 (89%) | 125/210 (60%) | 34/38 (89%) | 47/73 (64%) | 7.90 |
 | `b-hare2-prev` | 267/280 (95.4%) | 3, 3, 15.4 s | 5, 3, 23.1 s | 178 | 62/70 (89%) | 125/210 (60%) | 33/38 (87%) | 45/73 (62%) | 7.92 |
 | `b-hare2s-prev` | 269/280 (96.1%) | 1, 1, 8.5 s | 9, 2, 23.1 s | 170 | 62/70 (89%) | 132/210 (63%) | 34/38 (89%) | 45/73 (62%) | 7.96 |
 | `b-hare3-prev` | 262/280 (93.6%) | 2, 2, 9.3 s | 7, 2, 23.1 s | 176 | 62/70 (89%) | 130/210 (62%) | 34/38 (89%) | 45/73 (62%) | 8.40 |
 | `b-hare3s-prev` | 272/280 (97.1%) | 1, 1, 8.5 s | 8, 1, 20.7 s | 160 | 62/70 (89%) | 135/210 (64%) | 34/38 (89%) | 46/73 (63%) | 8.42 |
-| `b-hare3s-prev-keepc` | 272/280 (97.1%) | 2, 1, 8.5 s | 10, 2, 14.2 s | 162 | 62/70 (89%) | 135/210 (64%) | 34/38 (89%) | 50/73 (68%) | 8.9 |
+| `b-hare3s-prev-keepc` (replay too good, not for judging) | 272/280 (97.1%) | 2, 1, 8.5 s | 10, 2, 14.2 s | 162 | 62/70 (89%) | 135/210 (64%) | 34/38 (89%) | 50/73 (68%) | 8.9 |
 | `b-hare6s-prev` | 270/280 (96.4%) | 3, 1, 9.3 s | 6, 1, 22.7 s | 151 | 61/70 (87%) | 134/210 (64%) | 33/38 (87%) | 49/73 (67%) | 9.6 |
 | `b-hare6-prev` | 269/280 (96.1%) | 4, 3, 9.7 s | 6, 1, 23.1 s | 168 | 61/70 (87%) | 132/210 (63%) | 33/38 (87%) | 45/73 (62%) | 9.7 |
 | `b-hare-w1d` | 217/280 (77.5%) | 12, 8, 43.4 s | 3, 2, 10.6 s | 404 | 38/70 (54%) | 73/210 (35%) | 23/38 (61%) | 34/73 (47%) | 11.2 |
@@ -394,22 +475,22 @@ By the rule of 276f2f85, committed before the second reference was read against 
 |---|---|---|---|---|---|---|---|---|---|
 | `b-hare2s-prev-2nd` | 480/504 (95.2%) | 2, 1, 12.0 s | 7, 3, 37.3 s | 200 | 76/98 (78%) | 225/406 (55%) | 52/66 (79%) | 81/127 (64%) | 5.7 |
 | `b-hare3s-prev-2nd` | 472/504 (93.7%) | 4, 1, 12.0 s | 5, 2, 19.7 s | 177 | 81/98 (83%) | 232/406 (57%) | 57/66 (86%) | 83/127 (65%) | 5.9 |
-| `b-hare3s-prev-keepc-2nd` | 475/504 (94.2%) | 4, 1, 12.0 s | 6, 2, 19.3 s | 190 | 88/98 (90%) | 250/406 (62%) | 63/66 (95%) | 86/127 (68%) | 6.2 |
+| `b-hare3s-prev-keepc-2nd` (replay too good, not for judging) | 475/504 (94.2%) | 4, 1, 12.0 s | 6, 2, 19.3 s | 190 | 88/98 (90%) | 250/406 (62%) | 63/66 (95%) | 86/127 (68%) | 6.2 |
 | `b-hare-mix0` | 474/504 (94.0%) | 12, 6, 14.4 s | 10, 7, 19.7 s | 308 | 60/98 (61%) | 251/406 (62%) | 45/66 (68%) | 75/127 (59%) | 6.9 |
 | `b-hare2s-prev-2nd-twice` | 478/504 (94.8%) | 4, 1, 11.6 s | 6, 2, 19.7 s | 162 | 78/98 (80%) | 294/406 (72%) | 52/66 (79%) | 91/127 (72%) | 7.0 |
 | `b-hare3s-prev-2nd-twice` | 470/504 (93.3%) | 4, 1, 16.0 s | 3, 1, 19.7 s | 150 | 83/98 (85%) | 302/406 (74%) | 57/66 (86%) | 94/127 (74%) | 7.3 |
-| `b-hare3s-prev-keepc-2nd-twice` | 476/504 (94.4%) | 5, 1, 16.0 s | 3, 1, 19.7 s | 160 | 90/98 (92%) | 314/406 (77%) | 63/66 (95%) | 97/127 (76%) | 7.60 |
+| `b-hare3s-prev-keepc-2nd-twice` (replay too good, not for judging) | 476/504 (94.4%) | 5, 1, 16.0 s | 3, 1, 19.7 s | 160 | 90/98 (92%) | 314/406 (77%) | 63/66 (95%) | 97/127 (76%) | 7.60 |
 | `b-hare1-prev` | 479/504 (95.0%) | 11, 4, 29.7 s | 9, 5, 19.7 s | 281 | 74/98 (76%) | 244/406 (60%) | 52/66 (79%) | 84/127 (66%) | 7.71 |
 | `b-hare1s-prev` | 488/504 (96.8%) | 4, 1, 8.4 s | 6, 4, 19.7 s | 197 | 85/98 (87%) | 270/406 (67%) | 61/66 (92%) | 93/127 (73%) | 7.71 |
 | `b-hare1s-prev-keep` | 487/504 (96.6%) | 4, 2, 17.6 s | 6, 4, 19.7 s | 203 | 85/98 (87%) | 269/406 (66%) | 61/66 (92%) | 93/127 (73%) | 7.79 |
 | `b-hare1s-prev-fill` | 495/504 (98.2%) | 2, 2, 8.8 s | 6, 3, 19.7 s | 178 | 86/98 (88%) | 283/406 (70%) | 62/66 (94%) | 94/127 (74%) | 8.04 |
-| `b-hare1-prev-keepc` | 478/504 (94.8%) | 8, 3, 19.7 s | 8, 4, 19.3 s | 257 | 80/98 (82%) | 261/406 (64%) | 58/66 (88%) | 88/127 (69%) | 8.10 |
-| `b-hare1s-prev-keepc` | 498/504 (98.8%) | 4, 2, 17.6 s | 6, 4, 19.3 s | 198 | 86/98 (88%) | 282/406 (69%) | 63/66 (95%) | 94/127 (74%) | 8.10 |
+| `b-hare1-prev-keepc` (replay too good, not for judging) | 478/504 (94.8%) | 8, 3, 19.7 s | 8, 4, 19.3 s | 257 | 80/98 (82%) | 261/406 (64%) | 58/66 (88%) | 88/127 (69%) | 8.10 |
+| `b-hare1s-prev-keepc` (replay too good, not for judging) | 498/504 (98.8%) | 4, 2, 17.6 s | 6, 4, 19.3 s | 198 | 86/98 (88%) | 282/406 (69%) | 63/66 (95%) | 94/127 (74%) | 8.10 |
 | `b-hare2s-prev` | 491/504 (97.4%) | 4, 3, 10.0 s | 9, 4, 19.7 s | 191 | 84/98 (86%) | 281/406 (69%) | 60/66 (91%) | 95/127 (75%) | 8.21 |
 | `b-hare2-prev` | 475/504 (94.2%) | 8, 4, 17.6 s | 9, 5, 19.7 s | 228 | 76/98 (78%) | 266/406 (66%) | 53/66 (80%) | 89/127 (70%) | 8.23 |
 | `b-hare3-prev` | 484/504 (96.0%) | 3, 0, 8.0 s | 8, 5, 19.3 s | 184 | 79/98 (81%) | 279/406 (69%) | 55/66 (83%) | 93/127 (73%) | 8.7 |
 | `b-hare3s-prev` | 497/504 (98.6%) | 3, 2, 12.4 s | 7, 4, 19.3 s | 152 | 82/98 (84%) | 285/406 (70%) | 60/66 (91%) | 93/127 (73%) | 8.7 |
-| `b-hare3s-prev-keepc` | 495/504 (98.2%) | 3, 2, 12.4 s | 7, 4, 19.7 s | 150 | 82/98 (84%) | 290/406 (71%) | 60/66 (91%) | 94/127 (74%) | 9.1 |
+| `b-hare3s-prev-keepc` (replay too good, not for judging) | 495/504 (98.2%) | 3, 2, 12.4 s | 7, 4, 19.7 s | 150 | 82/98 (84%) | 290/406 (71%) | 60/66 (91%) | 94/127 (74%) | 9.1 |
 | `b-hare6s-prev` | 496/504 (98.4%) | 3, 2, 12.4 s | 6, 4, 19.3 s | 154 | 81/98 (83%) | 284/406 (70%) | 60/66 (91%) | 95/127 (75%) | 9.8 |
 | `b-hare6-prev` | 489/504 (97.0%) | 0, 0, 0.0 s | 6, 4, 19.7 s | 128 | 76/98 (78%) | 284/406 (70%) | 55/66 (83%) | 93/127 (73%) | 10.0 |
 | `b` | 497/504 (98.6%) | 1, 1, 9.2 s | 4, 2, 11.2 s | 88 | 84/98 (86%) | 295/406 (73%) | 62/66 (94%) | 103/127 (81%) | 42.1 |
@@ -511,11 +592,11 @@ MacBook; paths and marks at commit 0b2c4e82, the rule and the two camera columns
 
 | way | right (near, far) | in the picture | most marks in a row out of it (s) | strong place out of view, s (longest) | within 3 widths | gaps over 5 s | wrong object | strong path | stretches of 5 s or more away: number, seconds without a position + far off, longest | tiles a look | hours |
 |---|---|---|---|---|---|---|---|---|---|---|---|
-| `b-hare1s-prev-keepc` | 458 (91%) (91, 367) | 498 (98.8%) | 2 (0.4) | 198 (18.9) | 368 (73.0%) | 10 | 0.5% | 73.8% | 36, 193 + 217, 51.3 | 1.99 | 8.10 |
+| `b-hare1s-prev-keepc` (replay too good, not for judging) | 458 (91%) (91, 367) | 498 (98.8%) | 2 (0.4) | 198 (18.9) | 368 (73.0%) | 10 | 0.5% | 73.8% | 36, 193 + 217, 51.3 | 1.99 | 8.10 |
 | `b` | 460 (91%) (86, 374) | 497 (98.6%) | 2 (0.4) | 88 (25.3) | 379 (75.2%) | 7 | 1.7% | 86.8% | 6, 26 + 62, 51.3 | 60.00 | 42.1 |
 | `b-hare3s-prev` | 453 (90%) (85, 368) | 497 (98.6%) | 2 (0.4) | 152 (18.9) | 367 (72.8%) | 5 | 1.1% | 77.8% | 23, 68 + 162, 51.3 | 2.90 | 8.7 |
 | `b-hare6s-prev` | 449 (89%) (84, 365) | 496 (98.4%) | 2 (0.4) | 154 (18.9) | 365 (72.4%) | 9 | 2.2% | 81.1% | 18, 48 + 151, 51.3 | 4.73 | 9.8 |
-| `b-hare3s-prev-keepc` | 457 (91%) (85, 372) | 495 (98.2%) | 2 (0.4) | 150 (19.3) | 372 (73.8%) | 4 | 1.1% | 79.2% | 22, 57 + 164, 51.3 | 3.63 | 9.1 |
+| `b-hare3s-prev-keepc` (replay too good, not for judging) | 457 (91%) (85, 372) | 495 (98.2%) | 2 (0.4) | 150 (19.3) | 372 (73.8%) | 4 | 1.1% | 79.2% | 22, 57 + 164, 51.3 | 3.63 | 9.1 |
 | `b-hare2s-prev` | 451 (89%) (87, 364) | 491 (97.4%) | 7 (28.0) | 191 (19.3) | 365 (72.4%) | 5 | 1.4% | 75.2% | 31, 120 + 191, 51.3 | 2.17 | 8.21 |
 | `b-hare6-prev` | 443 (88%) (79, 364) | 489 (97.0%) | 5 (1.2) | 128 (19.3) | 360 (71.4%) | 1 | 1.1% | 79.6% | 17, 37 + 144, 51.3 | 5.01 | 10.0 |
 | `b-hare1s-prev` | 438 (87%) (89, 349) | 488 (96.8%) | 6 (1.4) | 197 (19.3) | 355 (70.4%) | 12 | 1.6% | 70.6% | 42, 256 + 217, 51.3 | 1.35 | 7.71 |
@@ -523,11 +604,11 @@ MacBook; paths and marks at commit 0b2c4e82, the rule and the two camera columns
 | `b-hare3-prev` | 445 (88%) (83, 362) | 484 (96.0%) | 7 (28.0) | 184 (18.9) | 358 (71.0%) | 8 | 1.3% | 74.0% | 29, 119 + 195, 51.3 | 2.97 | 8.7 |
 | `b-hare2s-prev-2nd` | 385 (76%) (80, 305) | 480 (95.2%) | 12 (8.0) | 200 (36.9) | 301 (59.7%) | 9 | 4.3% | 65.3% | 42, 203 + 213, 51.3 | 1.47 | 5.7 |
 | `b-hare1-prev` | 399 (79%) (79, 320) | 479 (95.0%) | 6 (20.9) | 281 (29.3) | 318 (63.1%) | 38 | 2.3% | 64.4% | 57, 554 + 188, 51.3 | 1.36 | 7.71 |
-| `b-hare1-prev-keepc` | 423 (84%) (84, 339) | 478 (94.8%) | 6 (20.9) | 257 (19.3) | 341 (67.7%) | 26 | 2.5% | 69.6% | 51, 396 + 242, 51.3 | 1.98 | 8.10 |
+| `b-hare1-prev-keepc` (replay too good, not for judging) | 423 (84%) (84, 339) | 478 (94.8%) | 6 (20.9) | 257 (19.3) | 341 (67.7%) | 26 | 2.5% | 69.6% | 51, 396 + 242, 51.3 | 1.98 | 8.10 |
 | `b-hare2s-prev-2nd-twice` | 392 (78%) (80, 312) | 478 (94.8%) | 12 (8.0) | 162 (19.3) | 372 (73.8%) | 11 | 4.3% | 67.8% | 44, 269 + 165, 48.9 | 2.23 | 7.0 |
-| `b-hare3s-prev-keepc-2nd-twice` | 423 (84%) (92, 331) | 476 (94.4%) | 12 (8.0) | 160 (19.3) | 404 (80.2%) | 4 | 3.9% | 74.7% | 30, 125 + 132, 20.1 | 3.16 | 7.60 |
+| `b-hare3s-prev-keepc-2nd-twice` (replay too good, not for judging) | 423 (84%) (92, 331) | 476 (94.4%) | 12 (8.0) | 160 (19.3) | 404 (80.2%) | 4 | 3.9% | 74.7% | 30, 125 + 132, 20.1 | 3.16 | 7.60 |
 | `b-hare2-prev` | 423 (84%) (81, 342) | 475 (94.2%) | 11 (7.6) | 228 (19.3) | 342 (67.9%) | 15 | 2.6% | 70.5% | 43, 225 + 219, 51.3 | 2.20 | 8.23 |
-| `b-hare3s-prev-keepc-2nd` | 420 (83%) (92, 328) | 475 (94.2%) | 12 (8.0) | 190 (18.9) | 338 (67.1%) | 3 | 4.0% | 71.9% | 32, 105 + 190, 51.3 | 2.32 | 6.2 |
+| `b-hare3s-prev-keepc-2nd` (replay too good, not for judging) | 420 (83%) (92, 328) | 475 (94.2%) | 12 (8.0) | 190 (18.9) | 338 (67.1%) | 3 | 4.0% | 71.9% | 32, 105 + 190, 51.3 | 2.32 | 6.2 |
 | `b-hare-mix0` | 413 (82%) (63, 350) | 474 (94.0%) | 7 (28.0) | 308 (19.3) | 311 (61.7%) | 3 | 9.1% | 62.9% | 63, 36 + 572, 51.3 | 0.00 | 6.9 |
 | `b-hare3s-prev-2nd` | 398 (79%) (85, 313) | 472 (93.7%) | 12 (8.0) | 177 (19.3) | 313 (62.1%) | 3 | 4.1% | 67.2% | 33, 129 + 171, 51.3 | 1.86 | 5.9 |
 | `b-hare3s-prev-2nd-twice` | 405 (80%) (85, 320) | 470 (93.3%) | 12 (8.0) | 150 (19.3) | 385 (76.4%) | 6 | 4.1% | 70.4% | 38, 177 + 136, 20.1 | 2.65 | 7.3 |
@@ -536,11 +617,11 @@ MacBook; paths and marks at commit 0b2c4e82, the rule and the two camera columns
 
 | way | within 1 | 1 to 3 | 3 to 10 | over 10 | no position | median, widths | median, px |
 |---|---|---|---|---|---|---|---|
-| `b-hare1s-prev-keepc` | 295 (59%) | 73 (14%) | 53 (11%) | 50 (10%) | 33 (7%) | 0.42 | 3.4 |
+| `b-hare1s-prev-keepc` (replay too good, not for judging) | 295 (59%) | 73 (14%) | 53 (11%) | 50 (10%) | 33 (7%) | 0.42 | 3.4 |
 | `b` | 302 (60%) | 77 (15%) | 50 (10%) | 63 (12%) | 12 (2%) | 0.42 | 3.4 |
 | `b-hare3s-prev` | 289 (57%) | 78 (15%) | 53 (11%) | 51 (10%) | 33 (7%) | 0.43 | 3.7 |
 | `b-hare6s-prev` | 286 (57%) | 79 (16%) | 52 (10%) | 63 (12%) | 24 (5%) | 0.48 | 4.0 |
-| `b-hare3s-prev-keepc` | 293 (58%) | 79 (16%) | 51 (10%) | 53 (11%) | 28 (6%) | 0.43 | 3.6 |
+| `b-hare3s-prev-keepc` (replay too good, not for judging) | 293 (58%) | 79 (16%) | 51 (10%) | 53 (11%) | 28 (6%) | 0.43 | 3.6 |
 | `b-hare2s-prev` | 288 (57%) | 77 (15%) | 52 (10%) | 52 (10%) | 35 (7%) | 0.43 | 3.7 |
 | `b-hare6-prev` | 281 (56%) | 79 (16%) | 49 (10%) | 58 (12%) | 37 (7%) | 0.48 | 3.8 |
 | `b-hare1s-prev` | 283 (56%) | 72 (14%) | 53 (11%) | 46 (9%) | 50 (10%) | 0.42 | 3.6 |
@@ -548,11 +629,11 @@ MacBook; paths and marks at commit 0b2c4e82, the rule and the two camera columns
 | `b-hare3-prev` | 279 (55%) | 79 (16%) | 54 (11%) | 53 (11%) | 39 (8%) | 0.49 | 3.9 |
 | `b-hare2s-prev-2nd` | 243 (48%) | 58 (12%) | 41 (8%) | 89 (18%) | 73 (14%) | 0.55 | 4.6 |
 | `b-hare1-prev` | 250 (50%) | 68 (13%) | 53 (11%) | 47 (9%) | 86 (17%) | 0.53 | 4.1 |
-| `b-hare1-prev-keepc` | 269 (53%) | 72 (14%) | 50 (10%) | 57 (11%) | 56 (11%) | 0.49 | 4.1 |
+| `b-hare1-prev-keepc` (replay too good, not for judging) | 269 (53%) | 72 (14%) | 50 (10%) | 57 (11%) | 56 (11%) | 0.49 | 4.1 |
 | `b-hare2s-prev-2nd-twice` | 360 (71%) | 12 (2%) | 9 (2%) | 49 (10%) | 74 (15%) | 0.20 | 1.5 |
-| `b-hare3s-prev-keepc-2nd-twice` | 394 (78%) | 10 (2%) | 7 (1%) | 45 (9%) | 48 (10%) | 0.19 | 1.5 |
+| `b-hare3s-prev-keepc-2nd-twice` (replay too good, not for judging) | 394 (78%) | 10 (2%) | 7 (1%) | 45 (9%) | 48 (10%) | 0.19 | 1.5 |
 | `b-hare2-prev` | 270 (54%) | 72 (14%) | 54 (11%) | 49 (10%) | 59 (12%) | 0.48 | 3.8 |
-| `b-hare3s-prev-keepc-2nd` | 280 (56%) | 58 (12%) | 44 (9%) | 76 (15%) | 46 (9%) | 0.44 | 3.7 |
+| `b-hare3s-prev-keepc-2nd` (replay too good, not for judging) | 280 (56%) | 58 (12%) | 44 (9%) | 76 (15%) | 46 (9%) | 0.44 | 3.7 |
 | `b-hare-mix0` | 236 (47%) | 75 (15%) | 55 (11%) | 132 (26%) | 6 (1%) | 1.14 | 7.4 |
 | `b-hare3s-prev-2nd` | 252 (50%) | 61 (12%) | 42 (8%) | 88 (17%) | 61 (12%) | 0.55 | 4.6 |
 | `b-hare3s-prev-2nd-twice` | 373 (74%) | 12 (2%) | 9 (2%) | 48 (10%) | 62 (12%) | 0.20 | 1.5 |
@@ -563,15 +644,15 @@ MacBook; paths and marks at commit 0b2c4e82, the rule and the two camera columns
 | way | in the picture | most marks in a row out of it (s) | strong place out of view, s (longest) | hours |
 |---|---|---|---|---|
 | `b-hare3s-prev` | 272 (97.1%) | 2 (1.4) | 160 (25.2) | 8.42 |
-| `b-hare3s-prev-keepc` | 272 (97.1%) | 2 (1.4) | 162 (15.0) | 8.9 |
+| `b-hare3s-prev-keepc` (replay too good, not for judging) | 272 (97.1%) | 2 (1.4) | 162 (15.0) | 8.9 |
 | `b` | 270 (96.4%) | 2 (4.5) | 116 (27.6) | 32.8 |
 | `b-hare6s-prev` | 270 (96.4%) | 2 (1.4) | 151 (27.2) | 9.6 |
 | `b-hare6-prev` | 269 (96.1%) | 2 (1.4) | 168 (27.6) | 9.7 |
 | `b-hare2s-prev` | 269 (96.1%) | 2 (1.4) | 170 (27.6) | 7.96 |
-| `b-hare1s-prev-keepc` | 268 (95.7%) | 2 (1.4) | 207 (27.6) | 7.90 |
+| `b-hare1s-prev-keepc` (replay too good, not for judging) | 268 (95.7%) | 2 (1.4) | 207 (27.6) | 7.90 |
 | `b-hare2-prev` | 267 (95.4%) | 5 (2.0) | 178 (27.6) | 7.92 |
-| `b-hare3s-prev-keepc-2nd` | 264 (94.3%) | 5 (0.8) | 196 (13.4) | 6.1 |
-| `b-hare3s-prev-keepc-2nd-twice` | 264 (94.3%) | 4 (0.6) | 192 (13.0) | 7.4 |
+| `b-hare3s-prev-keepc-2nd` (replay too good, not for judging) | 264 (94.3%) | 5 (0.8) | 196 (13.4) | 6.1 |
+| `b-hare3s-prev-keepc-2nd-twice` (replay too good, not for judging) | 264 (94.3%) | 4 (0.6) | 192 (13.0) | 7.4 |
 | `b-hare1s-prev` | 263 (93.9%) | 5 (2.0) | 174 (27.2) | 7.5 |
 | `b-hare1s-prev-keep` | 263 (93.9%) | 5 (2.0) | 200 (24.8) | 7.62 |
 | `b-hare3-prev` | 262 (93.6%) | 6 (6.1) | 176 (27.6) | 8.40 |
@@ -580,7 +661,7 @@ MacBook; paths and marks at commit 0b2c4e82, the rule and the two camera columns
 | `b-hare1-prev` | 260 (92.9%) | 5 (2.0) | 215 (27.2) | 7.4 |
 | `b-hare3s-prev-2nd` | 260 (92.9%) | 5 (2.0) | 184 (17.5) | 5.7 |
 | `b-hare3s-prev-2nd-twice` | 260 (92.9%) | 5 (2.0) | 171 (11.0) | 7.0 |
-| `b-hare1-prev-keepc` | 259 (92.5%) | 8 (8.1) | 248 (27.2) | 7.85 |
+| `b-hare1-prev-keepc` (replay too good, not for judging) | 259 (92.5%) | 8 (8.1) | 248 (27.2) | 7.85 |
 | `b-hare-mix0` | 254 (90.7%) | 6 (6.1) | 319 (41.8) | 6.7 |
 | `b-hare-w1a` | 226 (80.7%) | 18 (7.5) | 471 (39.8) | 7.3 |
 | `b-hare-w1d` | 217 (77.5%) | 27 (34.5) | 404 (44.2) | 11.2 |
@@ -623,16 +704,16 @@ MacBook, commit 0b2c4e82 (stretches and unrounded hours: 322a621b). 280 marks in
 | way | right | near | far | within 3 widths | in the picture | gaps over 5 s | stretches of 5 s or more away from the reference | seconds in them: without a position + over 60 px off | longest | wrong object | with the strong path | tiles a look | hours as counted |
 |---|---|---|---|---|---|---|---|---|---|---|---|---|---|
 | `b` | 237 (85%) | 63 (90%) | 174 (83%) | 198 (71%) | 270 (96%) | 4 | 14 | 134: 46 + 88 | 28.4 s | 4.9% | 79.6% | 45 | 32.8 |
-| `b-hare1-prev-keepc` | 218 (78%) | 62 (89%) | 156 (74%) | 184 (66%) | 259 (92%) | 18 | 47 | 506: 297 + 209 | 29.6 s | 14.2% | 65.0% | 1.9 | 7.85 |
+| `b-hare1-prev-keepc` (replay too good, not for judging) | 218 (78%) | 62 (89%) | 156 (74%) | 184 (66%) | 259 (92%) | 18 | 47 | 506: 297 + 209 | 29.6 s | 14.2% | 65.0% | 1.9 | 7.85 |
 | `b-hare1s-prev-keep` | 218 (78%) | 64 (91%) | 154 (73%) | 186 (66%) | 263 (94%) | 8 | 43 | 435: 253 + 182 | 53.6 s | 11.9% | 65.7% | 1.5 | 7.62 |
-| `b-hare1s-prev-keepc` | 224 (80%) | 63 (90%) | 161 (77%) | 187 (67%) | 268 (96%) | 9 | 39 | 378: 207 + 170 | 27.2 s | 7.5% | 68.1% | 2.0 | 7.90 |
-| `b-hare3s-prev-keepc` | 232 (83%) | 64 (91%) | 168 (80%) | 197 (70%) | 272 (97%) | 3 | 28 | 244: 114 + 130 | 20.7 s | 3.8% | 72.7% | 3.6 | 8.9 |
+| `b-hare1s-prev-keepc` (replay too good, not for judging) | 224 (80%) | 63 (90%) | 161 (77%) | 187 (67%) | 268 (96%) | 9 | 39 | 378: 207 + 170 | 27.2 s | 7.5% | 68.1% | 2.0 | 7.90 |
+| `b-hare3s-prev-keepc` (replay too good, not for judging) | 232 (83%) | 64 (91%) | 168 (80%) | 197 (70%) | 272 (97%) | 3 | 28 | 244: 114 + 130 | 20.7 s | 3.8% | 72.7% | 3.6 | 8.9 |
 | `b-hare2s-prev-2nd` | 186 (66%) | 59 (84%) | 127 (60%) | 154 (55%) | 262 (94%) | 32 | 51 | 571: 453 + 117 | 53.6 s | 11.6% | 54.1% | 1.3 | 5.5 |
 | `b-hare3s-prev-2nd` | 192 (69%) | 59 (84%) | 133 (63%) | 156 (56%) | 260 (93%) | 16 | 44 | 459: 329 + 130 | 53.6 s | 10.1% | 56.6% | 1.7 | 5.7 |
-| `b-hare3s-prev-keepc-2nd` | 209 (75%) | 62 (89%) | 147 (70%) | 171 (61%) | 264 (94%) | 8 | 42 | 371: 192 + 178 | 26.8 s | 6.7% | 65.5% | 2.3 | 6.1 |
+| `b-hare3s-prev-keepc-2nd` (replay too good, not for judging) | 209 (75%) | 62 (89%) | 147 (70%) | 171 (61%) | 264 (94%) | 8 | 42 | 371: 192 + 178 | 26.8 s | 6.7% | 65.5% | 2.3 | 6.1 |
 | `b-hare2s-prev-2nd-twice` | 182 (65%) | 59 (84%) | 123 (59%) | 171 (61%) | 261 (93%) | 33 | 51 | 560: 462 + 98 | 53.6 s | 11.7% | 56.4% | 1.9 | 6.7 |
 | `b-hare3s-prev-2nd-twice` | 190 (68%) | 59 (84%) | 131 (62%) | 178 (64%) | 260 (93%) | 16 | 45 | 463: 343 + 119 | 53.6 s | 12.0% | 59.0% | 2.4 | 7.0 |
-| `b-hare3s-prev-keepc-2nd-twice` | 210 (75%) | 62 (89%) | 148 (70%) | 192 (69%) | 264 (94%) | 7 | 44 | 400: 213 + 187 | 26.0 s | 9.8% | 68.1% | 3.1 | 7.4 |
+| `b-hare3s-prev-keepc-2nd-twice` (replay too good, not for judging) | 210 (75%) | 62 (89%) | 148 (70%) | 192 (69%) | 264 (94%) | 7 | 44 | 400: 213 + 187 | 26.0 s | 9.8% | 68.1% | 3.1 | 7.4 |
 
 **By the naming rule.** No way has 85% within 3 widths or at most 4 stretches. `b-hare3s-prev-keepc` is out at 8.9 hours. Of the ways under 8.00 hours `b-hare2s-prev` (first entry: 37 stretches, 194 within 3 widths, 7.96 h) has the fewest stretches on this game, then `b-hare1s-prev-keepc` (39).
 
@@ -640,16 +721,16 @@ MacBook, commit 0b2c4e82 (stretches and unrounded hours: 322a621b). 280 marks in
 
 | way | points right (lower end) | near, far | within 3 widths, marks |
 |---|---|---|---|
-| `b-hare1-prev-keepc` | -6.8 (-11.5) | -1.4, -8.6 | -14 (-27 to -1) |
+| `b-hare1-prev-keepc` (replay too good, not for judging) | -6.8 (-11.5) | -1.4, -8.6 | -14 (-27 to -1) |
 | `b-hare1s-prev-keep` | -6.8 (-12.2) | +1.4, -9.5 | -12 (-26 to +2) |
-| `b-hare1s-prev-keepc` | -4.6 (-9.1) | 0, -6.2 | -11 (-23 to +3) |
-| `b-hare3s-prev-keepc` | -1.8 (-5.7) | +1.4, -2.9 | -1 (-11 to +12) |
+| `b-hare1s-prev-keepc` (replay too good, not for judging) | -4.6 (-9.1) | 0, -6.2 | -11 (-23 to +3) |
+| `b-hare3s-prev-keepc` (replay too good, not for judging) | -1.8 (-5.7) | +1.4, -2.9 | -1 (-11 to +12) |
 | `b-hare2s-prev-2nd` | -18.2 (-24.4) | -5.7, -22.4 | -44 (-62 to -27) |
 | `b-hare3s-prev-2nd` | -16.1 (-21.7) | -5.7, -19.5 | -42 (-59 to -26) |
-| `b-hare3s-prev-keepc-2nd` | -10.0 (-15.2) | -1.4, -12.9 | -27 (-41 to -13) |
+| `b-hare3s-prev-keepc-2nd` (replay too good, not for judging) | -10.0 (-15.2) | -1.4, -12.9 | -27 (-41 to -13) |
 | `b-hare2s-prev-2nd-twice` | -19.6 (-25.9) | -5.7, -24.3 | -27 (-48 to -10) |
 | `b-hare3s-prev-2nd-twice` | -16.8 (-22.5) | -5.7, -20.5 | -20 (-40 to -4) |
-| `b-hare3s-prev-keepc-2nd-twice` | -9.6 (-15.1) | -1.4, -12.4 | -6 (-22 to +8) |
+| `b-hare3s-prev-keepc-2nd-twice` (replay too good, not for judging) | -9.6 (-15.1) | -1.4, -12.4 | -6 (-22 to +8) |
 
 **The last place kept,** against the same way without it: `b-hare1-prev-keepc` +24 right (+10 to +37) and +12 within 3 widths (+3 to +23), in raw order; in the scorer's order nothing certain: `b-hare1s-prev-keep` +3 (-3 to +9) and -2 (-6 to +2), `b-hare1s-prev-keepc` +9 (-1 to +19) and -1 (-9 to +8), `b-hare3s-prev-keepc` +5 (-3 to +12) and 0 (-6 to +6). `b-hare1s-prev-keepc` against `b-hare2s-prev`, at the same hours: -3 right (-12 to +6), -7 within 3 widths (-15 to +2).
 
@@ -835,7 +916,7 @@ Fairport 05.30, 280 marks in play (near 70, far 210):
 | `b-hare3-prev` | 204 (73%) | 60 (86%) | 144 (69%) | 181 (65%) | 265 (95%) | 13 | 9.5% | 62.2% | 2.9 | 8.5 |
 | `b-hare3s-prev` | 210 (75%) | 62 (89%) | 148 (70%) | 188 (67%) | 265 (95%) | 8 | 6.9% | 65.4% | 2.9 | 8.5 |
 | `b-hare3-prev-keep` | 211 (75%) | 60 (86%) | 151 (72%) | 184 (66%) | 263 (94%) | 8 | 12.7% | 65.5% | 3.1 | 8.6 |
-| `b-hare3-prev-keepc` | 223 (80%) | 61 (87%) | 162 (77%) | 191 (68%) | 263 (94%) | 5 | 8.3% | 67.4% | 3.6 | 8.9 |
+| `b-hare3-prev-keepc` (replay too good, not for judging) | 223 (80%) | 61 (87%) | 162 (77%) | 191 (68%) | 263 (94%) | 5 | 8.3% | 67.4% | 3.6 | 8.9 |
 | `b-hare6-prev` | 212 (76%) | 60 (86%) | 152 (72%) | 185 (66%) | 265 (95%) | 3 | 12.8% | 67.6% | 5.1 | 9.8 |
 
 Lakefront 06.07, 504 marks in play (near 98, far 406):
@@ -850,7 +931,7 @@ Lakefront 06.07, 504 marks in play (near 98, far 406):
 | `b-hare3-prev` | 429 (85%) | 77 (79%) | 352 (87%) | 342 (68%) | 475 (94%) | 14 | 3.0% | 69.2% | 3.1 | 8.8 |
 | `b-hare3s-prev` | 460 (91%) | 90 (92%) | 370 (91%) | 368 (73%) | 496 (98%) | 4 | 0.3% | 76.1% | 3.0 | 8.7 |
 | `b-hare3-prev-keep` | 436 (87%) | 80 (82%) | 356 (88%) | 345 (68%) | 472 (94%) | 8 | 3.7% | 70.8% | 3.2 | 8.8 |
-| `b-hare3-prev-keepc` | 442 (88%) | 84 (86%) | 358 (88%) | 357 (71%) | 476 (94%) | 6 | 3.3% | 72.5% | 3.7 | 9.2 |
+| `b-hare3-prev-keepc` (replay too good, not for judging) | 442 (88%) | 84 (86%) | 358 (88%) | 357 (71%) | 476 (94%) | 6 | 3.3% | 72.5% | 3.7 | 9.2 |
 | `b-hare6-prev` | 432 (86%) | 81 (83%) | 351 (86%) | 347 (69%) | 484 (96%) | 6 | 2.2% | 74.3% | 5.3 | 10.1 |
 
 **Against `b`** (points right with the lower end; marks within 3 widths with the interval). No way has a new stretch over 5 s off the ball.
@@ -860,7 +941,7 @@ Lakefront 06.07, 504 marks in play (near 98, far 406):
 | `b-hare1s-prev` | -12.5 (-18.4) | -22 (-38 to -7) | -5.2 (-10.7) | -29 (-55 to -3) |
 | `b-hare2s-prev` | -10.0 (-15.9) | -13 (-28 to +2) | -3.0 (-7.6) | -22 (-42 to 0) |
 | `b-hare3s-prev` | -9.6 (-15.6) | -10 (-24 to +5) | 0.0 (-3.8), near +4.1, far -1.0 | -11 (-31 to +8) |
-| `b-hare3-prev-keepc` | -5.0 (-10.2) | -7 (-21 to +10) | -3.6 (-9.7) | -22 (-54 to 0) |
+| `b-hare3-prev-keepc` (replay too good, not for judging) | -5.0 (-10.2) | -7 (-21 to +10) | -3.6 (-9.7) | -22 (-54 to 0) |
 | `b-hare6-prev` | -8.9 (-13.9) | -13 (-26 to +1) | -5.6 (-12.0) | -32 (-64 to -10) |
 
 Every way fails the closed rule. `b-hare3s-prev` is the first way with a few tiles inside its marks part on a game; there it fails by the hours alone (8.7).
@@ -873,7 +954,7 @@ Every way fails the closed rule. `b-hare3s-prev` is the first way with a few til
 | `b-hare2s-prev` | +10 (-6 to +23) | +46 (+25 to +74) | not shown to be better |
 | `b-hare3s-prev` | +6 (-2 to +15) | +31 (+12 to +59) | not shown to be better |
 | `b-hare3-prev-keep` | +7 (+1 to +12) | +7 (-2 to +17) | not shown to be better |
-| `b-hare3-prev-keepc` | +19 (+8 to +30) | +13 (-1 to +31) | not shown to be better |
+| `b-hare3-prev-keepc` (replay too good, not for judging) | +19 (+8 to +30) | +13 (-1 to +31) | not shown to be better |
 
 Against `b-hare6-prev`, no verdict: `b-hare2s-prev` -3 (-14 to +7) and +13 (-10 to +45); `b-hare3s-prev` -2 (-13 to +8) and +28 (+10 to +56), with 3 tiles a look in place of 5.
 
