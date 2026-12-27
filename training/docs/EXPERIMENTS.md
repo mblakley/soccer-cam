@@ -2,6 +2,72 @@
 
 Each experiment has: hypothesis, method, result, conclusion. Failures are as valuable as successes.
 
+## 2026-12-26 — Result: how often the ball leaves the picture for 5 seconds, near and far, and the right player (both games)
+
+By the rule of 276f2f85, committed before the second reference was read against any time. MacBook, counts at 0b2c4e8 (`-fill` at 322a621, its cameras made again at a44fa23), table by f044dade. The ball's place is the strong path's, a stand-in; "both agree" means that at half or more of the looks a second reference has a find within 60 px of it. The lines of 85% near and 70% far for "within 3 widths" were set after the tables were seen. The rest of the table is as before; nothing here names a way.
+
+1. No way meets "at most 4 times, none over 8 s" on both games with the times both references agree on; Detector B alone does not either (4 times with 2 over 8 s, and 1 with 1).
+2. `b-hare1s-prev-keepc`: 3 times with 1 over 8 s (9.3 s), and 4 times with 2 over 8 s (10.8 and 17.6 s). It is within 4 on both games; the length fails.
+3. `b-hare1s-prev-fill`: none on Fairport 05.30, 2 on Lakefront (8.4 and 8.8 s): the fewest of all ways. Part of that is the line between the two kinds: one time on Fairport 05.30 has 44% agreement for this way and 56% for the unfilled one. Its seconds out in all are 217 and 178, against 207 and 198. It can be second, not the name.
+4. The disputed times are more (8 and 6 for `b-hare1s-prev-keepc`), and the longest of all, 23.1 and 19.3 s, are among them. If they count, no way comes near 4. Only eyes on the film can settle them.
+5. Far from the camera the lines are missed by most: 60% and 69% of the far marks within 3 widths for `b-hare1s-prev-keepc`, 65% and 73% for Detector B alone. Near it is 89% and 88%.
+
+**Fairport 05.30**
+
+| way | in the picture | out of it 5 s or more, both agree: times, over 8 s, longest | the same, disputed | seconds out in all | within 3 widths, near | far | right player, near | far | hours |
+|---|---|---|---|---|---|---|---|---|---|
+| `b-hare2s-prev-2nd` | 262/280 (93.6%) | 3, 3, 15.4 s | 6, 2, 16.2 s | 197 | 54/70 (77%) | 100/210 (48%) | 33/38 (87%) | 31/73 (42%) | 5.5 |
+| `b-hare3s-prev-2nd` | 260/280 (92.9%) | 1, 1, 9.7 s | 7, 1, 16.6 s | 184 | 54/70 (77%) | 102/210 (49%) | 33/38 (87%) | 35/73 (48%) | 5.7 |
+| `b-hare3s-prev-keepc-2nd` | 264/280 (94.3%) | 4, 2, 12.6 s | 7, 1, 10.1 s | 196 | 61/70 (87%) | 110/210 (52%) | 33/38 (87%) | 39/73 (53%) | 6.1 |
+| `b-hare-mix0` | 254/280 (90.7%) | 6, 3, 10.6 s | 12, 7, 37.3 s | 319 | 52/70 (74%) | 117/210 (56%) | 29/38 (76%) | 44/73 (60%) | 6.7 |
+| `b-hare2s-prev-2nd-twice` | 261/280 (93.2%) | 3, 3, 11.4 s | 4, 1, 10.1 s | 172 | 57/70 (81%) | 114/210 (54%) | 33/38 (87%) | 33/73 (45%) | 6.7 |
+| `b-hare3s-prev-2nd-twice` | 260/280 (92.9%) | 1, 1, 8.9 s | 6, 1, 10.1 s | 171 | 57/70 (81%) | 121/210 (58%) | 33/38 (87%) | 37/73 (51%) | 7.0 |
+| `b-hare-w1a` | 226/280 (80.7%) | 24, 10, 33.3 s | 6, 2, 11.4 s | 471 | 39/70 (56%) | 55/210 (26%) | 23/38 (61%) | 26/73 (36%) | 7.3 |
+| `b-hare1-prev` | 260/280 (92.9%) | 3, 3, 22.3 s | 6, 2, 22.7 s | 215 | 58/70 (83%) | 114/210 (54%) | 30/38 (79%) | 42/73 (58%) | 7.4 |
+| `b-hare3s-prev-keepc-2nd-twice` | 264/280 (94.3%) | 4, 2, 12.2 s | 6, 1, 10.1 s | 192 | 61/70 (87%) | 131/210 (62%) | 33/38 (87%) | 42/73 (58%) | 7.4 |
+| `b-hare1s-prev` | 263/280 (93.9%) | 1, 1, 8.9 s | 8, 4, 22.7 s | 174 | 63/70 (90%) | 125/210 (60%) | 34/38 (89%) | 45/73 (62%) | 7.5 |
+| `b-hare1s-prev-keep` | 263/280 (93.9%) | 3, 1, 8.9 s | 7, 2, 20.3 s | 200 | 63/70 (90%) | 123/210 (59%) | 34/38 (89%) | 45/73 (62%) | 7.62 |
+| `b-hare1s-prev-fill` | 268/280 (95.7%) | 0, 0, 0.0 s | 10, 6, 23.1 s | 217 | 63/70 (90%) | 131/210 (62%) | 34/38 (89%) | 48/73 (66%) | 7.79 |
+| `b-hare1-prev-keepc` | 259/280 (92.5%) | 7, 3, 15.4 s | 7, 2, 22.7 s | 248 | 60/70 (86%) | 124/210 (59%) | 32/38 (84%) | 45/73 (62%) | 7.85 |
+| `b-hare1s-prev-keepc` | 268/280 (95.7%) | 3, 1, 9.3 s | 8, 2, 23.1 s | 207 | 62/70 (89%) | 125/210 (60%) | 34/38 (89%) | 47/73 (64%) | 7.90 |
+| `b-hare2-prev` | 267/280 (95.4%) | 3, 3, 15.4 s | 5, 3, 23.1 s | 178 | 62/70 (89%) | 125/210 (60%) | 33/38 (87%) | 45/73 (62%) | 7.92 |
+| `b-hare2s-prev` | 269/280 (96.1%) | 1, 1, 8.5 s | 9, 2, 23.1 s | 170 | 62/70 (89%) | 132/210 (63%) | 34/38 (89%) | 45/73 (62%) | 7.96 |
+| `b-hare3-prev` | 262/280 (93.6%) | 2, 2, 9.3 s | 7, 2, 23.1 s | 176 | 62/70 (89%) | 130/210 (62%) | 34/38 (89%) | 45/73 (62%) | 8.40 |
+| `b-hare3s-prev` | 272/280 (97.1%) | 1, 1, 8.5 s | 8, 1, 20.7 s | 160 | 62/70 (89%) | 135/210 (64%) | 34/38 (89%) | 46/73 (63%) | 8.42 |
+| `b-hare3s-prev-keepc` | 272/280 (97.1%) | 2, 1, 8.5 s | 10, 2, 14.2 s | 162 | 62/70 (89%) | 135/210 (64%) | 34/38 (89%) | 50/73 (68%) | 8.9 |
+| `b-hare6s-prev` | 270/280 (96.4%) | 3, 1, 9.3 s | 6, 1, 22.7 s | 151 | 61/70 (87%) | 134/210 (64%) | 33/38 (87%) | 49/73 (67%) | 9.6 |
+| `b-hare6-prev` | 269/280 (96.1%) | 4, 3, 9.7 s | 6, 1, 23.1 s | 168 | 61/70 (87%) | 132/210 (63%) | 33/38 (87%) | 45/73 (62%) | 9.7 |
+| `b-hare-w1d` | 217/280 (77.5%) | 12, 8, 43.4 s | 3, 2, 10.6 s | 404 | 38/70 (54%) | 73/210 (35%) | 23/38 (61%) | 34/73 (47%) | 11.2 |
+| `b` | 270/280 (96.4%) | 4, 2, 11.8 s | 3, 1, 23.1 s | 116 | 62/70 (89%) | 136/210 (65%) | 34/38 (89%) | 53/73 (73%) | 32.8 |
+| `release` | 273/280 (97.5%) | 0, 0, 0.0 s | 0, 0, 0.0 s | 2 | 65/70 (93%) | 162/210 (77%) | 35/38 (92%) | 54/73 (74%) | - |
+
+**Lakefront**
+
+| way | in the picture | out of it 5 s or more, both agree: times, over 8 s, longest | the same, disputed | seconds out in all | within 3 widths, near | far | right player, near | far | hours |
+|---|---|---|---|---|---|---|---|---|---|
+| `b-hare2s-prev-2nd` | 480/504 (95.2%) | 2, 1, 12.0 s | 7, 3, 37.3 s | 200 | 76/98 (78%) | 225/406 (55%) | 52/66 (79%) | 81/127 (64%) | 5.7 |
+| `b-hare3s-prev-2nd` | 472/504 (93.7%) | 4, 1, 12.0 s | 5, 2, 19.7 s | 177 | 81/98 (83%) | 232/406 (57%) | 57/66 (86%) | 83/127 (65%) | 5.9 |
+| `b-hare3s-prev-keepc-2nd` | 475/504 (94.2%) | 4, 1, 12.0 s | 6, 2, 19.3 s | 190 | 88/98 (90%) | 250/406 (62%) | 63/66 (95%) | 86/127 (68%) | 6.2 |
+| `b-hare-mix0` | 474/504 (94.0%) | 12, 6, 14.4 s | 10, 7, 19.7 s | 308 | 60/98 (61%) | 251/406 (62%) | 45/66 (68%) | 75/127 (59%) | 6.9 |
+| `b-hare2s-prev-2nd-twice` | 478/504 (94.8%) | 4, 1, 11.6 s | 6, 2, 19.7 s | 162 | 78/98 (80%) | 294/406 (72%) | 52/66 (79%) | 91/127 (72%) | 7.0 |
+| `b-hare3s-prev-2nd-twice` | 470/504 (93.3%) | 4, 1, 16.0 s | 3, 1, 19.7 s | 150 | 83/98 (85%) | 302/406 (74%) | 57/66 (86%) | 94/127 (74%) | 7.3 |
+| `b-hare3s-prev-keepc-2nd-twice` | 476/504 (94.4%) | 5, 1, 16.0 s | 3, 1, 19.7 s | 160 | 90/98 (92%) | 314/406 (77%) | 63/66 (95%) | 97/127 (76%) | 7.60 |
+| `b-hare1-prev` | 479/504 (95.0%) | 11, 4, 29.7 s | 9, 5, 19.7 s | 281 | 74/98 (76%) | 244/406 (60%) | 52/66 (79%) | 84/127 (66%) | 7.71 |
+| `b-hare1s-prev` | 488/504 (96.8%) | 4, 1, 8.4 s | 6, 4, 19.7 s | 197 | 85/98 (87%) | 270/406 (67%) | 61/66 (92%) | 93/127 (73%) | 7.71 |
+| `b-hare1s-prev-keep` | 487/504 (96.6%) | 4, 2, 17.6 s | 6, 4, 19.7 s | 203 | 85/98 (87%) | 269/406 (66%) | 61/66 (92%) | 93/127 (73%) | 7.79 |
+| `b-hare1s-prev-fill` | 495/504 (98.2%) | 2, 2, 8.8 s | 6, 3, 19.7 s | 178 | 86/98 (88%) | 283/406 (70%) | 62/66 (94%) | 94/127 (74%) | 8.04 |
+| `b-hare1-prev-keepc` | 478/504 (94.8%) | 8, 3, 19.7 s | 8, 4, 19.3 s | 257 | 80/98 (82%) | 261/406 (64%) | 58/66 (88%) | 88/127 (69%) | 8.10 |
+| `b-hare1s-prev-keepc` | 498/504 (98.8%) | 4, 2, 17.6 s | 6, 4, 19.3 s | 198 | 86/98 (88%) | 282/406 (69%) | 63/66 (95%) | 94/127 (74%) | 8.10 |
+| `b-hare2s-prev` | 491/504 (97.4%) | 4, 3, 10.0 s | 9, 4, 19.7 s | 191 | 84/98 (86%) | 281/406 (69%) | 60/66 (91%) | 95/127 (75%) | 8.21 |
+| `b-hare2-prev` | 475/504 (94.2%) | 8, 4, 17.6 s | 9, 5, 19.7 s | 228 | 76/98 (78%) | 266/406 (66%) | 53/66 (80%) | 89/127 (70%) | 8.23 |
+| `b-hare3-prev` | 484/504 (96.0%) | 3, 0, 8.0 s | 8, 5, 19.3 s | 184 | 79/98 (81%) | 279/406 (69%) | 55/66 (83%) | 93/127 (73%) | 8.7 |
+| `b-hare3s-prev` | 497/504 (98.6%) | 3, 2, 12.4 s | 7, 4, 19.3 s | 152 | 82/98 (84%) | 285/406 (70%) | 60/66 (91%) | 93/127 (73%) | 8.7 |
+| `b-hare3s-prev-keepc` | 495/504 (98.2%) | 3, 2, 12.4 s | 7, 4, 19.7 s | 150 | 82/98 (84%) | 290/406 (71%) | 60/66 (91%) | 94/127 (74%) | 9.1 |
+| `b-hare6s-prev` | 496/504 (98.4%) | 3, 2, 12.4 s | 6, 4, 19.3 s | 154 | 81/98 (83%) | 284/406 (70%) | 60/66 (91%) | 95/127 (75%) | 9.8 |
+| `b-hare6-prev` | 489/504 (97.0%) | 0, 0, 0.0 s | 6, 4, 19.7 s | 128 | 76/98 (78%) | 284/406 (70%) | 55/66 (83%) | 93/127 (73%) | 10.0 |
+| `b` | 497/504 (98.6%) | 1, 1, 9.2 s | 4, 2, 11.2 s | 88 | 84/98 (86%) | 295/406 (73%) | 62/66 (94%) | 103/127 (81%) | 42.1 |
+| `release` | 494/504 (98.0%) | 0, 0, 0.0 s | 0, 0, 0.0 s | 1 | 82/98 (84%) | 374/406 (92%) | 60/66 (91%) | 116/127 (91%) | - |
+
 ## 2026-12-26 — Planned: what the camera is given where the path has no position (`-line`, `-mid`), strips for the broadcast design, and a queue in a new order. Written after both games were read, before a count of any of it
 
 Mark's goal in parts: 8 hours are fixed; the ball in the picture at 95% of the marks, at most 4 times out of it for 5 s, none over 8 s; the player metrics may be looser. The way to build on is `b-hare1s-prev-keepc`, with the Hare at every look. Everything here is added after both games were read: it can be second, never the name.
