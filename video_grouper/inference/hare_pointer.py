@@ -150,7 +150,8 @@ def run(
         "tiles_a_look": tiles_a_look,
         "decoded": counts[0],
         "scored_s": second,
+        "hare_finds": {t: best(rows, TOP) for t, rows in hare.items()},
     }
     if way in FILL_WAYS:
-        out["alone"] = {t: best(rows, TOP) for t, rows in hare.items()}
+        out["alone"] = out["hare_finds"]
     return out

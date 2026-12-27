@@ -862,6 +862,10 @@ def _run_hare_pointer(
             model_info["execution"] = status
         if on_status is not None:
             on_status(status)
+    # The small model's own finds, for a later choosing to confirm a find with.
+    artifact["hare_finds_frames"] = {
+        str(t): rows for t, rows in found["hare_finds"].items()
+    }
     if "alone" in found:
         artifact["hare_alone_frames"] = {
             str(t): rows for t, rows in found["alone"].items()
