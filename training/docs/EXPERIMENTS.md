@@ -2,6 +2,32 @@
 
 Each experiment has: hypothesis, method, result, conclusion. Failures are as valuable as successes.
 
+## 2026-12-27 — Planned: the clock also stops for a visible ball out of play, if the camera follows the ball of the restart. Written before it was counted
+
+**The second change of the measure by Mark after counts were read.** The answer to the open question, about 1:20 PM: "Yes, the clock stops for a game ball that is out of play but still visible, as long as we follow whatever ball is being used for the restart!" It is a yes with a condition, so the column prepared for a plain yes does not settle it. Rule by the lead; points marked * are details I settled.
+
+1. Where the reader ("sure" or "fairly") or Mark's answers say that the game ball is out of play and still visible, over a line or in the goal, the clock stops at the frame at which it goes out of play.
+2. The stop holds only if the camera is with the ball of the restart, whichever that is. (a) *Restart inside what was read:* that ball is in the picture at the restart or within 2 s after it; the clock starts again from zero at the restart. (b) *Restart not seen:* that ball is in the picture at the last sample at which its place is known; the clock stays stopped to the end of what was read. Otherwise, or if its place is not known at all, there is no stop and the time counts in full.
+3. The ball's place comes from the reader's positions or Mark's placed answers; where they give none, from the two references if they agree within 60 px there, at the look nearest to that frame.* Otherwise it is not known.
+4. A ball out of sight comes first, as before; this rule is for the visible part after it.
+5. "Cannot tell" counts as before, and Mark's answers stand over the reader's.
+
+*The frames, in the whole recording (a stop is now a matter of each way's own camera):**
+
+| place | goes out of play | restart | the restart ball's place |
+|---|---|---|---|
+| L3 | 18060 | not seen, read to 18380 | reader: (545, 898) at 18240; in front of the goal at 18360 and with the keeper at 18380 without a place, so by the references if they agree |
+| D5 | 17976 (Mark's first "out of play") | 18056 (Mark's first place after it) | Mark's answers at 18056 and 18076 |
+| D13 | 101328, visible again after it was out of sight from 101218 | not seen, read to 101528 | reader: (185, 1326) at 101528 |
+| G2 | 19915 | not seen, read to 20076 | the spare ball the keeper walks to, by the references if they agree |
+| G3 | 22450 | 22595 | by the references if they agree, every 10 frames from there for 2 s |
+| G7 | 85678 | not seen, read to 86092 | reader: (1720, 675) at 86092 |
+
+- *Only frames with a known place are tested*, nothing is filled in between.* At D5 the next answer comes 40 frames after the restart, just past 2 s (39.4 frames), and is not used.
+- *Not covered:* a dead ball that lies on the field (L2 a free kick, G6 and H1 a kick-off): it is neither over a line nor in the goal. D3 and D11 hold no loss on any of these ways, so nothing hangs on them. The two other times by Mark's answers on Fairport 05.30 have no answer "out of play".
+- *Counted once:* live `b-hare2s-prev`, the confirming choice on it, live `-fill`; the places as they are, nothing new read.
+- *Known when this was written:* the picture's edges at L3, D5 and D13 for the first two ways, printed at 12:40 PM (e5a63171).
+
 ## 2026-12-27 — Planned: how the fixed product build is read against the live rows, on three games. Written before any run of it was counted
 
 The two rules are the lead's: the gate on the product's own path (experiment/hare-branches, entry of today on the players) and the one on the confirming choice (12:40 PM). What was left open is settled here.
