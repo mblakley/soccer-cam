@@ -10,6 +10,12 @@ which it is visible again near the field. "cannot tell" is no exception, and a t
     last_visible, visible_again       needed for a stop
     x, y                              where the ball is when it is visible again, in source px; may be empty
     read_by                           "person" or "reader": where a person has read a place, the reader's row of it is not used
+    out_of_play, restart, read_to     (columns that may be missing) the frame at which the game ball goes out of play and stays visible, the
+                                      frame at which a ball is put back in play, empty if not seen, and the last frame that was read
+    restart_ball                      frame:x:y or frame:? with a space between: the places of the ball of the restart; with ? it is
+                                      where the two references agree, at the look nearest to the frame
+The clock also stops from out_of_play on, but only for a way whose picture has the ball of the restart: at the restart or within 2 s after
+it, and then until the restart; or, where no restart was seen, at the last known place, and then until read_to.
 At each restart it also says, as no part of the count, whether the ball is in the picture at the first look at or after that frame, and at
 any look within 2 s. The place from the file holds for the 2 s; without one it is not known.
 
@@ -20,17 +26,20 @@ Usage: python -m training.experiments.hare.stopped_clock --game NAME game.json R
 import argparse
 import csv
 import json
+import math
 from pathlib import Path
 
 import numpy as np
 
 from training.experiments.hare.name_way import (
+    AGREE_PX,
     AWAY_S,
     FAR_TOO_LONG_S,
     halves,
     runs,
     shown,
     times_away,
+    view_edge,
 )
 
 ANSWERS = ("yes", "no", "cannot tell")
@@ -62,7 +71,20 @@ def read_places(file: Path, game: str) -> list[dict]:
             raise SystemExit(f"refused: {game} {name} was read twice by a {by}")
         if name in out and READERS.index(out[name]["read_by"]) < READERS.index(by):
             continue
-        out[name] = {"place": name, "first": first, "last": last, "stop": stop, "at": at, "read_by": by,
+        dead = None
+        if r.get("out_of_play"):
+            ball = {}
+            for word in (r.get("restart_ball") or "").split():
+                t, *xy = word.split(":")
+                if xy != ["?"] and len(xy) != 2:
+                    raise SystemExit(f"refused: {game} {name} has a place that cannot be read: {word}")  # fmt: skip
+                ball[int(t)] = None if xy == ["?"] else (float(xy[0]), float(xy[1]))
+            back = int(r["restart"]) if r.get("restart") else None
+            end = back if back is not None else int(r.get("read_to") or 0)
+            if end <= int(r["out_of_play"]):
+                raise SystemExit(f"refused: {game} {name} is back in play before it is out of play, or read_to is missing")  # fmt: skip
+            dead = {"from": int(r["out_of_play"]), "restart": back, "to": end, "ball": ball}  # fmt: skip
+        out[name] = {"dead": dead, "place": name, "first": first, "last": last, "stop": stop, "at": at, "read_by": by,
                      "answers": [r["game_ball"], r["out_of_sight"]]}  # fmt: skip
     return sorted(out.values(), key=lambda p: p["first"])
 
@@ -121,6 +143,28 @@ def restarts(places: list[dict], looks, fps: float, seen_at) -> list[dict]:
     return out
 
 
+def followed(places: list[dict], fps: float, seen_at, agreed_at) -> list[dict]:
+    """For every place with a visible ball out of play: whether this way's picture has the ball of the restart, and the stop if it has.
+
+    ``seen_at(frame, xy)`` says whether a place is in the picture, ``agreed_at(frame)`` where the references agree, or None."""
+    out = []
+    for p in places:
+        if not (d := p["dead"]):
+            continue
+        known = {t: xy or agreed_at(t) for t, xy in sorted(d["ball"].items())}
+        known = {t: xy for t, xy in known.items() if xy}
+        if d["restart"] is not None:
+            asked = [t for t in known if d["restart"] <= t <= d["restart"] + RESTART_S * fps]  # fmt: skip
+        else:
+            asked = [t for t in known if t <= d["to"]][-1:]
+        seen = {t: bool(seen_at(t, known[t])) for t in asked}
+        holds = any(seen.values()) if seen else None
+        out.append({"place": p["place"], "out of play": d["from"], "restart": d["restart"], "to": d["to"],
+                    "ball": {t: list(known[t]) for t in asked}, "in the picture": seen, "holds": holds,
+                    "stop": (d["from"], d["to"]) if holds else None})  # fmt: skip
+    return out
+
+
 def said(count: list) -> str:
     return f"{count[0]}, {count[1]}, {count[2]} s"
 
@@ -165,11 +209,32 @@ def main(argv=None):
             dark = {t: not v for t, v in shown(view, camera, here).items()}
             r = recount(dark, play, places, step, path["fps"], here, camera, segments, second)  # fmt: skip
             r["restarts"] = restarts(places, looks, path["fps"], lambda t, xy, v=view, c=camera: shown(v, c, {t: xy})[t])  # fmt: skip
+
+            def agreed_at(t, strong=strong, second=second, looks=looks):
+                near = min(looks, key=lambda q: abs(q - t))
+                close = any(math.dist(f[:2], strong[near]) <= AGREE_PX for f in second.get(near, ())) if near in strong else False  # fmt: skip
+                return tuple(map(float, strong[near])) if close else None
+
+            waits = followed(places, path["fps"], lambda t, xy, v=view, c=camera: shown(v, c, {t: xy})[t], agreed_at)  # fmt: skip
+            if waits:
+                more = places + [{"place": w["place"], "first": w["stop"][0], "last": w["stop"][1], "stop": w["stop"]} for w in waits if w["stop"]]  # fmt: skip
+                f = recount(dark, play, more, step, path["fps"], here, camera, segments, second)  # fmt: skip
+                r |= {"followed": waits, "new, restart followed": f["new"], "count, restart followed": f["new count"]}  # fmt: skip
             out[name]["ways"][label] = r
             back = "; ".join(f"{x['place']}: {answered(x['at once'])} / {answered(x['within 2 s'])}" for x in r["restarts"])  # fmt: skip
             old, new = r["old count"], r["new count"]
             print(f"| {name} | {label} | {said(old['both'])} | {said(new['both'])} | {said(old['disputed'])} | {said(new['disputed'])} | "
                   f"{', '.join(map(str, r['agreed times nobody has read'])) or 'none'} | {back or '-'} |")  # fmt: skip
+            if waits:
+                f = r["count, restart followed"]
+                print(f"  with a visible ball out of play, where the restart is followed: both agree {said(f['both'])}, disputed {said(f['disputed'])}")  # fmt: skip
+            for w in waits:
+                edge = view_edge(view, camera[max(w["ball"], default=w["to"])]).reshape(-1, 2)[:, 0]  # fmt: skip
+                left, right = float(edge.min()), float(edge.max())
+                w["picture, left to right"] = [round(left), round(right)]
+                print(f"  {w['place']}: out of play {w['out of play']}, restart {w['restart'] or 'not seen'}, clock stopped to {w['to']}: "
+                      f"{ {True: 'holds', False: 'fails', None: 'fails, place not known'}[w['holds']] }; restart ball "
+                      f"{ {t: [round(v) for v in xy] for t, xy in w['ball'].items()} }, in the picture {w['in the picture']}, picture {round(left)} to {round(right)}")  # fmt: skip
     a.out.write_text(json.dumps(out, indent=1))
 
 

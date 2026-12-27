@@ -111,3 +111,51 @@ def test_whether_the_ball_is_in_the_picture_when_it_is_back(tmp_path):
     # the place from the file at every look of the 2 s, and nothing asked where the file has none
     assert asked == [(t, (7.0, 8.0)) for t in range(56, 91, 8)]
     assert [(x["place"], x["at once"], x["within 2 s"]) for x in got] == [("A", False, True), ("B", None, None), ("D", None, None)]  # fmt: skip
+
+
+MORE = HEAD.rstrip("\n") + ",out_of_play,restart,read_to,restart_ball\n"
+
+
+def waiting(tmp_path, tail, answers="yes,no,,,,"):
+    file = tmp_path / "waits.csv"
+    file.write_text(MORE + f"g,L3,800,1032,{answers},reader,{tail}\n")
+    return sc.read_places(file, "g")
+
+
+def test_a_visible_ball_out_of_play_stops_the_clock_only_if_the_restart_is_followed(tmp_path):  # fmt: skip
+    left_half = lambda t, xy: xy[0] < 500  # noqa: E731
+    nowhere = lambda t: None  # noqa: E731
+    # the restart is seen: its ball may be in the picture up to 2 s (40 frames) after it
+    read = waiting(tmp_path, "820,1000,,960:100:1 1000:900:1 1040:100:1 1041:100:1")
+    (got,) = sc.followed(read, 20.0, left_half, nowhere)
+    assert got["in the picture"] == {1000: False, 1040: True}
+    assert (got["holds"], got["stop"]) == (True, (820, 1000))
+    read = waiting(tmp_path, "820,1000,,960:100:1 1000:900:1 1041:100:1")
+    (got,) = sc.followed(read, 20.0, left_half, nowhere)
+    assert (got["holds"], got["stop"]) == (False, None)
+    # it is not seen: the last known place decides, and the clock stays stopped to the end of the reading
+    read = waiting(tmp_path, "820,,1016,900:100:1 1000:900:1")
+    assert sc.followed(read, 20.0, left_half, nowhere)[0]["holds"] is False
+    read = waiting(tmp_path, "820,,1016,900:900:1 1000:100:1 1010:?")
+    (got,) = sc.followed(read, 20.0, left_half, nowhere)
+    assert (got["stop"], got["ball"]) == ((820, 1016), {1000: [100.0, 1.0]})
+    # without a place from the reader the references give it where they agree
+    assert sc.followed(read, 20.0, left_half, lambda t: (900.0, 1.0))[0]["holds"] is False  # fmt: skip
+    # a place that is not known at all is no stop
+    read = waiting(tmp_path, "820,,1016,1010:?")
+    assert sc.followed(read, 20.0, left_half, nowhere)[0]["holds"] is None
+    # the stop shortens the time: 1 s before it, 0.4 s after
+    stop = {"place": "L3", "first": 820, "last": 1016, "stop": (820, 1016)}
+    assert count([(800, 1032)], [*read, stop])["new count"]["both"] == [0, 0, 0.0]
+    assert count([(800, 1032)], read)["new count"]["both"] == [1, 1, 12.0]
+
+
+def test_a_place_without_the_new_columns_is_read_as_before(tmp_path):
+    read = places(tmp_path, "g,L1,800,1032,yes,yes,880,960,,,reader")
+    assert read[0]["dead"] is None and sc.followed(read, 20.0, None, None) == []
+
+
+@pytest.mark.parametrize(("tail", "why"), [("820,,,900:1:1", "read_to is missing"), ("820,810,,900:1:1", "back in play before"), ("820,,900,850:1", "cannot be read")])  # fmt: skip
+def test_a_wait_that_cannot_be_is_refused(tmp_path, tail, why):
+    with pytest.raises(SystemExit, match=why):
+        waiting(tmp_path, tail)
