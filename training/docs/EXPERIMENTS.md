@@ -22,7 +22,7 @@ The verdict on `b-hare2s-prev-wary-field` (f215263a) was given before the disput
 | Fairport 05.28 | 2, 1, 10.0 s or more | **2, 1, 10.0 s or more** | 90 -> 90 of 90 | 83 -> 82 |
 
 1. **It passes:** D5 goes from 14.2 to 6.1 s, no time over 8 s is added, and no game loses a mark in the picture.
-2. *"Adds none" is read as "none over 8 s",* as in every use of this rule. Read as "no counted time at all" it would fail: at D1 (Lakefront) it is away for 5.0 s where the plain way is not.
+2. *"Adds none" means none over 8 s, by the lead's ruling (12:40 PM, after this result):* "none" stands for the thing just named, a counted time over 8 s, and the far-crop rule written the same morning says so in words. As a cost, no part of the rule: Lakefront gains one time of 5.0 s (D1). Whether it goes into the freeze is decided apart.
 3. *Close to the line:* on Fairport 05.30, frames 39520 to 39668, it is away for 7.5 s by Mark's answers, which are 1 s apart; the plain way for 6.5 s there.
 4. *Not settled for it:* its disputed times over 8 s all lie at places that were read or answered; the unreadable ones stay open for both. Its times of 5 to 8 s were not read.
 5. *The cost, no part of the rule:* right at 6, 6 and 1 fewer marks.
