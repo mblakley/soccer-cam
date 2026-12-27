@@ -2,6 +2,37 @@
 
 Each experiment has: hypothesis, method, result, conclusion. Failures are as valuable as successes.
 
+## 2026-12-27 — Planned: a mend in the chooser: a strong find is deleted as a fixed thing only among strong ones. Written before it was built
+
+Before it chooses, the chooser deletes what stays at one spot: finds within 8.6 px that come back for 60 s or more, in a tenth of the looks or more, with no gap over 45 s, from a score of 0.05 on. A live search looks at a kept place at every look, so weak finds there make a "fixed thing" in which a ball lying still is deleted with them.
+
+- *The mend:* finds of 0.5 or more (`CLEAR`) are looked at by the same step without the weaker ones, and deleted only if they alone make a fixed thing. Weaker finds are deleted as before.
+- *Read on* the live finds of Lakefront, Fairport 05.28 and 05.30, `b-hare1s-prev-keepc`, against the live run as it is.
+- *Kept if* Lakefront has at least 4 marks more in the picture or in right, and on no game there are more than 1 fewer marks in the picture or in right, more times of 5 s or more out of the picture on which both references agree, or more of them over 8 s. Known before: on Lakefront the step deletes the ball at 6 of the 35 marks lost, all of one passage, so the mend was made on Lakefront.
+
+## 2026-12-27 — Result: what makes live Lakefront worse than its replay: the finds in the centred tile, not their scores. The replays of all `-keepc` ways read too good
+
+By the rule of ec7fbbb9. MacBook, 6d70f8b, live finds from 54b34397, saved players. The control gave the replay's path at every mark.
+
+| finds given to the chooser, Lakefront, 504 marks | in the picture | right | within 3 widths | both references agree | disputed | within 60 px of the strong path |
+|---|---|---|---|---|---|---|
+| replay, and control | 498 | 458 | 368 | 4, 2, 17.6 s | 6, 4, 19.3 s | 73.8% |
+| live as it is | 476 | 423 | 344 | 5, 4, 17.6 s | 6, 4, 19.7 s | 70.5% |
+| live without finds under 0.1 | 482 | 426 | 343 | 4, 3, 17.6 s | 6, 4, 19.7 s | 70.3% |
+| live finds, the replay's values | 484 | 434 | 352 | 5, 4, 17.6 s | 6, 4, 19.7 s | 71.6% |
+| the replay's finds, live values | 487 | 453 | 366 | 4, 2, 17.6 s | 6, 4, 19.7 s | 72.5% |
+| live finds, and those only the replay has | 478 | 435 | 356 | 5, 3, 17.6 s | 6, 4, 19.3 s | 72.2% |
+
+**Verdict.** Which finds are there carries the gap: undoing that alone brings back 11 of the 22 marks in the picture (11 needed, just at the line) and 30 of the 35 right (18 needed). Undoing the values alone brings back 8 and 11: it does not. Near the ball (60 px) only the replay's path is at 35 marks in 12 passages; with the replay's finds and live values all 35 are back.
+
+1. *What the live search lacks.* 1,497 finds of 0.2 or more only the replay has: 933 lie in the live run's centred tile and nowhere else, 160 in its tile of the grid, 404 in no tile of it. The replay fills the centred tile with finds of the fixed grid's tiles; Detector B, given a tile cut there, does not see the same. Fairport 05.28: 1,180 of 2,187, Fairport 05.30: 774 of 1,238. This limit was written down when `-keepc` was made and is now measured. Putting the missing finds back brings back 16 of the 35 marks.
+2. *What it has too much.* The rest of the marks do not come back that way: finds only the live run has stand against them. At 6, one passage, the chooser deletes the ball as a fixed thing (2,466 finds deleted live, 1,136 in the replay); at 8 the finds under 0.1 are to blame.
+3. *Ruled out over all looks, three games:* the same object twice (no pair within 10 px; 9 pairs of 0.3 or more within 20 px on Lakefront, 18 in the replay); more finds of 0.1 to 0.3 (12,574 against 12,907 on Lakefront); look spacing and frame numbers (the same); places off (median 0, also in tiles at the picture's edge). Other scores for the same find are there (1,848 of 10,044 by more than 0.1, as often up as down) and are the smaller part.
+4. *What it means for the tables.* Every way with `-keepc` has this in its replay: the favourite, the remedy, the name. The challenger `b-hare2s-prev-2nd` and the other ways without a centred tile look only at tiles of the grid, which the saved search looked at too.
+5. *Size,* live minus replay: Lakefront -22 of 504 in the picture (-44.0 to -2.3) and -35 right (-56.5 to -13.5); Fairport 05.28 0 and -1 of 90; Fairport 05.30 +7 right of 280 (0 to +16.4), in the picture still to be read. So it goes both ways, and a replay does not tell which.
+
+**Fairport 05.28 without the finds under 0.1** (rule 47e5c99c): in the picture 89, right 84, within 3 widths 76 of 90, both agree 8, 2, 28.1 s, disputed 9, 6, 17.3 s, 58.9% within 60 px of the strong path. The replay has 64.8% and 7, 1: the cut does not restore it, here as on Lakefront.
+
 ## 2026-12-27 — Planned: what makes the path of live Lakefront worse than its replay's. Written before a swapped path was chosen
 
 Live Lakefront (`b-hare1s-prev-keepc`) has the ball in the picture at 476 of 504 marks, its replay at 498; leaving out the finds under 0.1 gives 482. The ball is among the finds at 376 marks in both. Counted over all looks before this was written: the frame numbers are the same; places are the same (median 0, also in tiles at the picture's edge); there are not more finds of 0.1 to 0.3 (12,574 live, 12,907 in the replay); no find is there twice (none within 10 px, 9 pairs of 0.3 or more within 20 px against 18). What does differ: of 10,044 finds of 0.2 or more that both have, 1,848 have a score more than 0.1 apart, as often higher as lower, and each has finds of its own (30,203 live, 24,403 of them under 0.1; 8,307 in the replay).
