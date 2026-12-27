@@ -2,6 +2,31 @@
 
 Each experiment has: hypothesis, method, result, conclusion. Failures are as valuable as successes.
 
+## 2026-12-27 — Planned: the camera holds where the ball left the field (`-hold`), on live `b-hare2s-prev` with the confirming choice. Written before it was built or counted
+
+Mark's words: "if the ball goes out of bounds in the near left corner, just hold the camera on the near left corner until the ball re-enters play.  Don't swing around all over the field - we know where the play is going to restart". The idea, its five numbers and the pass rule are the lead's (1:34 and 1:35 PM); what is marked * I settled in the framer's terms. **A late way; all three games are development evidence for it. One attempt, no second set of numbers today.**
+
+**The rule.** It uses only the chosen track, never the reader, the references or the marks. It changes what the camera is given, after the ball's path is chosen and before the camera is planned; the path itself stays as it is, so the marks right cannot change.*
+
+1. *A find of the track* is a look at which the chosen path stands on a find of the ball detector (the framer's confidence 1). The track holds no other degree of confidence.*
+2. *It begins* after a find whose place is within 150 px (source) of the field's outline, inside or outside, if the track is on no find for 2.0 s or more after it: from that find to the next one, or to the last look before a break in the looks (half-time, the end).*
+3. *The hold:* at every look after that find the camera's target is that find's place, with the certainty the framer gives its own holds (0.35), so the lens widens as it does when unsure. Lone finds in between are not followed.
+4. *It ends* 1.0 s before the first look of the next three looks in a row on a find; in that last second the target is the place of the first of the three.* If that comes less than 1.0 s after the find it held at, there is no hold.*
+5. *At most 60 s,* and never over a break in the looks;* after that the target is again what the framer has today.
+
+*The 1.0 s cannot be kept exactly:* it is exact for the target. But the framer plans the camera over the whole game, smooths it and may begin a turn a little before its target moves. Nothing is done against that; how long before the three looks the picture really leaves the held place is reported.
+
+**The pass rule,** live paths, three whole games, by the measure as it stands since 1:20 PM (170dd369), against `b-hare2s-prev` with the confirming choice:
+
+- (i) at least one confirmed loss over 8 s at a restart (L3, D13, D5) is gone, and no counted loss over 8 s is added anywhere (agreed, Mark's, the reader's). *Gone:* no longer counted, and the ball is in the picture at the first return to play or within 2 s; a loss only shortened is called shortened. Where the return was not seen in what was read (L3, D13), the last known place of the restart's ball stands for it.*
+- (ii) per game at most 2 fewer marks in the picture (net). *A stricter verdict beside it:* at most 2 marks per game that are in the picture without the hold and out of it with it (gross).
+- (iii) per game no more agreed times of 5 s or more.
+- (iv) the camera is held for at most 15% of a game's time, the two halves.*
+
+*Known when this was written:* with the confirming choice, by the measure as it stands, D13 is the only one of the three that still counts as over 8 s (L3 is stopped by the clock, D5 is 6.1 s). So (i) can only be met at D13.
+
+**Beside it:** the number of holds a game and their seconds; how many were let go within 150 px of the held place and how many further; the restart line at L1, F1, G4, L3 and D13; for L3, D13 and D5 the loss before and after. *One row for each hold,* by the longest new miss: the time in the game, how long, how far away it was let go, marks lost and won, and the longest stretch in which both references agree that the ball was in the picture without the hold and is out of it with it. A hold's row covers the time around it in which the two cameras differ by more than 1 degree, the catching up included;* with no look there on which the references agree it says "no reference".
+
 ## 2026-12-27 — Result: with a visible ball out of play stopping the clock where the restart is followed, one loss over 8 s is left for `b-hare2s-prev` with the confirming choice
 
 **The measure was changed twice by Mark after counts were read** (9:24 to 9:31 AM, and about 1:20 PM). Rule 170dd369, committed before the count. MacBook, 9827e6dd, live paths. Agreed times, Mark's answers and the reader's places together: how many of 5 s or more, over 8 s, the longest. `-fill` and `-wary-field` are late ways.
