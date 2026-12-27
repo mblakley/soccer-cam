@@ -9,6 +9,7 @@ twice. The finds go to the same framer as the detector's whole-field finds.
 
 from __future__ import annotations
 
+import contextlib
 import time
 from collections.abc import Callable, Generator
 from typing import Any
@@ -75,22 +76,23 @@ def between(
             of_frame.setdefault(t + o, []).append(t)
     out: dict[int, list] = {}
     held: dict[int, np.ndarray] = {}
-    for i, bgr in frames(lambda i: i in of_frame):
-        held[i] = bgr
-        t = i - max(offsets)
-        if t in places and all(t + o in held for o in offsets):
-            at = places[t]
-            sure: list[tuple] = [
-                f
-                for f in search.window({o: held[t + o] for o in offsets}, at)
-                if f[2] >= WINDOW_SURE
-                and max(abs(f[0] - at[0]), abs(f[1] - at[1])) <= search.crop / 2
-            ]
-            if sure:
-                surest = max(sure, key=lambda f: f[2])
-                out[t] = list(surest)
-        for old in [j for j in held if j <= i - (max(offsets) - min(offsets))]:
-            del held[old]
+    with contextlib.closing(frames(lambda i: i in of_frame)) as reading:
+        for i, bgr in reading:
+            held[i] = bgr
+            t = i - max(offsets)
+            if t in places and all(t + o in held for o in offsets):
+                at = places[t]
+                sure: list[tuple] = [
+                    f
+                    for f in search.window({o: held[t + o] for o in offsets}, at)
+                    if f[2] >= WINDOW_SURE
+                    and max(abs(f[0] - at[0]), abs(f[1] - at[1])) <= search.crop / 2
+                ]
+                if sure:
+                    surest = max(sure, key=lambda f: f[2])
+                    out[t] = list(surest)
+            for old in [j for j in held if j <= i - (max(offsets) - min(offsets))]:
+                del held[old]
     return out
 
 
@@ -115,18 +117,20 @@ def search_and_players(
     finds: dict[int, list] = {}
     people: dict[int, list] = {}
     boxes: list = []
-    for i, bgr in frames(lambda i: i % LOOK in phases):
-        pictures[i] = bgr
-        if i % LOOK == 0:
-            finds[i] = []
-            if i % (LOOK * PLAYERS_EVERY) == 0:
-                boxes = [list(map(float, box)) for box in persons(bgr)]
-            people[i] = boxes
-        t = i - last
-        if t % LOOK == 0 and all(t + o in pictures for o in offsets):
-            finds[t] = search.search({o: pictures[t + o] for o in offsets})
-        for old in [j for j in pictures if j <= i - (last - first)]:
-            del pictures[old]
+    # closed here, so that a failing model lets go of the video at once
+    with contextlib.closing(frames(lambda i: i % LOOK in phases)) as reading:
+        for i, bgr in reading:
+            pictures[i] = bgr
+            if i % LOOK == 0:
+                finds[i] = []
+                if i % (LOOK * PLAYERS_EVERY) == 0:
+                    boxes = [list(map(float, box)) for box in persons(bgr)]
+                people[i] = boxes
+            t = i - last
+            if t % LOOK == 0 and all(t + o in pictures for o in offsets):
+                finds[t] = search.search({o: pictures[t + o] for o in offsets})
+            for old in [j for j in pictures if j <= i - (last - first)]:
+                del pictures[old]
     return finds, people, len(finds)
 
 
@@ -140,13 +144,15 @@ def detect_tiles(
     rows_of: dict[int, list] = {}
     previous: list = []
     tiles = 0
-    for i, bgr in frames(lambda i: i % LOOK == 0):
-        if i not in finds:
-            raise ValueError("hare: the two readings of the recording differ")
-        origins = tiles_of_look(detector.origins, finds[i], previous, k)
-        previous = detector.detect_tiles(bgr, origins)
-        rows_of[i] = best(previous, TOP)
-        tiles += len(origins)
+    # closed here, so that a failing model lets go of the video at once
+    with contextlib.closing(frames(lambda i: i % LOOK == 0)) as reading:
+        for i, bgr in reading:
+            if i not in finds:
+                raise ValueError("hare: the two readings of the recording differ")
+            origins = tiles_of_look(detector.origins, finds[i], previous, k)
+            previous = detector.detect_tiles(bgr, origins)
+            rows_of[i] = best(previous, TOP)
+            tiles += len(origins)
     if rows_of.keys() != finds.keys():
         raise ValueError("hare: the two readings of the recording differ")
     return rows_of, tiles / max(1, len(rows_of))

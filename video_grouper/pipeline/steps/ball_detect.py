@@ -137,10 +137,14 @@ class BallDetectStepConfig(BaseModel):
     hare_model_path: str | None = None
     hare_way: Literal["b-hare2s-prev", "b-hare1s-prev-fill"] = "b-hare2s-prev"
     # Only for the Hare way: decode on a thread of its own, a few frames ahead
-    # of the models (same pictures, so cached results stay good; off, since it
-    # gained nothing on a laptop), and run the Hare model itself on the processor.
-    hare_read_ahead: bool = False
+    # of the models (same pictures, so cached results stay good), which also
+    # carries on with the processor if the chip fails midway; and run the Hare
+    # model itself on the processor.
+    hare_read_ahead: bool = True
     hare_on_processor: bool = False
+    # Only for the Hare way: leave out the Hare's crops that lie wholly more
+    # than 100 px beyond the field outline (fewer crops a look).
+    hare_skip_far_crops: bool = False
     # Some archived acquisitions used only the full-frame person pass.
     person_tiles: bool = True
     observation_profile: Literal["production", "legacy_reference"] = "production"
@@ -240,7 +244,12 @@ def _detector_sha256(cfg: BallDetectStepConfig) -> str:
         if settings[option] is None:
             del settings[option]
     if cfg.hare_model_path is None:
-        for option in ("hare_model_path", "hare_way", "hare_on_processor"):
+        for option in (
+            "hare_model_path",
+            "hare_way",
+            "hare_on_processor",
+            "hare_skip_far_crops",
+        ):
             del settings[option]
     if cfg.observation_profile == "production":
         del settings["observation_profile"]
@@ -805,7 +814,9 @@ def _run_hare_pointer(
     try:
         found = hare_pointer.run(
             frames,
-            HareSearch(hare_session, spec, polygon, width, height),
+            HareSearch(
+                hare_session, spec, polygon, width, height, cfg.hare_skip_far_crops
+            ),
             lambda bgr: persons(bgr, person_session),
             detector,
             json.loads(scorer),

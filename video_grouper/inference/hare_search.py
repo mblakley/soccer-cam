@@ -19,6 +19,8 @@ import numpy as np
 MARGIN = (
     200.0  # px beyond the field outline that is searched and from which a find is kept
 )
+#: how far beyond the outline a crop must reach to be left out by ``skip_far``
+FAR_CROPS_PX = 100.0
 BATCH = 8  # every run holds this many crops: a new input size makes a GPU runtime set itself up again
 STEP = 192  # px between crop corners
 SPACING = 30.0  # two finds closer than this are one object
@@ -46,10 +48,31 @@ def _in(x: float, y: float, box: tuple[float, float, float, float] | None) -> bo
     return box is not None and box[0] <= x < box[2] and box[1] <= y < box[3]
 
 
+def comes_near(x: int, y: int, crop: int, polygon: np.ndarray, reach: float) -> bool:
+    """Whether any part of the crop centred on ``(x, y)`` lies within ``reach`` px of the field: inside its outline
+    or that near to it."""
+    x0, y0 = x - crop // 2, y - crop // 2
+    x1, y1 = x0 + crop, y0 + crop
+    if any(_edge_px(polygon, cx, cy) >= -reach for cx in (x0, x1) for cy in (y0, y1)):
+        return True
+    corners = [(float(px), float(py)) for px, py in polygon]
+    if any(
+        math.hypot(max(x0 - px, 0, px - x1), max(y0 - py, 0, py - y1)) <= reach
+        for px, py in corners
+    ):
+        return True
+    box = (x0, y0, crop + 1, crop + 1)
+    return any(
+        cv2.clipLine(box, (round(ax), round(ay)), (round(bx), round(by)))[0]
+        for (ax, ay), (bx, by) in zip(corners, corners[1:] + corners[:1], strict=True)
+    )
+
+
 def search_grid(
-    width: int, height: int, crop: int, polygon: np.ndarray
+    width: int, height: int, crop: int, polygon: np.ndarray, skip_far: bool = False
 ) -> list[tuple[int, int]]:
-    """Crop centres that cover the field and ``MARGIN`` px around it."""
+    """Crop centres that cover the field and ``MARGIN`` px around it; with ``skip_far``, without the crops that
+    lie wholly more than ``FAR_CROPS_PX`` beyond the outline."""
 
     def centres(size: int) -> list[int]:
         return sorted(
@@ -65,6 +88,7 @@ def search_grid(
         for y in centres(height)
         for x in centres(width)
         if _edge_px(polygon, x, y) >= -reach
+        and (not skip_far or comes_near(x, y, crop, polygon, FAR_CROPS_PX))
     ]
 
 
@@ -124,7 +148,13 @@ class HareSearch:
     """Whole-field search of one video. ``search`` needs the pictures at ``offsets`` around the frame."""
 
     def __init__(
-        self, session: Any, spec: dict, polygon: np.ndarray, width: int, height: int
+        self,
+        session: Any,
+        spec: dict,
+        polygon: np.ndarray,
+        width: int,
+        height: int,
+        skip_far: bool = False,
     ):
         self.session = session
         self.offsets: list[int] = list(spec["offsets"])
@@ -132,7 +162,7 @@ class HareSearch:
         self.polygon = np.asarray(polygon, np.float32)
         self.stamp = timestamp_region(width, height)
         self.size = width, height
-        self.grid = search_grid(width, height, self.crop, self.polygon)
+        self.grid = search_grid(width, height, self.crop, self.polygon, skip_far)
         channels = 3 + 2 * sum(o != 0 for o in self.offsets)
         self._batch = np.empty((BATCH, channels, self.crop, self.crop), np.float32)
 
