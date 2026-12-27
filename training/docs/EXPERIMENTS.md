@@ -2,6 +2,15 @@
 
 Each experiment has: hypothesis, method, result, conclusion. Failures are as valuable as successes.
 
+## 2026-12-27 — Planned: the confirming choice judged once more, on the completed count. Written before it was judged
+
+The verdict on `b-hare2s-prev-wary-field` (f215263a) was given before the disputed times were settled. Its rule speaks of "a counted time over 8 s", and some of these are counted now. By the lead's word (12:36 PM) it is judged once on the completed count, and that is final.
+
+- *The same rule:* it comes in only if it takes away a counted time over 8 s on some game, adds none on any, and has at most 2 fewer marks in the picture on each.
+- *On the live finds,* against live `b-hare2s-prev`. Counted are the agreed times as before, Mark's answers on Fairport 05.30 and the reader's samples at D1 to D4, D10, D11 and D13, the same positions for both, by the stretches of ca556b3e.
+- A disputed time over 8 s that only the confirming choice has, and that nobody has read, is named; it cannot count.
+- *Beside it, no part of the rule:* the marks at which it is right, and where the picture's left and right edges were at D5, D13 and L3 when the ball left, in the middle and when it was visible again, for both.
+
 ## 2026-12-27 — Result: the disputed times settled as far as they can be read: live `b-hare2s-prev` has a loss over 8 s on each of the three games
 
 Rules ca556b3e and 96158690, each committed before it was judged. MacBook, live path, b83572bd. The measure is the one Mark changed after counts had been read. Of 13 disputed times over 8 s one was judged by Mark's own answers, 12 by a reader who knew neither the way nor our camera.
