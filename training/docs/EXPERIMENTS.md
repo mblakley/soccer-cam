@@ -2,6 +2,35 @@
 
 Each experiment has: hypothesis, method, result, conclusion. Failures are as valuable as successes.
 
+## 2026-12-27 — Rule, before the count: our camera beside one driven by the reference model's finds
+
+**Question.** Where does our camera differ from one that follows the reference model's ball, and which of the two has the ball? Three whole games, MacBook. Written before any path was chosen from the reference's finds in this work.
+
+**What is compared**
+
+| name | finds | chooser and camera |
+|---|---|---|
+| ours | live `b-hare2s-prev` with the confirming choice, as counted | ours |
+| the reference's finds | the reference model's saved finds alone, every 4th frame, all it has | ours: the settings of `b` with only the finds exchanged (players at every look, `--crowd beside --framing wide45`) |
+| `b` | Detector B over the whole field at every 4th frame, the path counted before | ours |
+
+The second row is *that model's ball finder driving our camera*. It is not that product's own camera, which is not at hand.
+
+**How fair it is, known beforehand**
+
+1. Detector B was trained on all three games. As far as is known here the reference model was not. The chooser and camera were shaped on our finds' scores, and nothing is tuned for the reference's. Both favour us.
+2. The marks were not picked "by no way". Some sets were picked where one of our own earlier ways was in doubt, or start from a hint of our own finder: `diverge`, `framer…`, `hare_b1` and `mined_near`. In play these are 105 of 280 (05.30), 94 of 504 (Lakefront) and 21 of 90 (05.28). Whom that favours is not known. So every count is given on all marks and again on the other 175, 410 and 69. How `hard`, `mid` and `near` were picked is not in the file.
+3. The agreed times are not counted: the reference model is one of the two that must agree.
+
+**What is counted**
+
+1. *At the marks in play:* in the picture, right player, within 3 widths, all and near / far. Ours against the reference's finds in pairs: marks won, lost, net, with the 95% interval over passages used before. **Verdict a game, by the marks in the picture that were not picked by our ways:** one is better if the interval leaves out 0; else "not told apart". The same on all marks stands beside it.
+2. *Side figure, unfair to us:* Mark's placed answers on 05.30 and the reader's placed readings that are not weak. They were asked for where OUR ways were in doubt. Each frame: in our picture only, in the other only, both, neither. The reader's readings while the clock is stopped at D13 are left out.
+3. *Where the two cameras differ,* at every 8th frame of the halves: a look counts as apart if (a) the outlines of the two pictures share no point, or (b) both paths have a place and each lies outside the other's picture. A stretch is looks one after the other that are apart, at least 5.0 s of them (looks times their spacing); half-time ends it; nothing is joined. Per game: how many, total seconds, share of the halves, and the list, longest first, with whole-recording frames and both pictures' left and right edges at the first, middle and last look.
+4. *At the marks inside those stretches:* which picture has the mark: ours, the other, both, neither.
+
+The list says where to look, not who is right. For a person's look a second file has the frames alone, without cameras or ways. Nothing of the unseen game is read. One count.
+
 ## 2026-12-27 — Result: holding the camera where the ball left the field fails its rule: it mends the throw-in on Fairport 05.28 and loses the ball elsewhere, because it starts 104 to 207 times a game
 
 **A late way; all three games are development evidence for it.** Rule e04df12f, committed before it was built. MacBook, 032cb9ce, live paths; against live `b-hare2s-prev` with the confirming choice, whose path it keeps. Losses are the agreed ones, Mark's and the reader's together, by the measure since 1:20 PM: 5 s or more, over 8 s, the longest.
