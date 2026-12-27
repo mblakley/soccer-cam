@@ -2,6 +2,26 @@
 
 Each experiment has: hypothesis, method, result, conclusion. Failures are as valuable as successes.
 
+## 2026-12-27 — Result: Fairport 05.28, which shaped neither: `-wary-field-kept` is better by its rule there too; no way meets the goal in times out of the picture
+
+MacBook, one count at f11f9e4, table at f11f9e4. The game confirms and names nothing. It has 90 marks in play in 25 passages, 6 of them outside the outline: the ball in the picture says little here (86 of 90 needed, every way has 88 or more). The Hare's order is by weights fitted on the other two games. "Times" are times of 5 s or more out of the picture: how many, over 8 s, the longest.
+
+| way | in the picture | both references agree | disputed | right | within 3 widths | near | far | right player near, far | hours |
+|---|---|---|---|---|---|---|---|---|---|
+| `b-hare3s-prev-keepc-2nd-twice` (the name) | 89 of 90 | 7, 5, 11.6 s | 13, 5, 17.7 s | 83 | 76 | 60 of 67 | 16 of 23 | 19 of 21, 4 of 8 | 7.744 |
+| `b-hare2s-prev-2nd` (the challenger) | 89 | 7, 2, 16.1 s | 11, 6, 14.0 s | 74 | 61 | 50 | 11 | 15, 2 | 5.842 |
+| `b-hare1s-prev-keepc` | 89 | 7, 1, 10.8 s | 10, 8, 20.5 s | 85 | 75 | 61 | 14 | 18, 4 | 8.496 |
+| `b-hare1s-prev-keepc-wary-field-kept` | 89 | 6, 0, 7.6 s | 10, 5, 16.5 s | 82 | 73 | 59 | 14 | 16, 4 | 8.581 |
+| `b` | 89 | 3, 1, 8.8 s | 6, 3, 12.0 s | 87 | 78 | 62 | 16 | 19, 4 | 42.089 |
+
+**Verdict by the rule of the remedy rows** (9f3c8378), here on a game that shaped nothing of it: fewer agreed times (6 against 7), none over 8 s (1 before), no mark lost from the picture: better, by little. It is the only row under 42 h without an agreed time over 8 s. The goal, at most 4 times and none over 8 s, is missed: 6 agreed ones, and 5 disputed ones over 8 s.
+
+1. The remedy costs positions: right -3 (-8.4 to 0; none gained, 3 lost), within 3 widths -2 (-6.8 to 0). The same direction as on Lakefront (-7).
+2. The name is under 8 h and has 5 agreed times over 8 s, the most of the five. The challenger is behind the name in right by 9 (-16.2 to -3.4) and within 3 widths by 15 (-23.0 to -7.5): at every mark it is in the picture, its position is not.
+3. With the Hare at every look all ways are over 8 h here: this game has 344 crops a look, against 300 and 315.
+4. The remedy: chosen again 13 times, 914 finds taken off, finds outside the outline on the path 2,262 before and 1,903 after, looks without a find 2,580 and 3,033. The kept place was confirmed 108 times, dropped 264 times, held back in its tile 1,226 times.
+5. No person has looked at the times of this game. By a person's places on Fairport 05.30 "agreed" times were real where they could be judged and "disputed" ones mostly not.
+
 ## 2026-12-27 — Planned: the remedy in fewer hours: without a search for players (`-wary-field-kept-noplayers-line`), and with the Hare at every second look (`-wary-field-kept-2nd-lost`), on `b-hare1s-prev-keepc`. Written before a count of either, and before Fairport 05.28 was read
 
 `-wary-field-kept` is better for the picture by its rule on Fairport 05.30 and Lakefront, and sits at 8.00 and 8.17 h. It is the part to keep; the hours are the part still over. Both rows are late ones, made after both games were read: a declared second at most, not the name.
