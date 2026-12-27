@@ -63,6 +63,7 @@ DECODE_PATHS: dict[str, str] = {
     "training/experiments/tile_gate/infer_games.py": "refuses",
     "training/experiments/hare/film_output.py": "refuses",
     "training/experiments/hare/product_step.py": "no-pixels",
+    "training/experiments/hare/product_players.py": "refuses",
     "training/experiments/hare/film_cpu.py": "refuses",
     "training/experiments/hare/clip_film.py": "refuses",
     "training/experiments/hare/moment_films.py": "refuses",

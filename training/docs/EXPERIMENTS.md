@@ -34,6 +34,12 @@ After the rule above was written, the commit under test changed: the Hare step o
 
 `feat/hare-window` (commit 6a0a7b39) by `product_window.py` on the 1060, over Fairport 05.30 and 05.28 on the paths that the two `b-hare2s-prev` runs of `feat/hare-pointer` 9efbd84c chose, so only the positions between looks differ. The squirrel counts marks within 3 widths, near and far, with and without them; the seconds are reported. With the setting off, the detect step of 6a0a7b39 must write the same finds as 9efbd84c over the first 2,000 frames of Lakefront.
 
+## 2026-12-27 — The product searched for players without the far tiles: a fault, mended before the remedy is read
+
+The Hare step of `feat/hare-pointer` passed the whole picture to the person model once and ignored `person_tiles` (on by default); every count here had used the tiled search. Mended in df310160, which also keeps the small model's own finds. Runs made before it keep their ball detector finds; `product_players.py` redoes only their first reading (the small model and the players). The review session's rule for the remedy (the product's path within 2 marks in the picture of the live rows, the same verdict at the counted long losses, all three games by 10 PM) is read on candidates with tiled players only.
+
+A gate added to the check of the product build, written before any run of the fixed build is counted and after the Lakefront run of 9f91c396 was read: that run passed the 10-mark rule (460 marks right against 457) and yet had 5 agreed times over 8 s against 1, longest 20.9 s against 9.6 s. Marks alone did not see the fault. So beside the 10-mark rule, the product's own path (its own players, its own choosing) must have, per game, no more agreed times over 8 s than the research live run and no more than one more agreed time of 5 s or more.
+
 ## 2026-12-26 — Planned: one timing run on the laptop (i7-1270P, Iris Xe). Fixed before the run
 
 One run of at most 30 minutes, tonight, by `laptop_run.py`; a hard stop in the script ends it at 30 minutes. It is applied once, to every way alike.
