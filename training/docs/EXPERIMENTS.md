@@ -18,6 +18,10 @@ chosen, nothing else changed (the choice of tiles does not depend on them, so no
 as closed if right and within 3 widths are each no more than 10 marks (2% of 504) under the replay's 458 and 368. On
 05.30 (live 231 right, 196 within 3 widths of 280) the floor must lose no more than 2% of the marks (5) on either.
 
+## 2026-12-27 — Planned: the product program against the live research run, Lakefront 06.07. Fixed before the run
+
+The product branch `feat/hare-pointer` (commit 9f91c396) run on the 4070 by `product_hare.py`, way `b-hare2s-prev`, with the retrained Hare and the scorer weights the research run used (sha256 a8367f79). It passes if the path it chooses has, at the marks in play as the squirrel reads them, marks in the picture and marks right each within 10 (2% of 504) of the path of the live research run of the same way (`live-0607-b-hare2s-prev`, its path chosen as for every live run). Otherwise the difference is the report. Known differences before the run: the product looks at every 8th frame of both segments (the live run only at the 10,161 looks of the saved Hare finds); it searches the players itself, one pass over the whole frame at every 4th look (the live run used saved ones); and it searches the Hare itself. The reading of segments is the harness's, since the product reads one video.
+
 ## 2026-12-26 — Planned: one timing run on the laptop (i7-1270P, Iris Xe). Fixed before the run
 
 One run of at most 30 minutes, tonight, by `laptop_run.py`; a hard stop in the script ends it at 30 minutes. It is applied once, to every way alike.
