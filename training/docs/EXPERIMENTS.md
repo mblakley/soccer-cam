@@ -2,6 +2,14 @@
 
 Each experiment has: hypothesis, method, result, conclusion. Failures are as valuable as successes.
 
+## 2026-12-27 — Planned: `+window` on the live paths of the primary and the second, for the players' figures. Written before it was counted
+
+DECISIONS (2026-12-27, "Not a way") asks for one extra pair of rows: within 3 ball widths near and far, with and without `+window`, for `b-hare2s-prev` and `b-hare1s-prev-fill`, on all three games.
+
+- *What moves:* on the finished live paths, at marks between two looks only, the position goes to the Hare's surest find of 0.3 or more within 128 px (`between_looks.py`, sizes as they were on 2026-12-26). The finds are those saved at the marks. No path is chosen again, no camera planned.
+- *Shown:* within 3 widths, all, near and far; right; marks that came within 3 widths and marks that left. Fairport 05.30 and Lakefront were read with `+window` on other ways before; Fairport 05.28 was not.
+- *It decides nothing* about path, camera or the freeze, and passes or fails nothing. The cost is given by the standing constants, not timed.
+
 ## 2026-12-27 — Planned: the loss measure as Mark made it clear; the confirming choice opened once more by it; one more condition for the far crops; hours from the laptop's timing. Written before any of it was counted or read
 
 **1. The far crops (02b3d41a): one condition added after that rule was committed, and before a count of it was read** (by the lead, 9:21 AM; two of the three games were counted by then, their tables unopened). The row also fails if it takes a game from 4 or fewer times of 5 s or more out of the picture, on which both references agree, to more than 4. It is not needed for the 8 hours any more, only as a step towards fewer. Its saving is given as the share of crops dropped times 0.70 s a look, the Hare's search on the laptop, reckoned from the timing.
