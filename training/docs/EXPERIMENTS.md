@@ -2,6 +2,22 @@
 
 Each experiment has: hypothesis, method, result, conclusion. Failures are as valuable as successes.
 
+## 2026-12-27 — Planned: the remedy in fewer hours: without a search for players (`-wary-field-kept-noplayers-line`), and with the Hare at every second look (`-wary-field-kept-2nd-lost`), on `b-hare1s-prev-keepc`. Written before a count of either, and before Fairport 05.28 was read
+
+`-wary-field-kept` is better for the picture by its rule on Fairport 05.30 and Lakefront, and sits at 8.00 and 8.17 h. It is the part to keep; the hours are the part still over. Both rows are late ones, made after both games were read: a declared second at most, not the name.
+
+**`-wary-field-kept-noplayers-line`.** The finds, the tiles and the repeated choosing of `-wary-field-kept`. No search for players, so nothing is charged for a place far from them, and the finds taken off can be others. In a gap the camera follows the straight line of `-line`; at a half's end without a find behind it stays at the last place, as in `-noplayers-line`.
+
+**`-wary-field-kept-2nd-lost`.** The Hare searches at every second look, and also at a look between if at the look before Detector B had no find of 0.2 or more in the tiles it looked at, the tile of a candidate among them. A find in doubt is a find here too: the words are those of `-2nd-lost`.
+
+- *Order:* at every second look the scorer's, made from those looks alone; at the looks between the Hare's own, as in `-2nd-lost`.
+- *Confirmation:* only finds of the Hare at looks it really made count, for the path and for the kept place. So of the three looks behind a find in doubt one or two have a Hare to agree with, and fewer finds will be confirmed. The path gets the Hare's finds of exactly these looks from a file the search writes.
+- *Hours:* from the looks the Hare really made. The players stay at every 4th look.
+
+**Judged** each against `-wary-field-kept` of the same count: "as good" only if on each game it has no more than 2 fewer marks in the picture, and no more times of 5 s or more out of it on which both references agree, with none over 8 s added among them. Beside it the moments by a person's places, and every column the other rows had: the disputed times, the paired differences, the marks lost inside and outside the outline, near and far, the right player, the longest run of marks out, the hours unrounded; for the second the share of the Hare's looks.
+
+**Order:** Fairport 05.28, the strips, then these two in one count of both games. If the strips pass their rule for the picture (5c157b24), `-wary-field-kept` is counted on their finds as well, by the same rule against itself on the crops' finds, and its hours are given with the strips' measured time in place of the crops'.
+
 ## 2026-12-26 — Result: a find in doubt must be confirmed: `-wary-field-kept` is better by the rule on both games, `-wary` and `-wary-kept` are not, by one mark
 
 By the rules of 19cff054, 731f5b43 and 9f3c8378. MacBook, one count of all rows at f11f9e4 (code a6c0082a). **All three were designed after the times out of the picture on these two games had been read, and the 0.5 and the outline of the third were read from their marks: these games cannot confirm them. Fairport 05.28 and the unseen game are the test.** Late rows. "Times" are times of 5 s or more out of the picture: how many, over 8 s, the longest.
