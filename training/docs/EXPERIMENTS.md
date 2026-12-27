@@ -2,6 +2,16 @@
 
 Each experiment has: hypothesis, method, result, conclusion. Failures are as valuable as successes.
 
+## 2026-12-27 — Planned: the Hare without the crops that lie wholly beyond the outline, on `b-hare1s-prev-fill` and `b-hare2s-prev`. Written before a path was counted
+
+The Hare searches every crop whose centre is near enough to the outline widened by 200 px. Some of these crops do not come within 100 px of the outline with any part: 47 of 300 on Fairport 05.30, 44 of 315 on Lakefront, 47 of 344 on Fairport 05.28, counted twice independently. Without them a look takes 14 to 16% fewer crops.
+
+- *The rows:* the two ways that are candidates, from the Hare's finds without those crops, on Lakefront and Fairport 05.30, then on Fairport 05.28. The scorer's order and the Hare's own path are made again from the cut finds. Beside each row the same way with all crops, at fd8486ba.
+- *Which finds go:* the saved finds do not say which crop gave them, and of two finds in overlapping crops one was kept. Only 489, 42 and 119 finds of a game lie in no crop that stays. That would be the mildest reading: a crop that stays may see such a ball only at its very edge. So every find goes that lies nearest to the centre of a dropped crop. This drops more than a real search without these crops would lose. If a game fails so, the mild reading is counted there too, and both are shown.
+- *Passes* if on each game the way has at most 2 fewer marks in the picture and no more times over 8 s out of the picture on which both references agree.
+- *Hours* are reckoned with the crops that are left. The rows are late ones: made after all three games had been read.
+- *Against the lesson of the centred tile* (863d07d1): a crop that stays is the same crop as before, so what it finds does not change; only the finds of the dropped ones are in question.
+
 ## 2026-12-27 — Result: the mend in the chooser is kept by its rule, and helps one passage of Lakefront, on which it was made
 
 By the rule of 863d07d1. MacBook, chooser 465042e8 (`--fixed-by-strength`), live finds of `b-hare1s-prev-keepc` from 54b34397. Times are those of 5 s or more out of the picture: how many, over 8 s, the longest. "Changed": places of the path that are other than without the mend.
