@@ -2,6 +2,30 @@
 
 Each experiment has: hypothesis, method, result, conclusion. Failures are as valuable as successes.
 
+## 2026-12-27 — Fixed before the unseen game is opened: how Lakefront Sullivan 06.06 is counted, once
+
+Frozen at 6:31 PM by the ball-tracker lead: the plain product, way `b-hare2s-prev`, commit 7120a0eb, scorer a8367f79, small model a8dda930, confirming and holding off, players in tiles. Written while the game's folder on the MacBook was still empty.
+
+**The primary** is the product's own run; its path is chosen from that run's finds and players by the product's chooser at 7120a0eb on the MacBook. It alone decides. Counts at 7c775d64.
+
+**Marks:** those in the two halves and in play by `game_table`'s rule; near is y of 1000 or more in the picture. 183 are expected (81 near, about 102 far). Another number is reported before anything else.
+
+**The lines,** each met or missed, with its counts, nothing rounded up:
+
+| line | met if |
+|---|---|
+| ball in the picture | at 95% of the marks or more |
+| long losses | at most 4 of 5 s or more |
+| | none over 8 s |
+| within 3 ball widths, for the players' figures | near 85% or more, far 70% or more |
+| within 3 ball widths, as the goal was first written | 85% or more of all marks in play |
+
+**Losses** are the times on which both references agree, and what the blind reader's positions show at the disputed times over 8 s (rules ca556b3e and 170dd369: every 10th frame, a counted loss is a run of 5 s or more with the ball outside the picture; the clock stands while a visible game ball is out of play, if the ball of the restart is in the picture). Agreed times count whether or not they are read. A place nobody can read stays disputed, is named and is not counted. Disputed times of 5 to 8 s are named and counted as "not read". So the two loss lines are given twice: with the agreed times alone, and with the reader's.
+
+**Beside it, with no say in the verdict:** product with confirming, by the product's chooser; with the hold alone and with both, by the research code of 7c775d64 on the product's finds (at how many looks its plain path differs from the primary is said); the product's own run of `b-hare1s-prev-fill`; the reference product's own camera, its start shift found from its own finds without a mark, its picture as wide as ours and 1.25 times as wide; and the rows of the positions between looks, if they are delivered.
+
+**Order:** the strong path; the shift; then the product's run. Nothing is tuned, run again with other settings or left out once the game is open. A broken input stops the count until the lead has answered. A stage that ends in an error of the script is started again only after the reason is known, and the result says so.
+
 ## 2026-12-27 — Result, third of three games: the plain product fails its gate on Fairport 05.28, with and without the fixed order; so the fixed order is not in the frozen build
 
 Rules 194d7efa and 0423ebb0. The build with the fixed order (8a6791eb) was counted after all three games' product files had been read or were being counted with the old one (7120a0eb). Every path chosen on the MacBook; counts at 7c775d64. Losses of 5 s or more, over 8 s, longest: times on which both references agree; on 05.28 the reader's place D13 (10 s or more) comes on top, in every row.
