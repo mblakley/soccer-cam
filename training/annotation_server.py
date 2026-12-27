@@ -2259,6 +2259,7 @@ app.mount(
 # Static file mount must come AFTER all API routes (catch-all).
 app.mount(
     "/static",
-    StaticFiles(directory=Path(__file__).parent / "static"),
+    # Older picture sets are links to a bigger drive.
+    StaticFiles(directory=Path(__file__).parent / "static", follow_symlink=True),
     name="static",
 )
