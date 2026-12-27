@@ -2,6 +2,45 @@
 
 Each experiment has: hypothesis, method, result, conclusion. Failures are as valuable as successes.
 
+## 2026-12-26 — Result, first part: the times out of the picture on Fairport 05.30 judged by places a person set (118 of 202 pictures, 12 of 20 moments)
+
+By the rule of 18557694, committed before the answers were opened. MacBook, counts at 0b2c4e8 (`-fill` 322a621), scoring at bbdcc63d. 100 pictures have a place, 14 are "not visible", 4 have play stopped. One answer was set aside after the file was opened: the first picture of moment 1 has a ball 2,415 px wide, a slip of the hand; it is taken as not answered. Eight moments have no answer yet and two too few, so the counts can only grow. The pictures were chosen where one of four ways was thought to be lost: a loss outside the list is not seen.
+
+| way | confirmed 5 s | over 8 s | longest, pictures in a row | refuted or shorter | not yet answered | stand-in, same moments: times, over 8 s, longest |
+|---|---|---|---|---|---|---|
+| `b-hare1s-prev-keepc` | 4 | 1 | 11 (10 s or more) | 6 | 10 | 11, 3, 23.1 s |
+| `b-hare3s-prev-keepc-2nd-twice` | 2 | 0 | 7 (6 s or more) | 8 | 10 | 10, 3, 12.2 s |
+| `b-hare2s-prev-2nd` | 2 | 0 | 8 (7 s or more) | 8 | 10 | 9, 5, 16.2 s |
+| `b-hare1s-prev-fill` | 2 | 1 | 14 (13 s or more) | 8 | 10 | 10, 6, 23.1 s |
+| `b` | 1 | 0 | 6 (5 s or more) | 9 | 10 | 5, 2, 23.1 s |
+| the strong path itself | 4 | 1 | 10 (9 s or more) | 6 | 10 | - |
+
+The stand-in's labels against the person, the times of the first five ways:
+
+| way | both agree: confirmed, refuted, open | disputed: confirmed, refuted, open |
+|---|---|---|
+| `b-hare1s-prev-keepc` | 2, 0, 1 | 1, 2, 5 |
+| `b-hare3s-prev-keepc-2nd-twice` | 1, 0, 3 | 0, 2, 4 |
+| `b-hare2s-prev-2nd` | 1, 0, 2 | 1, 2, 3 |
+| `b-hare1s-prev-fill` | 0, 0, 0 | 2, 3, 5 |
+| `b` | 0, 0, 2 | 0, 2, 1 |
+| together (ways share moments) | 4, 0, 8 | 4, 11, 18 |
+
+1. `b-hare1s-prev-keepc` has 4 confirmed moments with 10 of 20 still open, one of them over 8 s. It is at the limit of 4 already, and over the limit of none above 8 s.
+2. "Both agree" was right each time it could be judged; "disputed" was wrong in 11 of 15. Neither is the ball: one of the 4 confirmed moments of `b-hare1s-prev-keepc` (moment 1) is not among its times by the stand-in, because the strong path was off the ball there too. In 4 of the 10 judged moments the strong path's own camera had lost the ball for 5 s or more.
+3. `b-hare1s-prev-fill` had no "both agree" time on this game and has 2 confirmed ones, one of them the longest of all. Its count by the stand-in was too kind.
+
+Diagnosis, no mark of the goal. These pictures are harder than the marks in play and are not pooled with them. Distance of the path from the place, in widths of the ball:
+
+| way | in the picture | within 1 | 1 to 3 | 3 to 10 | over 10 | no position |
+|---|---|---|---|---|---|---|
+| `b-hare1s-prev-keepc` | 53 of 100 | 11 | 4 | 1 | 38 | 46 |
+| `b-hare3s-prev-keepc-2nd-twice` | 72 of 100 | 14 | 1 | 2 | 31 | 52 |
+| `b-hare2s-prev-2nd` | 75 of 100 | 13 | 1 | 1 | 17 | 68 |
+| `b-hare1s-prev-fill` | 57 of 100 | 14 | 4 | 4 | 76 | 2 |
+| `b` | 87 of 100 | 17 | 10 | 7 | 43 | 23 |
+| the strong path | 69 of 100 | 18 | 9 | 11 | 54 | 8 |
+
 ## 2026-12-26 — Planned: the times out of the picture judged by places a person set. Written before the file with the answers was opened
 
 A person was shown one picture a second through the moments of `stretches-1` and set the ball's place. 119 of the 202 pictures of Fairport 05.30 are answered: 90 with the ball seen, 11 with the ball hidden behind someone and its place given, 14 not visible, 4 with play stopped. The rest and Lakefront come later; the same table is made again then.
