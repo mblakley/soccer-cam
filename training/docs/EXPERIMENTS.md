@@ -2,6 +2,22 @@
 
 Each experiment has: hypothesis, method, result, conclusion. Failures are as valuable as successes.
 
+## 2026-12-27 — Result: the product's Hare step loses the ball far longer on Lakefront than the research run, because it searches the players only once over the whole picture
+
+The product at 9f91c396, way `b-hare2s-prev`, whole Lakefront, run on the 4070; read on the MacBook at b83572bd beside live `b-hare2s-prev`. Its rule asked for marks in the picture and marks right within 10 of the live run. 504 marks. Agreed times: 5 s or more, over 8 s, the longest, as before Mark's clarification; its one stop on Lakefront (L1) takes one time from the live run and none from the others.
+
+| path | in the picture | right | within 3 widths | both references agree | disputed | looks over 60 px from the live path |
+|---|---|---|---|---|---|---|
+| live `b-hare2s-prev` | 492 (97.6%) | 457 | 369 | 3, 1, 9.6 s | 6, 4, 19.3 s | - |
+| **the product's own path and camera** | **489 (97.0%)** | **460** | 374 | **8, 5, 20.9 s** | 8, 5, 20.9 s | 1,065 of 10,125 |
+| the product's finds, chosen here with the saved players | 491 (97.4%) | 457 | 371 | 3, 0, 8.0 s | 6, 4, 19.3 s | 328 of 10,125 |
+| the product's finds and its own players, chosen here | 489 (97.0%) | 460 | 374 | 8, 5, 20.9 s | 8, 5, 20.9 s | as the product's own |
+
+1. **It passes its rule at the marks and is still much worse in long losses.** The marks alone do not see it. The product's agreed times: 11464 (7.2 s), 15272 (10.0), 18160 (6.8), 25920 (11.6), 58744 (6.4), 66224 (10.8), 77248 (13.6), 90144 (20.9).
+2. **The players are the cause.** With the product's own players and all its looks our chooser gives the product's path at every one of 11,660 looks, so the chooser and its settings are the same. With the saved players the long losses are those of the live run again. The finds account for the 328 looks that remain, and for no time over 8 s.
+3. *How the players differ:* the product's Hare step searches the whole picture once (`person_tiles` false, in the product's code). The saved players come from a search that adds four tiles across the far side. A look has 12.6 players against 46.1; in the far part (feet above y 700) 4.2 against 23.8.
+4. *What the tiled search costs:* 0.85 s a search was timed on release 0.6.1, which searches in tiles (five passes). At every 4th look that is 0.80 h a game. One pass of the five, 0.16 h, is in the timed hours already if they were timed with this step, so about 0.64 h come on top. The split into fifths is reckoned, not timed.
+
 ## 2026-12-27 — Planned: the confirming choice judged once more, on the completed count. Written before it was judged
 
 The verdict on `b-hare2s-prev-wary-field` (f215263a) was given before the disputed times were settled. Its rule speaks of "a counted time over 8 s", and some of these are counted now. By the lead's word (12:36 PM) it is judged once on the completed count, and that is final.
