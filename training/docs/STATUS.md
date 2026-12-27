@@ -1,5 +1,11 @@
 # Current Status
 
+## 2026-12-27 — The ball model can read only the tiles a small model points at (off by default)
+
+With `ball_detect`'s `hare_model_path` set to a folder holding `hare.onnx`, `manifest.json` and `scorer.json`, a small model searches the whole field at every 8th frame, its finds are scored again over the whole recording, and the ball model reads only the tiles of the best of them and of its own best find of the look before. The recording is read twice. `hare_way` is `b-hare2s-prev` (the two best finds) or `b-hare1s-prev-fill` (the best one, and a second track from the small model's own finds where the first has no place). The clip framer chooses the path, doubting far balls only beside the field unless set otherwise.
+
+Not done: a run of this program against the research run it was built from, and a timing on a PC without an NVIDIA card. The one-window search between looks is not part of it. The model files are not in the repository.
+
 ## 2026-12-26 — The tray shows whether the camera's recording is paused
 
 - **Pause Recording** in the tray menu works again: every click ended in "Cannot run the event loop while another

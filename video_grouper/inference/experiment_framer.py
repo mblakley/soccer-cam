@@ -1048,6 +1048,7 @@ def plan_clip(
     near_canvas: NearCanvas | None = None,
     recover_camera_track: bool = False,
     reference_projection: bool = True,
+    put_in: dict[int, tuple[float, float]] | None = None,
 ):
     """Plan a camera path for global frames ``[g_start, g_end)``.
 
@@ -1059,7 +1060,8 @@ def plan_clip(
     The caller resolves the field and ball dimensions from recording metadata before planning.
     Set reference_projection to the renderer's projection mode for the planned output.
     ``camera_model``: a :class:`~video_grouper.inference.camera_model.CameraModel` with the
-    game's pose, needed when ``path_cfg.zoom_size_source == "camera_model"``."""
+    game's pose, needed when ``path_cfg.zoom_size_source == "camera_model"``.
+    ``put_in``: ``{frame: (x, y)}`` places for the ball once its track is chosen, as good as finds for the camera."""
     if path_cfg.zoom_size_source not in ("flat", "camera_model"):
         raise ValueError(f"unknown zoom_size_source {path_cfg.zoom_size_source!r}")
     if path_cfg.zoom_size_source == "camera_model" and camera_model is None:
@@ -1211,6 +1213,11 @@ def plan_clip(
             polygon=polygon,
             geometry=geometry,
         )
+    if put_in:
+        ball_xy, conf = np.array(ball_xy, float), np.array(conf, float)
+        for i, frame in enumerate(frames[span]):
+            if int(frame) in put_in:
+                ball_xy[i], conf[i] = put_in[int(frame)], 1.0
     # the arc stands where the recovery left the straight fill as it was
     lifted &= np.all(ball_xy == straight, axis=1)
     ball_est = np.where(lifted[:, None], arc_xy, ball_xy)

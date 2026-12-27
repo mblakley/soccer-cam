@@ -8,6 +8,7 @@ import pytest
 
 from video_grouper.inference import hare_pointer, hare_search
 from video_grouper.inference.hare_scorer import edge_px, rescore
+from video_grouper.pipeline.steps.clip_framer import empty_places
 
 SQUARE = np.array([[0, 0], [2000, 0], [2000, 1000], [0, 1000]], np.float32)
 ORIGINS = [(0, 0), (496, 0), (992, 0)]
@@ -113,10 +114,12 @@ def test_two_readings_give_the_finds_and_players_of_every_look():
         return [(1, 2, 3, 4)]
 
     found = hare_pointer.run(
-        _video(40), search, persons, detector, WEIGHTS, 20.0, "b-hare1s-prev"
+        _video(40), search, persons, detector, WEIGHTS, 20.0, "b-hare1s-prev-fill"
     )
     assert sorted(found["frames"]) == [0, 8, 16, 24, 32]
     assert found["people"].keys() == found["frames"].keys()
+    assert found["alone"].keys() == found["frames"].keys()
+    assert found["alone"][8] == [[100.0, 100.0, 0.9]]
     # the players at every 4th look, the latest counting at the looks between
     assert searched == [0, 32]
     assert found["people"][24] == [[1.0, 2.0, 3.0, 4.0]]
@@ -153,3 +156,21 @@ def test_read_manifest_refuses_a_changed_model(tmp_path):
     (tmp_path / "hare.onnx").write_bytes(b"other")
     with pytest.raises(ValueError, match="does not match"):
         hare_search.read_manifest(tmp_path)
+
+
+def test_a_fill_way_stands_in_only_where_the_track_has_no_place():
+    looks = list(range(0, 320, 8))
+    finds = {str(t): [[100.0, 100.0, 0.9]] for t in looks}
+    other = {str(t): [[900.0, 500.0, 0.9]] for t in looks}
+    # no place in the first track from look 80 to 160, longer than a bridged hole
+    track = {
+        "frames": looks,
+        "ball_xy": [None if 80 <= t <= 160 else [100.0, 100.0] for t in looks],
+    }
+    alone = {"frames": looks, "ball_xy": [[900.0, 500.0] for _ in looks]}
+    places = empty_places(track, finds, alone, other, 0, 20.0)
+    assert sorted(places) == list(range(80, 168, 8))
+    assert places[80] == (900.0, 500.0)
+    # a short hole is bridged by the track itself
+    track["ball_xy"] = [None if t == 80 else [100.0, 100.0] for t in looks]
+    assert empty_places(track, finds, alone, other, 0, 20.0) == {}

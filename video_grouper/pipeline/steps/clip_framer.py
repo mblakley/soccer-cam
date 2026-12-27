@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+from functools import partial
 from hashlib import sha256
 from itertools import pairwise
 from pathlib import Path
@@ -205,6 +206,46 @@ def _read_context(art: dict, field: dict, settings: ClipFramerSettings, obs: dic
     return cached | {"frames": frames, "times": times}, context["near"], digest
 
 
+# A hole of the track no longer than this is bridged by a straight line between its finds.
+FILL_BRIDGE_S = 1.0
+
+
+def _bridged(track: dict, finds: dict, offset: int, length: int, fps: float):
+    """``(length, 2)``: the places of ``track`` that are on a find, and the straight lines over short holes."""
+    seen = []
+    for frame, xy in zip(track["frames"], track["ball_xy"], strict=True):
+        if xy is None:
+            continue
+        rows = finds[str(int(frame) - offset)]
+        # the framer moves a find a little when it smooths; a bridged look has none near it
+        if any(np.hypot(r[0] - xy[0], r[1] - xy[1]) <= 30 for r in rows):
+            seen.append((int(frame), np.asarray(xy, float)))
+    path = np.full((length, 2), np.nan)
+    limit = round(FILL_BRIDGE_S * fps)
+    for i, (t, xy) in enumerate(seen):
+        path[t] = xy
+        if i and t - seen[i - 1][0] <= limit:
+            s, before = seen[i - 1]
+            share = np.linspace(0, 1, t - s + 1)[:, None]
+            path[s : t + 1] = (1 - share) * before + share * xy
+    return path
+
+
+def empty_places(
+    track: dict, finds: dict, other: dict, other_finds: dict, offset: int, fps: float
+) -> dict[int, tuple[float, float]]:
+    """Where the ``other`` track is at the looks at which ``track`` has no place."""
+    looks = [int(frame) for frame in track["frames"]]
+    length = max(looks) + 1
+    mine = _bridged(track, finds, offset, length, fps)
+    theirs = _bridged(other, other_finds, offset, length, fps)
+    return {
+        t: (float(theirs[t][0]), float(theirs[t][1]))
+        for t in looks
+        if np.isnan(mine[t][0]) and not np.isnan(theirs[t][0])
+    }
+
+
 def solve_clip_framer(
     art: dict, field_path: str, trajectory_path: Path, settings: ClipFramerSettings
 ) -> Path:
@@ -258,11 +299,11 @@ def solve_clip_framer(
         }
     )
     offset = settings.select_framer_global_offset
-    commands, diagnostics, track = plan_clip(
-        obs,
-        near,
-        start + offset,
-        end + offset,
+    plan = partial(
+        plan_clip,
+        near=near,
+        g_start=start + offset,
+        g_end=end + offset,
         hybrid=bool(near),
         track_cfg=track_cfg,
         path_cfg=path_cfg,
@@ -271,6 +312,16 @@ def solve_clip_framer(
         recover_camera_track=not reference,
         reference_projection=reference,
     )
+    commands, diagnostics, track = plan(obs)
+    # The Hare pointer's "-fill" way: where the chosen track has no place, the track chosen from the small
+    # model's own finds stands in, and the camera is planned from both.
+    if alone := art.get("hare_alone_frames"):
+        alone_obs = _observations(art | {"frames": alone}, field, settings)[0]
+        other = plan(alone_obs)[2]
+        places = empty_places(track, art["frames"], other, alone, offset, fps)
+        if places:
+            commands, diagnostics, track = plan(obs, put_in=places)
+        diagnostics["filled_looks"] = len(places)
     if len(commands) != end - start:
         raise ValueError(
             "clip framer: solver did not cover the requested camera window"

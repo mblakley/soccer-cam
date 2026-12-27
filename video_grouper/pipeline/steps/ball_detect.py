@@ -125,7 +125,7 @@ class BallDetectStepConfig(BaseModel):
     # framer then chooses the path, doubting far balls only beside the field
     # unless select_framer_doubt_far_balls says otherwise.
     hare_model_path: str | None = None
-    hare_way: Literal["b-hare1s-prev", "b-hare2s-prev"] = "b-hare2s-prev"
+    hare_way: Literal["b-hare2s-prev", "b-hare1s-prev-fill"] = "b-hare2s-prev"
     # Some archived acquisitions used only the full-frame person pass.
     person_tiles: bool = True
     observation_profile: Literal["production", "legacy_reference"] = "production"
@@ -777,6 +777,10 @@ def _run_hare_pointer(
             model_info["execution"] = status
         if on_status is not None:
             on_status(status)
+    if "alone" in found:
+        artifact["hare_alone_frames"] = {
+            str(t): rows for t, rows in found["alone"].items()
+        }
     with open(video_path, "rb") as video:
         video_sha256 = file_digest(video, "sha256").hexdigest()
     artifact["input_binding"] = {

@@ -23,7 +23,9 @@ PLAYERS_EVERY = 4  # looks between searches for players
 PREVIOUS_FLOOR = 0.2  # a weaker find of the look before points at nothing
 TOP = 12  # finds a look hands to the framer
 #: a way's name -> how many of the Hare's best finds point at tiles
-WAYS = {"b-hare1s-prev": 1, "b-hare2s-prev": 2}
+WAYS = {"b-hare2s-prev": 2, "b-hare1s-prev-fill": 1}
+#: ways whose framer also chooses a track from the Hare's own finds, to stand in where the other has none
+FILL_WAYS = ("b-hare1s-prev-fill",)
 
 #: ``frames(wanted)`` yields ``(index, bgr)`` of the frames ``wanted(index)`` accepts, in order from the start
 Frames = Callable[[Callable[[int], bool]], Iterator[tuple[int, np.ndarray]]]
@@ -110,10 +112,14 @@ def run(
     fps: float,
     way: str,
 ) -> dict:
-    """``{"frames": finds by look, "people": boxes by look, "tiles_a_look": mean}``."""
+    """``{"frames": finds by look, "people": boxes by look, "tiles_a_look": mean}``; a way of ``FILL_WAYS`` also
+    gives ``"alone"``, the Hare's best ``TOP`` finds by its own score at every look."""
     hare, people, looks = search_and_players(frames, search, persons)
     if not looks:
         raise ValueError("hare: the recording has no frames")
     scored = rescore(hare, search.polygon, weights, fps)
     finds, tiles_a_look = detect_tiles(frames, detector, scored, WAYS[way])
-    return {"frames": finds, "people": people, "tiles_a_look": tiles_a_look}
+    out = {"frames": finds, "people": people, "tiles_a_look": tiles_a_look}
+    if way in FILL_WAYS:
+        out["alone"] = {t: best(rows, TOP) for t, rows in hare.items()}
+    return out
