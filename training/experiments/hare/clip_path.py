@@ -22,6 +22,7 @@ Usage: python -m training.experiments.hare.clip_path --case CASE.json --frame-ma
 import argparse
 import contextlib
 import json
+import math
 import time
 from pathlib import Path
 
@@ -791,9 +792,10 @@ def exits(frames, times, on, xy, polygon) -> list[dict]:
 
 
 @contextlib.contextmanager
-def holding():
+def holding(near_back=False):
     """The camera is held where the ball left the field (``exits``). Only what the camera is given changes, after the path is chosen.
-    Gives the holds, in frames."""
+    ``near_back``: a hold is kept only where the ball is found again, three looks in a row, at most EXIT_PX from the place held; it is a
+    sign that the ball really was out, and it needs the recording's later looks. Gives the holds, in frames."""
     from video_grouper.inference import continuity_recovery  # noqa: PLC0415
 
     was, done = continuity_recovery.recover_track, []
@@ -801,7 +803,10 @@ def holding():
     def put_in(frames, times, active, positions, confidence, **options):
         xy, sure, events = was(frames, times, active, positions, confidence, **options)
         xy, sure = np.array(xy, float), np.array(sure, float)
-        for h in exits(frames, times, np.asarray(confidence) >= 1.0, positions, options["polygon"]):  # fmt: skip
+        holds = exits(frames, times, np.asarray(confidence) >= 1.0, positions, options["polygon"])  # fmt: skip
+        if near_back:
+            holds = [h for h in holds if h["back"] is not None and math.dist(h["place"], positions[h["back"]]) <= EXIT_PX]  # fmt: skip
+        for h in holds:
             xy[h["held"]] = h["place"]
             if h["ahead"]:
                 xy[h["ahead"]] = positions[h["back"]]
@@ -991,7 +996,7 @@ def main(argv=None):
         help="folders of two chosen paths, the first chosen with this call: its looks without a position get the other's, and the "
         "camera is planned from both",
     )
-    ap.add_argument("--aim", choices=("line", "mid", "exit"), help="with --of: only the camera is planned anew, with this place to look at where the path has none (aiming), or held where the ball left the field (holding)")  # fmt: skip
+    ap.add_argument("--aim", choices=("line", "mid", "exit", "exit-back"), help="with --of: only the camera is planned anew, with this place to look at where the path has none (aiming), or held where the ball left the field, with exit-back only where it also comes back (holding)")  # fmt: skip
     ap.add_argument("--of", type=Path, metavar="SAME", help="folder of the finished path, chosen with this call; it stays as it is")  # fmt: skip
     ap.add_argument("--wary", type=Path, nargs="+", metavar="FILE", help="the Hare's finds: a weak find is taken up only if it is confirmed (unconfirmed)")  # fmt: skip
     ap.add_argument("--wary-field", action="store_true", help="with --wary: a find outside the outline under CLEAR must be confirmed wherever it stands")  # fmt: skip
@@ -1267,17 +1272,18 @@ def main(argv=None):
         if (done["source_sha256"], done["every"]) != (clip["source_sha256"], a.every):
             raise SystemExit(f"refused: {a.of} is of another video or step")
         base = base["final"]
-        aim = holding() if a.aim == "exit" else aiming(a.aim, people, clip["size"], base)  # fmt: skip
+        held = a.aim in ("exit", "exit-back")
+        aim = holding(a.aim == "exit-back") if held else aiming(a.aim, people, clip["size"], base)  # fmt: skip
         with aim as given, wary(told, about) if a.wary else contextlib.nullcontext({}) as doubted:  # fmt: skip
             path = chosen()
         if doubted.get("taken off") != (done.get("wary") or {}).get("taken off"):
             raise SystemExit(f"refused: chosen again, other finds are taken off than for {a.of}")  # fmt: skip
-        kept = [t for h in given for t in h["held"] + h["ahead"]] if a.aim == "exit" else []  # fmt: skip
+        kept = [t for h in given for t in h["held"] + h["ahead"]] if held else []  # fmt: skip
         found = {t: p for t, p in base.items() if p[2] == "chosen" and int(t) not in set(kept)}  # fmt: skip
         if found != {t: path.get(t) for t in found}:
             raise SystemExit(f"refused: chosen again, the path of {a.of} is another")  # fmt: skip
         aimed = {"how": a.aim, "looks": len(given), "of": a.of.name}
-        if a.aim == "exit":
+        if held:
             aimed |= {"looks": len(kept), "holds": given}
         else:
             aimed["held before"] = sum(str(t) in base for t in given)

@@ -1226,8 +1226,9 @@ def test_holding_moves_the_camera_and_not_the_ball(tmp_path, mock_file_system, m
     args = ["--game-dir", tmp_path, "--field", field, "--players", rows, "--finds", rows, "--every", 8, "--crowd", "beside", "--framing", "wide45"]  # fmt: skip
     clip_path.main([str(a) for a in [*args, "--out", tmp_path / "now"]])
     clip_path.main([str(a) for a in [*args, "--aim", "exit", "--of", tmp_path / "now", "--out", tmp_path / "hold"]])  # fmt: skip
+    clip_path.main([str(a) for a in [*args, "--aim", "exit-back", "--of", tmp_path / "now", "--out", tmp_path / "back"]])  # fmt: skip
     path, middle = {}, {}
-    for n in ("now", "hold"):
+    for n in ("now", "hold", "back"):
         path[n] = json.loads((tmp_path / n / "hare-track-evidence.json").read_text())["final"]  # fmt: skip
         frames = json.loads((tmp_path / n / "clip-framer-camera-path.json").read_text())["frames"]  # fmt: skip
         middle[n] = np.array(frames)[:, 0]
@@ -1240,4 +1241,25 @@ def test_holding_moves_the_camera_and_not_the_ball(tmp_path, mock_file_system, m
     # in pixels of a picture 7680 wide for 180 degrees: within 10 degrees of the place all the time
     assert np.abs(middle["hold"][420:660] - place).max() < 430
     assert np.abs(middle["now"][420:660] - place).max() > np.abs(middle["hold"][420:660] - place).max()  # fmt: skip
+    # it comes back at the place it left at, so the hold is kept
+    again = json.loads((tmp_path / "back" / "cpu-receipt.json").read_text())["aimed"]
+    assert again == {**aimed, "how": "exit-back"} and path["back"] == path["now"]
+    assert (middle["back"] == middle["hold"]).all()
     assert continuity_recovery.recover_track.__name__ == "recover_track"  # put back
+
+
+def test_a_hold_is_kept_only_where_the_ball_comes_back(monkeypatch):
+    from video_grouper.inference import continuity_recovery
+
+    monkeypatch.setattr(continuity_recovery, "recover_track", lambda f, t, a, xy, sure, **o: (xy, sure, []))  # fmt: skip
+    frames = np.arange(60) * 8
+    for back, near_back, kept in ((250, False, 1), (250, True, 1), (251, False, 1), (251, True, 0), (None, False, 1), (None, True, 0)):  # fmt: skip
+        xy, sure = np.tile([100.0, 1000.0], (60, 1)), np.ones(60)
+        sure[10 : 60 if back is None else 20] = 0.0
+        xy[20:] = [back or 100.0, 1000.0]
+        with clip_path.holding(near_back) as given:
+            got, how_sure, _ = continuity_recovery.recover_track(frames, frames / 20, None, xy, sure, polygon=SQUARE)  # fmt: skip
+        assert len(given) == kept
+        assert (how_sure[10:20] == clip_path.HELD_SURE).all() == bool(kept)
+        if not kept:
+            assert (got == xy).all() and (how_sure == sure).all()

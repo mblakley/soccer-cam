@@ -2,6 +2,14 @@
 
 Each experiment has: hypothesis, method, result, conclusion. Failures are as valuable as successes.
 
+## 2026-12-27 — Rule: a hold is kept only where the ball comes back (`--aim exit-back`)
+
+**A late way, chosen after the failure of the hold below had been read; all three games are development evidence for it.** It is the failed rule with one condition more and no new number: a hold is kept only if the ball is next found, three looks in a row, at most 150 px from the place held. Coming back there is the sign that the ball had been out. It needs the looks after the hold, so it is for a recording that is chosen as a whole, not for a live picture.
+
+The condition was found and first counted on another MacBook, on the same saved files, after the baseline and the failed rule had come out there as here. By that count all four conditions of the rule hold: against live `b-hare2s-prev` with the confirming choice, losses of 5 s or more, over 8 s, longest: Fairport 05.30 2, 0, 7.5 s and Lakefront 2, 0, 8.0 s unchanged, Fairport 05.28 from 2, 1, 10.0 s or more to 1, 0, 8.0 s; in the picture 270, 493 and 90, none lost and none won; held for at most 2.5% of the halves.
+
+**To be confirmed here:** one run on the three games with the line written anew must give exactly those rows.
+
 ## 2026-12-27 — Rule, before the count: our camera beside one driven by the reference model's finds
 
 **Question.** Where does our camera differ from one that follows the reference model's ball, and which of the two has the ball? Three whole games, MacBook. Written before any path was chosen from the reference's finds in this work.
