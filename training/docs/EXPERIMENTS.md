@@ -2,6 +2,34 @@
 
 Each experiment has: hypothesis, method, result, conclusion. Failures are as valuable as successes.
 
+## 2026-12-26 — Result: a find in doubt must be confirmed: `-wary-field-kept` is better by the rule on both games, `-wary` and `-wary-kept` are not, by one mark
+
+By the rules of 19cff054, 731f5b43 and 9f3c8378. MacBook, one count of all rows at f11f9e4 (code a6c0082a). **All three were designed after the times out of the picture on these two games had been read, and the 0.5 and the outline of the third were read from their marks: these games cannot confirm them. Fairport 05.28 and the unseen game are the test.** Late rows. "Times" are times of 5 s or more out of the picture: how many, over 8 s, the longest.
+
+| way | Fairport 05.30: in the picture | both references agree | disputed | Lakefront: in the picture | both references agree | disputed | hours |
+|---|---|---|---|---|---|---|---|
+| `b-hare1s-prev-keepc` | 268 of 280 | 3, 1, 9.3 s | 8, 2, 23.1 s | 498 of 504 | 4, 2, 17.6 s | 6, 4, 19.3 s | 7.897 / 8.103 |
+| `-wary` | 270 | 1, 1, 9.3 s | 7, 2, 22.7 s | 495 | 4, 2, 17.6 s | 6, 4, 19.3 s | 7.940 / 8.138 |
+| `-wary-kept` | 270 | 2, 1, 9.3 s | 7, 2, 19.9 s | 495 | 4, 2, 17.6 s | 6, 4, 19.3 s | 7.977 / 8.157 |
+| `-wary-field-kept` | 267 | 1, 1, 9.3 s | 6, 2, 20.3 s | 496 | 2, 2, 17.6 s | 7, 4, 19.7 s | 7.998 / 8.167 |
+
+**Verdict.** `-wary-field-kept` has fewer agreed times on both games (1 against 3, 2 against 4) and loses 1 and 2 marks in the picture: better. `-wary` and `-wary-kept` have as many agreed times as before on Lakefront, with as many over 8 s, and lose 3 marks there: not better. The goal, at most 4 times and none over 8 s, is met by none; one agreed time over 8 s stays on Fairport 05.30 and two on Lakefront. All are over 8 hours on Lakefront, as the way itself.
+
+By a person's places on Fairport 05.30, first part (10 of 20 moments still open):
+
+| way | confirmed 5 s | over 8 s | longest | in the picture, of 100 places |
+|---|---|---|---|---|
+| `b-hare1s-prev-keepc` | 4 | 1 | 10 s or more | 53 |
+| `-wary` | 2 | 0 | 8 s or more | 76 |
+| `-wary-kept` | 2 | 1 | 9 s or more | 77 |
+| `-wary-field-kept` | 2 | 0 | 8 s or more | 77 |
+
+1. Paired with the way itself, Fairport 05.30 and Lakefront. In the picture: `-wary` +2 (0 to +5.0), -3 (-13.9 to +2.8); `-wary-kept` +2 (-2.5 to +5.9), -3 (-13.9 to +2.8); `-wary-field-kept` -1 (-8.3 to +3.8), -2 (-8.7 to +3.0). Right (224 and 458): +1, +1; +3, +1; -1 (-9.1 to +5.6), -7 (-24.7 to +4.0).
+2. What was feared: marks in play outside the outline (59 and 99) that were in the picture and are not after: `-wary` and `-wary-kept` 0 and 4, `-wary-field-kept` 0 and 3. The 4 are one passage of about 1 s, the 3 another. In all, `-wary-field-kept` loses 3 marks inside the outline on Fairport 05.30.
+3. The agreed times that stay out have as few or as many looks without a place as before: none of them has only become a time without a path. `-wary-kept` has a new one on Fairport 05.30 (63392, 7.3 s) where there was a disputed one. Some disputed ones have: `-wary-field-kept` has no position at 30 of 62 looks of the longest on Fairport 05.30 (16 before), and a new disputed time on Lakefront (76512, 7.6 s, no position in all of it).
+4. Within 3 widths (near of 70 and 98, far of 210 and 406): `-wary` 189 and 369 (62, 127; 87, 282), `-wary-kept` 191 and 370 (62, 129; 87, 283), `-wary-field-kept` 190 and 365 (62, 128; 88, 277), the way itself 187 and 368 (62, 125; 86, 282). Right player: 34 of 38 near for all, far 47, 47, 46 and 47 of 73; Lakefront near 64, 64, 64 and 63 of 66, far 94, 94, 93 and 94 of 127. Longest run of marks out: 2 (1.4 s) for all; Lakefront 4 (1.2 s), 4 (1.2 s), 3 (0.4 s) and 2 (0.4 s).
+5. Chosen again 12 to 23 times, 37 to 65 s. Finds taken off, Fairport 05.30 and Lakefront: `-wary` 560 and 256, `-wary-kept` 567 and 203, `-wary-field-kept` 1,069 and 532; looks without a find 2,129 to 2,315, 2,312 and 2,496 on Fairport 05.30. Weak finds a linked step of over 280 px away that pass: 107 to 173 a game. The kept place of `-wary-field-kept` was confirmed 78 and 120 times, held back in its tile 723 and 1,019 times; that of `-wary-kept` confirmed 19 and 5 times, moved by a weak find in the tile 997 and 887 times (357 and 286 without the Hare).
+
 ## 2026-12-26 — Result: another place for the camera in the gaps brings marks into the picture, not fewer long times out of it (`-line`, `-mid`, `-noplayers-line`): none is better by the rule
 
 By the rules of b18b2b1d and fd113443. MacBook, counts at 84797a9 (Fairport 05.30, `-line` and `-mid`) and dc14252 (all others), table by bbdcc63d. The paths are those of `b-hare1s-prev-keepc`, or of `-noplayers`: only the camera differs. All are late rows, made after both games were read. "Times" are times of 5 s or more out of the picture: how many, over 8 s, the longest.
