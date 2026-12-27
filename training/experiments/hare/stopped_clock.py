@@ -11,7 +11,7 @@ which it is visible again near the field. "cannot tell" is no exception, and a t
     x, y                              where the ball is when it is visible again, in source px; may be empty
     read_by                           "person" or "reader": where a person has read a place, the reader's row of it is not used
 At each restart it also says, as no part of the count, whether the ball is in the picture at the first look at or after that frame, and at
-any look within 2 s: at its place from the file, else at the strong path's.
+any look within 2 s. The place from the file holds for the 2 s; without one it is not known.
 
 Usage: python -m training.experiments.hare.stopped_clock --game NAME game.json REFERENCE STRONG [--game ...]
            --way NAME LABEL FOLDER [--way ...] [--stops stops.csv] --out FILE
@@ -107,9 +107,7 @@ def recount(dark: dict[int, bool], play, places: list[dict], step: int, fps: flo
     return {"old": old, "new": new, "old count": tally(old), "new count": tally(new), "agreed times nobody has read": unread}  # fmt: skip
 
 
-def restarts(
-    places: list[dict], looks, fps: float, strong: dict, seen_at
-) -> list[dict]:
+def restarts(places: list[dict], looks, fps: float, seen_at) -> list[dict]:
     """For every stop whether the ball is in the picture when it is visible again. ``seen_at(look, xy)`` says whether a place is."""
     out = []
     for p in places:
@@ -117,12 +115,8 @@ def restarts(
             continue
         again = p["stop"][1]
         near = [t for t in looks if again <= t <= again + RESTART_S * fps]
-        # a place from the file holds for the first of them only; the ball moves on
-        where = {t: strong[t] for t in near if t in strong}
-        if near and p["at"]:
-            where[near[0]] = p["at"]
-        seen = {t: bool(seen_at(t, xy)) for t, xy in where.items()}
-        out.append({"place": p["place"], "visible again": again, "at once": seen.get(near[0]) if near else None,
+        seen = {t: bool(seen_at(t, p["at"])) for t in near} if p["at"] else {}
+        out.append({"place": p["place"], "visible again": again, "at once": seen[near[0]] if seen else None,
                     "within 2 s": any(seen.values()) if seen else None})  # fmt: skip
     return out
 
@@ -170,7 +164,7 @@ def main(argv=None):
             view, camera = RenderedView(path["polygon"], *path["size"]), path["camera"]
             dark = {t: not v for t, v in shown(view, camera, here).items()}
             r = recount(dark, play, places, step, path["fps"], here, camera, segments, second)  # fmt: skip
-            r["restarts"] = restarts(places, looks, path["fps"], here, lambda t, xy, v=view, c=camera: shown(v, c, {t: xy})[t])  # fmt: skip
+            r["restarts"] = restarts(places, looks, path["fps"], lambda t, xy, v=view, c=camera: shown(v, c, {t: xy})[t])  # fmt: skip
             out[name]["ways"][label] = r
             back = "; ".join(f"{x['place']}: {answered(x['at once'])} / {answered(x['within 2 s'])}" for x in r["restarts"])  # fmt: skip
             old, new = r["old count"], r["new count"]

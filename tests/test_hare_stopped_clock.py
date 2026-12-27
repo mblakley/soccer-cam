@@ -100,15 +100,14 @@ def test_the_play_is_cut_at_every_stop():
 
 def test_whether_the_ball_is_in_the_picture_when_it_is_back(tmp_path):
     read = places(tmp_path, "g,A,0,99,yes,yes,10,50,7,8,reader", "g,B,200,300,yes,yes,210,250,,,reader",
-                  "g,C,400,500,no,no,,,,,reader", "g,D,600,700,yes,yes,610,3999,,,reader")  # fmt: skip
-    strong = {t: (float(t), 0.0) for t in range(0, 240, 8)} | {264: (264.0, 0.0)}
+                  "g,C,400,500,no,no,,,,,reader", "g,D,600,700,yes,yes,610,3999,1,2,reader")  # fmt: skip
     asked = []
 
     def seen_at(t, xy):
         asked.append((t, xy))
-        return xy[0] in (80.0, 264.0)
+        return t == 80
 
-    got = sc.restarts(read, range(0, 4000, 8), 20.0, strong, seen_at)
-    # the place from the file at the first look, the strong path's after it
-    assert (56, (7.0, 8.0)) in asked and (56, strong[56]) not in asked
-    assert [(x["place"], x["at once"], x["within 2 s"]) for x in got] == [("A", False, True), ("B", None, True), ("D", None, None)]  # fmt: skip
+    got = sc.restarts(read, range(0, 4000, 8), 20.0, seen_at)
+    # the place from the file at every look of the 2 s, and nothing asked where the file has none
+    assert asked == [(t, (7.0, 8.0)) for t in range(56, 91, 8)]
+    assert [(x["place"], x["at once"], x["within 2 s"]) for x in got] == [("A", False, True), ("B", None, None), ("D", None, None)]  # fmt: skip
