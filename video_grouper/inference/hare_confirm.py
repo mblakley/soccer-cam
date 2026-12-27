@@ -37,8 +37,10 @@ def widths_outside(places, polygon, size: tuple[int, int]) -> np.ndarray:
         bool,
     )
     field = build_field_geometry(np.asarray(polygon, float), image_size=size)
-    if not far.any() or not field.valid:
+    if not far.any():
         return out
+    if not field.valid:
+        raise ValueError("clip framer: no ball size for this field outline")
 
     def wide_at(points) -> np.ndarray:
         with np.errstate(all="ignore"):
