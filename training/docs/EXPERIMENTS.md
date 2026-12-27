@@ -2,6 +2,16 @@
 
 Each experiment has: hypothesis, method, result, conclusion. Failures are as valuable as successes.
 
+## 2026-12-27 — Planned: how the fixed product build is read against the live rows, on three games. Written before any run of it was counted
+
+The two rules are the lead's: the gate on the product's own path (experiment/hare-branches, entry of today on the players) and the one on the confirming choice (12:40 PM). What was left open is settled here.
+
+- **Where:** every path is chosen on the MacBook. The product's own chooser at cc09695d (`product_choose.py`, d6c511b6) works on the run's own finds, players and small-model finds, with the confirming choice off and on. The path chosen on the run's machine is only compared, look by look. Our own chooser goes over the same input as a check.
+- **The gate, off against live `b-hare2s-prev`, per game:** marks in the picture and marks right each within 10; no more agreed times over 8 s; at most one more agreed time of 5 s or more. *Agreed times are read on the clock as Mark clarified it* (the stops of f215263a); the count without stops stands beside it, and if the two give different verdicts the first line says so.
+- **The confirming choice, on against live `b-hare2s-prev-wary-field`, per game:** marks in the picture within 2 of 270 (Fairport 05.30), 493 (Lakefront) and 90 (Fairport 05.28), up or down; if it fails only by being better, the first line says so. *The same verdict at the counted long losses* means: over all counted times (agreed, Mark's and the reader's, judged at the same places) no more over 8 s than the live rows have, which is none on 05.30, one on Lakefront (L3) and one on 05.28 (D13).
+- A disputed time over 8 s of a product path at a place nobody has read is named. It is not counted and does not decide.
+- *No part of either rule:* marks right and within 3 widths, on against off, and the players a look.
+
 ## 2026-12-27 — Result: the product's Hare step loses the ball far longer on Lakefront than the research run, because it searches the players only once over the whole picture
 
 The product at 9f91c396, way `b-hare2s-prev`, whole Lakefront, run on the 4070; read on the MacBook at b83572bd beside live `b-hare2s-prev`. Its rule asked for marks in the picture and marks right within 10 of the live run. 504 marks. Agreed times: 5 s or more, over 8 s, the longest, as before Mark's clarification; its one stop on Lakefront (L1) takes one time from the live run and none from the others.
