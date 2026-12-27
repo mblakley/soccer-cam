@@ -1147,3 +1147,97 @@ def test_a_ball_behind_twelve_better_things_comes_back_when_they_are_dropped(tmp
     assert lists[0] == things  # the first path is that of the finder alone
     given = json.loads((tmp_path / "out" / "looks.json").read_text())["frames"]
     assert given["80"] == [[*ball[:2], 0.5 if keeps else 0.3]]
+
+
+SQUARE = [[0, 0], [4000, 0], [4000, 2000], [0, 2000]]
+
+
+def held(lost, places=None, on_again=(), n=300, frames=None, edge=100.0):
+    """The holds of a track with a look every 0.4 s that is on a find except at the looks ``lost`` = [first, end)."""
+    on = np.ones(n, bool)
+    on[lost[0] : lost[1]] = False
+    on[list(on_again)] = True
+    xy = np.tile([edge, 1000.0], (n, 1))
+    for k, at in (places or {}).items():
+        xy[k] = at
+    frames = np.arange(n) * 8 if frames is None else frames
+    return clip_path.exits(frames, frames / 20, on, xy, SQUARE)
+
+
+def test_the_camera_is_held_where_the_ball_left_the_field():
+    # the last find is look 9, the next is look 20: held to 1 s before it, then the place it comes back at
+    (h,) = held((10, 20))
+    assert (h["from"], h["place"], h["back"]) == (9, (100.0, 1000.0), 20)
+    assert h["held"] == list(range(10, 18)) and h["ahead"] == [18, 19]
+    # 150 px inside or outside the outline and no more; 2 s without a find and no less
+    assert held((10, 20), edge=150.0) and held((10, 20), edge=-150.0)
+    assert not held((10, 20), edge=151.0) and not held((10, 20), edge=-151.0)
+    assert held((10, 14)) and not held((10, 13))
+    # lone finds and pairs in between do not end it, three in a row do; no new hold begins before that
+    (h,) = held((10, 60), {25: (100.0, 900.0)}, on_again=(25, 40, 41, *range(50, 60)))
+    assert (h["place"], h["back"], h["held"][-1]) == ((100.0, 1000.0), 50, 47)
+    # but a find within 2 s is no gap, wherever the track goes on from there
+    assert not held((10, 16), {12: (2000.0, 1000.0)}, on_again=(12,))
+    # at most 60 s, and then nothing is said of where the ball comes back
+    (h,) = held((10, 200))
+    assert h["held"] == list(range(10, 160)) and h["ahead"] == [] and h["back"] == 200
+
+
+def test_no_hold_goes_over_half_time():
+    frames = np.arange(300) * 8
+    frames[30:] += 5000
+    (h,) = held((20, 40), frames=frames)
+    assert h["held"] == list(range(20, 30)) and (h["ahead"], h["back"]) == ([], None)
+    # a track that ends with the half does not hold where only one look is left
+    assert not held((29, 40), frames=frames)
+    # and at the end of the recording it stays to the last look
+    (h,) = held((290, 300))
+    assert h["held"] == list(range(290, 300)) and h["back"] is None
+
+
+def test_holding_moves_the_camera_and_not_the_ball(tmp_path, mock_file_system, monkeypatch):  # fmt: skip
+    """The ball rolls over the right end and comes back there 14 s later, while the players and a spare ball are at the other end."""
+    pytest.importorskip("scipy")
+    from tests.test_flight_arc import LENGTH, WIDTH, PanoramaCamera
+    from video_grouper.inference import continuity_recovery
+    from video_grouper.inference.world_geometry import _touchline_world_points
+
+    camera = PanoramaCamera()
+
+    def seen(x, y):
+        return [float(v) for v in camera.pixels(np.array([[x, y, 0.0]]))[0]]
+
+    ground = _touchline_world_points(LENGTH, WIDTH)
+    outline = camera.pixels(np.column_stack([ground, np.zeros(len(ground))]))
+    field = write(tmp_path / "field.json", {"polygon": outline.tolist()})
+    finds, people = {}, {}
+    for t in range(0, 1200, 8):
+        x = LENGTH - 20 + t / 20 if t <= 400 else LENGTH - (t - 680) / 40
+        finds[str(t)] = [] if 400 < t < 680 else [[*seen(x, 30), 0.8, 14.0]]
+        if t == 520:  # a lone find elsewhere
+            finds[str(t)] = [[*seen(30, 30), 0.35, 14.0]]
+        near = 25 if 400 < t < 680 else min(x, LENGTH - 10)
+        feet = [seen(near + dx, 30 + dy) for dx in (-9, -3, 3, 9) for dy in (-8, 0, 8)]
+        people[str(t)] = [[u - 20, v - 90, u + 20, v] for u, v in feet]
+    clip = {"size": (7680, 2160), "n": 1200, "fps": 20.0}
+    game = {"game_id": "g", "source_sha256": "g", **clip}
+    monkeypatch.setattr(clip_path, "read_game", lambda folder: (game, {"samples": []}))
+    rows = write(tmp_path / "finds.json", {"frames": finds, "people": people})
+    args = ["--game-dir", tmp_path, "--field", field, "--players", rows, "--finds", rows, "--every", 8, "--crowd", "beside", "--framing", "wide45"]  # fmt: skip
+    clip_path.main([str(a) for a in [*args, "--out", tmp_path / "now"]])
+    clip_path.main([str(a) for a in [*args, "--aim", "exit", "--of", tmp_path / "now", "--out", tmp_path / "hold"]])  # fmt: skip
+    path, middle = {}, {}
+    for n in ("now", "hold"):
+        path[n] = json.loads((tmp_path / n / "hare-track-evidence.json").read_text())["final"]  # fmt: skip
+        frames = json.loads((tmp_path / n / "clip-framer-camera-path.json").read_text())["frames"]  # fmt: skip
+        middle[n] = np.array(frames)[:, 0]
+    aimed = json.loads((tmp_path / "hold" / "cpu-receipt.json").read_text())["aimed"]
+    (h,) = aimed["holds"]
+    assert path["now"] == path["hold"] and aimed["how"] == "exit"
+    assert (h["from"], h["back"]) == (400, 680) and h["held"][0] == 408
+    assert aimed["looks"] == len(h["held"]) + len(h["ahead"]) == 34
+    place = h["place"][0]
+    # in pixels of a picture 7680 wide for 180 degrees: within 10 degrees of the place all the time
+    assert np.abs(middle["hold"][420:660] - place).max() < 430
+    assert np.abs(middle["now"][420:660] - place).max() > np.abs(middle["hold"][420:660] - place).max()  # fmt: skip
+    assert continuity_recovery.recover_track.__name__ == "recover_track"  # put back

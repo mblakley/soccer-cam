@@ -753,6 +753,72 @@ def aiming(how: str, people: dict, size, path: dict):
         continuity_recovery.recover_track = was
 
 
+# where the ball left the field: the last find is at most EXIT_PX from the outline and none follows for GONE_S; the camera stays there until
+# LEAD_S before the next ON_AGAIN looks in a row on a find, at most HOLD_S, as sure as the framer is of the holds it makes itself
+EXIT_PX, GONE_S, ON_AGAIN, LEAD_S, HOLD_S, HELD_SURE = 150.0, 2.0, 3, 1.0, 60.0, 0.35
+
+
+def exits(frames, times, on, xy, polygon) -> list[dict]:
+    """The holds of a track. ``on``: whether each look is on a find, ``xy`` its place. Each has the look it holds at (``from``), its
+    ``place``, the looks held (``held``), those that already have the place the ball comes back at (``ahead``), and ``back``, the first of
+    the looks on a find that end it, or None. No hold goes over a break in the looks. All looks are positions in ``frames``."""
+    import cv2  # noqa: PLC0415
+
+    frames, times = np.asarray(frames), np.asarray(times, float)
+    on, outline = np.asarray(on, bool), np.asarray(polygon, np.float32)
+    step, out = min(np.diff(frames), default=0), []
+    for part in np.split(np.arange(len(frames)), np.flatnonzero(np.diff(frames) > step) + 1):  # fmt: skip
+        found = part[on[part]]
+        runs = [k for k in found if k + ON_AGAIN - 1 <= part[-1] and on[k : k + ON_AGAIN].all()]  # fmt: skip
+        ready = -1
+        for n, a in enumerate(found):
+            after = found[n + 1] if n + 1 < len(found) else None
+            if a < ready or times[part[-1] if after is None else after] - times[a] < GONE_S - 1e-6:  # fmt: skip
+                continue
+            place = tuple(map(float, xy[a]))
+            if abs(cv2.pointPolygonTest(outline, place, True)) > EXIT_PX:
+                continue
+            back = next((k for k in runs if k > a), None)
+            looks = np.arange(a + 1, part[-1] + 1 if back is None else back)
+            looks = looks[times[looks] - times[a] <= HOLD_S + 1e-6]
+            ahead = times[looks] >= (
+                np.inf if back is None else times[back] - LEAD_S - 1e-6
+            )
+            out.append({"from": int(a), "place": place, "held": looks[~ahead].tolist(), "ahead": looks[ahead].tolist(),
+                        "back": None if back is None else int(back)})  # fmt: skip
+            ready = len(frames) if back is None else back
+    return out
+
+
+@contextlib.contextmanager
+def holding():
+    """The camera is held where the ball left the field (``exits``). Only what the camera is given changes, after the path is chosen.
+    Gives the holds, in frames."""
+    from video_grouper.inference import continuity_recovery  # noqa: PLC0415
+
+    was, done = continuity_recovery.recover_track, []
+
+    def put_in(frames, times, active, positions, confidence, **options):
+        xy, sure, events = was(frames, times, active, positions, confidence, **options)
+        xy, sure = np.array(xy, float), np.array(sure, float)
+        for h in exits(frames, times, np.asarray(confidence) >= 1.0, positions, options["polygon"]):  # fmt: skip
+            xy[h["held"]] = h["place"]
+            if h["ahead"]:
+                xy[h["ahead"]] = positions[h["back"]]
+            sure[h["held"] + h["ahead"]] = HELD_SURE
+            named = {k: [int(frames[i]) for i in h[k]] for k in ("held", "ahead")}
+            done.append({"from": int(frames[h["from"]]), "place": h["place"], **named,
+                         "back": None if h["back"] is None else int(frames[h["back"]]),
+                         "back at": None if h["back"] is None else [float(v) for v in positions[h["back"]]]})  # fmt: skip
+        return xy, sure, events
+
+    continuity_recovery.recover_track = put_in
+    try:
+        yield done
+    finally:
+        continuity_recovery.recover_track = was
+
+
 def empty_looks(path: dict, other: dict, looks, fps: float) -> dict[int, tuple]:
     """Where ``other`` is at the looks at which ``path`` has no position. Both are read as ``game_table.load`` does: the finds
     the path goes through and the straight line over holes of up to ``BRIDGE_S``."""
@@ -925,7 +991,7 @@ def main(argv=None):
         help="folders of two chosen paths, the first chosen with this call: its looks without a position get the other's, and the "
         "camera is planned from both",
     )
-    ap.add_argument("--aim", choices=("line", "mid"), help="with --of: only the camera is planned anew, with this place to look at where the path has none (aiming)")  # fmt: skip
+    ap.add_argument("--aim", choices=("line", "mid", "exit"), help="with --of: only the camera is planned anew, with this place to look at where the path has none (aiming), or held where the ball left the field (holding)")  # fmt: skip
     ap.add_argument("--of", type=Path, metavar="SAME", help="folder of the finished path, chosen with this call; it stays as it is")  # fmt: skip
     ap.add_argument("--wary", type=Path, nargs="+", metavar="FILE", help="the Hare's finds: a weak find is taken up only if it is confirmed (unconfirmed)")  # fmt: skip
     ap.add_argument("--wary-field", action="store_true", help="with --wary: a find outside the outline under CLEAR must be confirmed wherever it stands")  # fmt: skip
@@ -1201,15 +1267,20 @@ def main(argv=None):
         if (done["source_sha256"], done["every"]) != (clip["source_sha256"], a.every):
             raise SystemExit(f"refused: {a.of} is of another video or step")
         base = base["final"]
-        with aiming(a.aim, people, clip["size"], base) as given, wary(told, about) if a.wary else contextlib.nullcontext({}) as doubted:  # fmt: skip
+        aim = holding() if a.aim == "exit" else aiming(a.aim, people, clip["size"], base)  # fmt: skip
+        with aim as given, wary(told, about) if a.wary else contextlib.nullcontext({}) as doubted:  # fmt: skip
             path = chosen()
         if doubted.get("taken off") != (done.get("wary") or {}).get("taken off"):
             raise SystemExit(f"refused: chosen again, other finds are taken off than for {a.of}")  # fmt: skip
-        found = {t: p for t, p in base.items() if p[2] == "chosen"}
+        kept = [t for h in given for t in h["held"] + h["ahead"]] if a.aim == "exit" else []  # fmt: skip
+        found = {t: p for t, p in base.items() if p[2] == "chosen" and int(t) not in set(kept)}  # fmt: skip
         if found != {t: path.get(t) for t in found}:
             raise SystemExit(f"refused: chosen again, the path of {a.of} is another")  # fmt: skip
         aimed = {"how": a.aim, "looks": len(given), "of": a.of.name}
-        aimed["held before"] = sum(str(t) in base for t in given)
+        if a.aim == "exit":
+            aimed |= {"looks": len(kept), "holds": given}
+        else:
+            aimed["held before"] = sum(str(t) in base for t in given)
         path, choosings = base, done["choosings"]
     else:
         aimed = {}
