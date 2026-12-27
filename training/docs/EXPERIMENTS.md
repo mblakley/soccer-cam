@@ -2,6 +2,19 @@
 
 Each experiment has: hypothesis, method, result, conclusion. Failures are as valuable as successes.
 
+## 2026-12-27 — Planned: the disputed times over 8 s of live `b-hare2s-prev`, settled by a reader. Written before one was read
+
+Rule by the lead, 12:01 PM; the points marked * are details I settled. The measure is Mark's (0882bacd, 2b9909fc). In a disputed time the two references do not agree on where the ball is, so it was never counted as a loss.
+
+- *Places:* every disputed time over 8 s of live `b-hare2s-prev` on Fairport 05.30, Lakefront and Fairport 05.28 with the clock stopped, 13 by the table; those that overlap are one place.
+- *A person first:* where Mark has answered moments of a place on Fairport 05.30, it is judged by those answers and not sent to the reader.
+- *The reader* knows neither the way nor our camera. At every 10th frame from 5 s before to 3 s after: the game ball's position in source pixels, "not visible" or "cannot tell". Also whether the game ball left the field out of sight, and when it can be seen again.
+- *Judged* against the saved view of the live path at that frame. A confirmed loss is a stretch of 5 s or more, and likewise over 8 s, from the first to the last sample at which the reader's ball is outside the view, with no sample inside the view between them. "Cannot tell" neither extends nor breaks a stretch.
+- *"Not visible" is treated as "cannot tell"*, unless the game ball is off the field and out of sight: then the clock is stopped, which ends a stretch, and it starts again from zero.*
+- *Unreadable* is a place where fewer than half the samples carry a position. The samples meant are those of the disputed time itself, without the ones at which the clock is stopped.* It stays disputed and is named.
+- *Every stretch counts by itself; one that overlaps an agreed time already counted is not counted twice.* One that runs to the edge of what was read is given as "at least".*
+- *Result per game:* confirmed losses of 5 s or more and over 8 s, added to the agreed ones; unreadable places by name. The disputed times of 5 to 8 s are not read, so the number of times of 5 s or more stays a lower bound; "none over 8 s" is what this can settle.*
+
 ## 2026-12-27 — Planned: `+window` on the live paths of the primary and the second, for the players' figures. Written before it was counted
 
 DECISIONS (2026-12-27, "Not a way") asks for one extra pair of rows: within 3 ball widths near and far, with and without `+window`, for `b-hare2s-prev` and `b-hare1s-prev-fill`, on all three games.
