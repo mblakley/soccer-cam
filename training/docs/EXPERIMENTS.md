@@ -19,6 +19,24 @@ Each experiment has: hypothesis, method, result, conclusion. Failures are as val
 
 **4. Hours from the timing, "timed on 2 minutes of video"**, beside the reckoned ones: 13,500 looks x (0.922 s first reading x this game's crops a look / the timed clip's + 0.169 s x tiles a look + 0.06 s second decode + 0.054 s for each choosing of a path) / 3600. `b-hare2s-prev` chooses one path, `-fill` two.
 
+## 2026-12-27 — Result: both candidates live on Fairport 05.28, which shaped neither: the choice stands. The confirming choice on `b-hare2s-prev` passes there too
+
+MacBook, counts at f11f9e4, live finds from the 4070. 90 marks. `-fill` and every `-wary` row are late ways, made after Fairport 05.30 and Lakefront were read. Times out of the picture are counted as before Mark's clarification of the measure: how many of 5 s or more, over 8 s, the longest.
+
+| way | in the picture | right | within 3 widths | both references agree | disputed | near the strong path |
+|---|---|---|---|---|---|---|
+| `b-hare2s-prev`, live | 90 of 90 (100%) | 83 of 90 (92.2%) | 74 of 90 (82.2%) | 1, 0, 6.0 s | 11, 7, 20.5 s | 63.3% |
+| the same, replay | 90 of 90 (100%) | 81 of 90 (90.0%) | 73 of 90 (81.1%) | 3, 0, 8.0 s | 10, 5, 17.7 s | 61.7% |
+| `b-hare1s-prev-fill`, live | 89 of 90 (98.9%) | 85 of 90 (94.4%) | 76 of 90 (84.4%) | 5, 0, 6.4 s | 16, 8, 17.3 s | 61.5% |
+| the same, replay | 89 of 90 (98.9%) | 81 of 90 (90.0%) | 72 of 90 (80.0%) | 6, 0, 8.0 s | 16, 8, 17.3 s | 60.7% |
+| `b-hare2s-prev-wary-field`, replay | 90 of 90 (100%) | - | 71 of 90 (78.9%) | 2, 0, 7.2 s | 7, 5, 17.3 s | - |
+
+1. **Neither condition of the freeze choice is met** (DECISIONS, 2026-12-27): `-fill` is 1 mark below `b-hare2s-prev`, not more than 2, and has no more agreed times over 8 s; `b-hare2s-prev` has 90 of 90, not under 86. Primary and declared second stand.
+2. **The replay is fair here too:** live and replay have the same marks in the picture for both; live is right at 2 more marks for `b-hare2s-prev` and 4 more for `-fill`.
+3. By the old measure `-fill` has 5 agreed times of 5 s or more, above the line of 4; `b-hare2s-prev` has 1. The disputed times are not settled by anybody.
+4. **The confirming choice on `b-hare2s-prev` passes the rule 0b6fea7f on all three games**, and on no other way without a centred tile. Its price here: 2 marks fewer within 3 widths, and the right player at the near marks 14 of 21 against 16.
+5. The worker's own paths of the live runs of Lakefront, chosen apart from these, agree with mine to rounding.
+
 ## 2026-12-27 — Result: both candidates live on Lakefront and Fairport 05.30: the replay was fair. The confirming choice passes on `b-hare2s-prev` only, on two of three games
 
 MacBook, fd8486ba, live finds from 20d57b4c (Lakefront, 05.30 `b-hare2s-prev`) and from the day before (05.30 `b-hare1s-prev`). The live search takes the Hare's saved finds in the scorer's order and runs Detector B on its own tiles. `b-hare1s-prev-fill` is a late way, made after both games had been read; it is made here from the live finds. No rule was set for this reading. Times are those of 5 s or more out of the picture: how many, over 8 s, the longest.
