@@ -1,5 +1,9 @@
 """The live pointer chooses its tiles as the replay does, from what Detector B really listed."""
 
+import json
+
+import numpy as np
+
 from training.experiments.hare import live_pointer as lp
 from training.experiments.hare import two_stage_finds as two
 
@@ -60,3 +64,18 @@ def test_the_wary_way_run_live_keeps_what_the_replay_keeps():
     finds, tiles, did = lp.pointed_wary(looks, hare, GRID, seen, 1, SIZE, polygon)
     assert finds == replay
     assert did["waits"] and did["confirmed"] and len(tiles[16]) > 1
+
+
+def test_each_tile_is_listed_by_itself_beside_the_answer(tmp_path):
+    class _Detector:
+        def _detect_tiles(self, frame, rect, origins):
+            return [(float(x), float(y), 0.5, 9.0) for x, y in origins][:1]
+
+    tiles = object.__new__(lp.Tiles)
+    tiles.log, tiles.detector = tmp_path / "t.jsonl", _Detector()
+    tiles.pictures = iter([(8, np.zeros((600, 2000, 3), np.uint8))])
+    tiles.seconds, tiles.lowest_free_gb = {"decode": 0.0, "ball": 0.0}, 99.0
+    rows = tiles(8, [(0, 0), (720, 0)])
+    assert rows == [[0.0, 0.0, 0.5, 9.0]]  # the answer is the merged one, as before
+    line = json.loads(tiles.log.read_text())
+    assert line["merged"] == rows and line["per_tile"][1] == [[720.0, 0.0, 0.5, 9.0]]

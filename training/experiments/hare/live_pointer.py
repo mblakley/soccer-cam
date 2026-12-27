@@ -102,7 +102,8 @@ def between_places(path: dict, looks: list[int], fps: float) -> dict:
 class Tiles:
     """Detector B on chosen tiles of the frames of a game, decoded in order."""
 
-    def __init__(self, session, game_dir: Path, gj: dict, frames: list[int], stage: Path):  # fmt: skip
+    def __init__(self, session, game_dir: Path, gj: dict, frames: list[int], stage: Path, log: Path | None = None):  # fmt: skip
+        self.log = log
         from training.experiments.hare.field_score import staged_frames  # noqa: PLC0415
 
         segments = sorted(gj["segments"], key=lambda s: int(s["global_offset"]))
@@ -143,7 +144,12 @@ class Tiles:
         rect = max(0, min(xs)), max(0, min(ys)), min(width, max(xs) + two.TILE), min(height, max(ys) + two.TILE)  # fmt: skip
         rows = self.detector._detect_tiles(DetectorFrame(image, t, 0.0), rect, origins)
         self.seconds["ball"] += time.time() - tick
-        return [list(map(float, r)) for r in rows]
+        rows = [list(map(float, r)) for r in rows]
+        if self.log:  # each tile by itself, after the answer: what it lists before the tiles' finds are merged and cut
+            each = [self.detector._detect_tiles(DetectorFrame(image, t, 0.0), rect, [o]) for o in origins]  # fmt: skip
+            with self.log.open("a", encoding="utf-8") as f:
+                f.write(json.dumps({"look": t, "tiles": origins, "per_tile": [[list(map(float, r)) for r in e] for e in each], "merged": rows}) + "\n")  # fmt: skip
+        return rows
 
 
 def main(argv=None):
@@ -162,6 +168,7 @@ def main(argv=None):
     ap.add_argument("--provider", default="CUDAExecutionProvider")
     ap.add_argument("--fps", type=float, default=20.0)
     ap.add_argument("--require-clean", action="store_true")
+    ap.add_argument("--log-tiles", action="store_true", help="beside --out, a line a look: every tile's finds by itself")  # fmt: skip
     a = ap.parse_args(argv)
     if a.out.exists():
         raise SystemExit(f"refused: {a.out} exists")
@@ -191,7 +198,10 @@ def main(argv=None):
     else:
         if a.every_second:
             hare = {t: hare[t] for t in two.every_second(looks)}
-        tiles_of = Tiles(session, a.game_dir, gj, looks, a.stage)
+        log = a.out.with_suffix(".tiles.jsonl") if a.log_tiles else None
+        if log:
+            log.unlink(missing_ok=True)
+        tiles_of = Tiles(session, a.game_dir, gj, looks, a.stage, log)
         grid = two.Grid(two.field_band_rect(gj["field_polygon"], *size))  # fmt: skip
         if a.keep == "wary":
             finds, tiles, did = pointed_wary(looks, hare, grid, tiles_of, a.k, size, gj["field_polygon"])  # fmt: skip
