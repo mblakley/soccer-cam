@@ -24,11 +24,11 @@ Each experiment has: hypothesis, method, result, conclusion. Failures are as val
 
 | place | loss without | with the hold | at the return |
 |---|---|---|---|
-| D13 | 10.0 s or more | none: **gone** | in the picture from the first frame it is visible again to the end of the reading; held 20.1 s at (427, 1272), let go 90 px away |
+| D13 | 10.0 s or more | none: **gone** | just outside at the first frame it is visible again (x 20, at the picture's very edge), in the picture at every sample from 10 frames later to the end of the reading; held 20.1 s at (427, 1272), let go 90 px away |
 | L3 | 9.6 s, stopped by the clock | the same | no hold begins there |
 | D5 | 6.1 s | **10.1 s** | not in the picture at the return, before or after: held for 15.8 s at (4711, 355), far from the ball at x about 6000 |
 
-Restart line, at once / within 2 s, without -> with: L1 yes / yes both; F1 no / no both; G4 not known; D13 no / no -> yes at every sample read.
+Restart line, at once / within 2 s, without -> with: L1 yes / yes both; F1 no / no both; G4 not known; D13 no / no -> no / yes by the reader's samples (no / no if the ball is kept at its first place, x 20, as this line does elsewhere).
 
 **The holds with the longest new miss** (a stretch in which both references agree that the ball was in the picture without the hold and is out of it with it):
 
