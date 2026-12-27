@@ -53,6 +53,16 @@ The rule below was written when that product's camera was thought not to be at h
 5. *Verdict a game:* ours against its own camera at the assumed size, by the marks in the picture that were not picked by our ways: better if the 95% interval over passages leaves out 0, else "not told apart". If the verdict turns with the 1.25 times wider picture, that is said in the same line.
 6. *Where the two cameras differ* is counted against its own camera. Its "own ball" there is its centre. Marks inside the stretches and the side figure likewise.
 
+**Changed after a first count that is void.** Counted as saved, its camera had 53 of 279 marks in the picture on Fairport 05.30, and its centre lay about 1400 px from its *own* surest finds: the saved frame numbers are wrong. They begin at the first frame of the recording, but the video it processed had its beginning cut off. So point 4 is now applied. The shift was found without any mark: the correlation of its centre with the path of its own finds, over 12,000 frames before and after.
+
+| game | true frame = saved frame + | correlation there | as saved | in eighths of the game |
+|---|---|---|---|---|
+| Fairport 05.30 | 1153 | 0.90 | 0.07 | 1149 to 1157 |
+| Lakefront | 7175 | 0.94 | -0.04 | 7171 to 7179 |
+| Fairport 05.28 | 1175 | 0.96 | 0.15 | 1171 to 1179 |
+
+It is one shift a game, sure to about 6 frames (0.3 s). Its first 58 s, 360 s and 59 s of the recordings have no centre, all of it before the first half or at its very start. The numbers of the void count for our own ways and for its finds in our camera had been seen when this was written; they do not depend on the shift.
+
 ## 2026-12-27 — Rule, before the count: our camera beside one driven by the reference model's finds
 
 **Question.** Where does our camera differ from one that follows the reference model's ball, and which of the two has the ball? Three whole games, MacBook. Written before any path was chosen from the reference's finds in this work.
