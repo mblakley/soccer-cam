@@ -130,6 +130,10 @@ def run(a) -> dict:
     chip = detector_session.get_providers()[0]
     if chip != "DmlExecutionProvider" and not a.any_chip:
         raise SystemExit(f"refused: {chip} is not what a customer without NVIDIA has")
+    if person_session.get_providers()[0] != chip:
+        raise SystemExit(
+            "refused: the person model is not on the same chip as Detector B"
+        )
     a.run, a.provider = a.hare, chip
     session, _ = load_model(a)
     gj = json.loads((a.game_dir / "game.json").read_bytes())
