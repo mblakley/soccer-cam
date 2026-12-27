@@ -741,6 +741,26 @@ async def configure_reolink(
     return results
 
 
+async def read_recording(camera: ReolinkCamera) -> str:
+    """Whether the camera's master recording switch is "on" or "paused"; "automatic"
+    when its own firmware switches it, "unknown" when it does not answer. For the
+    tray. Logs out of the camera afterwards."""
+    client, close_client = camera._get_client()
+    try:
+        firmware = await camera.detect_firmware()
+        if firmware.manages_recording:
+            return "automatic"
+        answer = await _read(camera, client, "GetRecV20", {"channel": camera.channel})
+        return "on" if answer["value"]["Rec"]["enable"] else "paused"
+    except (httpx.HTTPError, _Unanswered) as e:
+        logger.info("Could not read whether %s records: %s", camera.name, e)
+        return "unknown"
+    finally:
+        await camera.close()
+        if close_client:
+            await client.aclose()
+
+
 async def set_recording(camera: ReolinkCamera, enabled: bool) -> tuple[bool, str]:
     """Switch recording on or off (the camera's master recording switch), unless
     the camera's own firmware switches it (then refused, with the reason). For
@@ -755,7 +775,11 @@ async def set_recording(camera: ReolinkCamera, enabled: bool) -> tuple[bool, str
         ok = await (camera.start_recording() if enabled else camera.stop_recording())
         verb = "resume" if enabled else "pause"
         if ok:
-            return True, "Recording resumed" if enabled else "Recording paused"
+            return True, (
+                "Recording resumed"
+                if enabled
+                else "Recording paused. Click Resume Recording before your next game."
+            )
         return False, f"Failed to {verb} recording"
     finally:
         await camera.close()

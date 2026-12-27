@@ -162,9 +162,10 @@ def test_restart_service_shows_why_it_failed(tray, qapp, monkeypatch):
     assert tray.restart_action.isEnabled()
 
 
-def test_a_failed_pause_shows_its_error(tray):
+def test_a_failed_pause_shows_its_error(tray, qapp):
     tray.config_path.write_text("not a config file", encoding="utf-8")
     tray.toggle_recording()
+    _until(qapp, lambda: tray.said)
     assert tray.said[-1][2] == QSystemTrayIcon.MessageIcon.Critical
 
 
@@ -180,8 +181,9 @@ def test_the_tray_starts_for_a_user_who_may_not_read_the_config(
     tray.deleteLater()
 
 
-def test_pause_recording_follows_the_configured_cameras(tray):
+def test_pause_recording_follows_the_configured_cameras(tray, monkeypatch):
     """Setup adds the camera after the tray has started."""
+    monkeypatch.setattr(tray, "_ask_camera", lambda enable: None)
 
     def camera(kind):
         return CameraConfig(

@@ -1,5 +1,13 @@
 # Current Status
 
+## 2026-12-26 — The tray shows whether the camera's recording is paused
+
+- **Pause Recording** in the tray menu works again: every click ended in "Cannot run the event loop while another
+  loop is running". The camera is now asked on a thread (`tray/recording.py`).
+- The tray reads the camera's recording switch when it starts and when its menu opens, so a pause is still shown
+  after a restart. A pause puts a red pause sign on the icon and in its tooltip, and is told once.
+- Tested with a made-up camera only, not with a real one.
+
 ## 2026-12-26 — The camera's settings stay in the game video
 
 - When recordings carry the camera's settings (XMP), the joined and the trimmed game and Soccer-Cam's own
