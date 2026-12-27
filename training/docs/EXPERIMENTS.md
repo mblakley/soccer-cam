@@ -2,6 +2,36 @@
 
 Each experiment has: hypothesis, method, result, conclusion. Failures are as valuable as successes.
 
+## 2026-12-27 — Result, third of three games: the plain product fails its gate on Fairport 05.28, with and without the fixed order; so the fixed order is not in the frozen build
+
+Rules 194d7efa and 0423ebb0. The build with the fixed order (8a6791eb) was counted after all three games' product files had been read or were being counted with the old one (7120a0eb). Every path chosen on the MacBook; counts at 7c775d64. Losses of 5 s or more, over 8 s, longest: times on which both references agree; on 05.28 the reader's place D13 (10 s or more) comes on top, in every row.
+
+| game | way | in the picture | right | within 3 widths | agreed losses | gate |
+|---|---|---|---|---|---|---|
+| Fairport 05.28, 90 marks | live `b-hare2s-prev` | 90 (100%) | 83 | 74 | 1, 0, 6.0 s | |
+| | plain, old build | 90 (100%) | 83 | 74 | 2, **1, 8.8 s** | **fails** |
+| | plain, fixed order | 90 (100%) | 83 | 74 | 2, **1, 8.8 s** | **fails** |
+| Lakefront, 504 | plain, fixed order | 489 (97.0%) | 457 | 371 | 2, 0, 8.0 s | passes |
+| Fairport 05.30, 280, not a judged game | plain, fixed order | 265 (94.6%) | 222 | 193 | 0 | passes |
+
+**By the rule** the fixed order would stay only if all three games pass with it. It does no harm (the same path at every look on Lakefront and 05.30, 5 looks and no mark different on 05.28), and the MacBook and a PC then delete the same finds on all three games (4,793; 3,344; 10,061; without it 4,805 against 4,825 on Lakefront and 10,059 against 10,058 on 05.28). But 05.28 fails, so it comes out: 7120a0eb is what is to be frozen, its paths are chosen on the MacBook, and the fixed order follows after the freeze.
+
+**The 8.8 s** (80024 to 80192). Both references are on a ball that lies still at (2616, 469) for about 46 s. The product's path goes to finds between (3300, 385) and (4100, 460), and its picture stands about 1,000 px to the right of that ball. A reader who was not told what it is about: play looks stopped for the whole span, a ball lies there with nobody near it, and nobody can say whether it is the game's ball ("cannot tell" at 34 of 34 pictures). The time stays an agreed one and the gate stays failed.
+
+**Why the product does it, tried on the same build:**
+
+| the product's chooser with | that ball beside the picture | looks over 60 px from the live path |
+|---|---|---|
+| its own finds and players | 8.5 of 8.5 s | 1,662 of 12,400 |
+| its own finds, the saved players | 8.5 of 8.5 s | 1,711 |
+| the live run's finds, its own players | **0 s** | 231 |
+
+The finds differ, not the players (34.3 a look in both). Of the 12,423 common looks 9,918 have the same finds; the best one is elsewhere at 1,029. The Hare's own finds are the same in both runs (149,076, no difference in score). What differs is the order of the tiles: the live run's scorer was fitted on Fairport 05.30 and Lakefront together, the shipped one (a8367f79) on 05.30 alone. So the live row of this game is not the shipped product's.
+
+Confirming and holding, on the old build and for information: confirming has no agreed loss of 5 s or more, both together 1, 0, 6.0 s and D13 is gone; 90 in the picture, 82 right in both. They choose nothing.
+
+**Corrected:** the 4.0 s at the place D2 on Lakefront were thought to come from the unfixed order. They are there with the fixed order too.
+
 ## 2026-12-27 — Rule: the product deletes the same finds on every machine (`kind="stable"`), counted anew on all three games
 
 **Why:** `fixed_response_rows` goes through the places in order of how often something was found there, `np.argsort(-cell_frames)`. Places found equally often come in no fixed order; it depends on how many there are and on the processor. The order decides which finds are deleted as fixed things. Lakefront's finds, the same file, numpy 2.4.3: 4,805 deleted on the MacBook (arm64), 4,825 on a PC (AMD64). With a stable sort 4,793 on both, the same ones. This is also the cause of the 16 looks at which our chooser and the product differ on Lakefront (17432 to 17552): the research code leaves out one find on the time display, and that alone changes what is deleted at 40 other looks. Both choose the same finds; the step that holds the camera after a jump then holds for longer in the product.
