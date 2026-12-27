@@ -28,6 +28,30 @@ Each experiment has: hypothesis, method, result, conclusion. Failures are as val
 
 **4. Hours from the timing, "timed on 2 minutes of video"**, beside the reckoned ones: 13,500 looks x (0.922 s first reading x this game's crops a look / the timed clip's + 0.169 s x tiles a look + 0.06 s second decode + 0.054 s for each choosing of a path) / 3600. `b-hare2s-prev` chooses one path, `-fill` two.
 
+## 2026-12-27 — Result: the Hare can leave out the crops wholly beyond the outline: both candidates pass on all three games, for about 0.4 h a game
+
+Rule of 02b3d41a; its last condition (no game from 4 or fewer agreed times of 5 s or more to over 4) was added after that rule was committed and before a count was read. MacBook, 59eb88f, beside the same ways with every crop. All rows are replays and late ones. Times out of the picture as before Mark's clarification: how many of 5 s or more on which both references agree, over 8 s, the longest.
+
+| game | way | crops a look | in the picture | within 3 widths | both references agree | hours, reckoned | hours, timed |
+|---|---|---|---|---|---|---|---|
+| Fairport 05.30 | `b-hare2s-prev` | 300 | 269 of 280 (96.1%) | 194 | 1, 1, 8.5 s | 7.96 | 5.2 |
+| | without the far crops | 253 | 269 of 280 (96.1%) | 193 | 1, 1, 9.3 s | 7.33 | 4.8 |
+| | `b-hare1s-prev-fill` | 300 | 268 of 280 (95.7%) | 194 | 0, 0, 0 s | 7.80 | 4.9 |
+| | without the far crops | 253 | 268 of 280 (95.7%) | 194 | 0, 0, 0 s | 7.17 | 4.5 |
+| Lakefront | `b-hare2s-prev` | 315 | 491 of 504 (97.4%) | 365 | 4, 3, 10.0 s | 8.21 | 5.4 |
+| | without the far crops | 271 | 491 of 504 (97.4%) | 365 | 4, 3, 10.0 s | 7.63 | 5.1 |
+| | `b-hare1s-prev-fill` | 315 | 495 of 504 (98.2%) | 369 | 2, 2, 8.8 s | 8.04 | 5.1 |
+| | without the far crops | 271 | 495 of 504 (98.2%) | 369 | 2, 2, 8.8 s | 7.46 | 4.7 |
+| Fairport 05.28 | `b-hare2s-prev` | 344 | 90 of 90 (100%) | 73 | 3, 0, 8.0 s | 8.63 | 5.8 |
+| | without the far crops | 297 | 90 of 90 (100%) | 73 | 3, 0, 8.0 s | 8.00 | 5.4 |
+| | `b-hare1s-prev-fill` | 344 | 89 of 90 (98.9%) | 72 | 6, 0, 8.0 s | 8.44 | 5.5 |
+| | without the far crops | 297 | 89 of 90 (98.9%) | 72 | 5, 0, 8.0 s | 7.82 | 5.1 |
+
+1. **Passes everywhere**, though the strict reading was counted, which drops more finds than such a search would lose. The mild reading was not needed. `-fill` on Fairport 05.28 is over 4 with or without the far crops.
+2. **Timed hours are from 2 minutes of video of Fairport 05.30** (300 crops a look), by the formula written down before (0882bacd). The rows without the far crops take off the share of crops dropped times 0.70 s a look, reckoned from that timing: 0.41, 0.37 and 0.36 h.
+3. The reckoned hours are higher because they stand on the older, slower timing of a crop.
+4. Not tried: a real search without these crops. It would need one before it is shipped.
+
 ## 2026-12-27 — Result: both candidates live on Fairport 05.28, which shaped neither: the choice stands. The confirming choice on `b-hare2s-prev` passes there too
 
 MacBook, counts at f11f9e4, live finds from the 4070. 90 marks. `-fill` and every `-wary` row are late ways, made after Fairport 05.30 and Lakefront were read. Times out of the picture are counted as before Mark's clarification of the measure: how many of 5 s or more, over 8 s, the longest.
