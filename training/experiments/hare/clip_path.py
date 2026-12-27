@@ -519,6 +519,78 @@ def without_camera():
         experiment_framer.l1_path_chunked, experiment_framer.blank_bounds = was
 
 
+# a find of the path under WEAK that it comes to by a restart, or more than BREAK_S after the one before, must be confirmed: of the next
+# LOOKS_ON looks the path is on finds linked to it at SEEN_AGAIN or more, at one or more of them within SAME_PX of a find of the Hare
+WEAK, BREAK_S, LOOKS_ON, SEEN_AGAIN, SAME_PX, WARY_ROUNDS = 0.3, 1.0, 3, 2, 60.0, 100
+
+
+def unconfirmed(times, rows, choice, links, hare) -> list[tuple[int, int]]:
+    """The finds of the path, as (look, find), that are in doubt and not confirmed. The ones linked behind such a find are looked at as
+    if the path came to each afresh. ``hare``: the places of the other finder at every look. The looks after half-time confirm nothing
+    before it, although the chooser may link over it."""
+    on, out, gone = np.flatnonzero(np.asarray(choice) >= 0), [], False
+    reach = (LOOKS_ON + 0.5) * min(np.diff(times), default=0)
+
+    def met(k):
+        return len(hare[k]) and np.hypot(*(np.asarray(hare[k], float)[:, :2] - rows[k][choice[k], :2]).T).min() <= SAME_PX  # fmt: skip
+
+    for n, k in enumerate(on):
+        fresh = n == 0 or not links[k] or times[k] - times[on[n - 1]] > BREAK_S or gone
+        gone = False
+        if fresh and rows[k][choice[k], 2] < WEAK:
+            after = []
+            for m in on[n + 1 :]:
+                if times[m] - times[k] > reach or not links[m]:
+                    break
+                after.append(m)
+            gone = not (len(after) >= SEEN_AGAIN and any(met(m) for m in after))
+        if gone:
+            out.append((int(k), int(choice[k])))
+    return out
+
+
+@contextlib.contextmanager
+def wary(hare: dict[int, list]):
+    """The chooser takes up no find that ``unconfirmed`` names: such finds are taken off its list and the path is chosen again, until none
+    is left. Only the choice is done again; the camera is planned once, from the last path. Gives what it did."""
+    from video_grouper.inference import experiment_framer  # noqa: PLC0415
+
+    was, looks, did = experiment_framer.track_ball, sorted(hare), {}
+    places = [hare[t] for t in looks]
+
+    def careful(times, rows, *more, **options):
+        if len(times) != len(looks) or options.get("play_zone_support") is not None:
+            raise SystemExit("refused: --wary is for the whole game and one finder")
+        choice, links = was(times, rows, *more, **options)
+        first = np.array(choice)
+        rest = [np.arange(len(r)) for r in rows]
+        tick, taken, again = time.time(), [], 0
+        while (bad := unconfirmed(times, rows, choice, links, places)) and again < WARY_ROUNDS:  # fmt: skip
+            for k, i in bad:
+                rest[k] = rest[k][rest[k] != i]
+                taken.append([looks[k], *map(float, rows[k][i, :3])])
+            short, links = was(times, [r[i] for r, i in zip(rows, rest, strict=True)], *more, **options)  # fmt: skip
+            choice = np.array([i[c] if c >= 0 else -1 for c, i in zip(short, rest, strict=True)])  # fmt: skip
+            again += 1
+        if bad:
+            raise SystemExit(f"refused: --wary still finds {len(bad)} unconfirmed finds after {again} rounds")  # fmt: skip
+        on = np.flatnonzero(choice >= 0)
+        steps = [k for a, k in zip(on, on[1:], strict=False) if links[k] and times[k] - times[a] <= BREAK_S and rows[k][choice[k], 2] < WEAK
+                 and np.hypot(*(rows[k][choice[k], :2] - rows[a][choice[a], :2])) > 280]  # fmt: skip
+        did.update({
+            "rounds": again, "taken off": taken, "seconds": time.time() - tick,
+            "looks without a find before and after": [int((c < 0).sum()) for c in (first, choice)],
+            "weak finds a linked step of over 280 px away": [looks[k] for k in steps],
+        })  # fmt: skip
+        return choice, links
+
+    experiment_framer.track_ball = careful
+    try:
+        yield did
+    finally:
+        experiment_framer.track_ball = was
+
+
 @contextlib.contextmanager
 def filling(places: dict[int, tuple]):
     """The ball's track with ``places`` = {look: (x, y)} put in, once it is chosen and before the camera is planned from it. For the
@@ -784,6 +856,7 @@ def main(argv=None):
     )
     ap.add_argument("--aim", choices=("line", "mid"), help="with --of: only the camera is planned anew, with this place to look at where the path has none (aiming)")  # fmt: skip
     ap.add_argument("--of", type=Path, metavar="SAME", help="folder of the finished path, chosen with this call; it stays as it is")  # fmt: skip
+    ap.add_argument("--wary", type=Path, nargs="+", metavar="FILE", help="the Hare's finds: a weak find is taken up only if it is confirmed (unconfirmed)")  # fmt: skip
     ap.add_argument("--ball-px", type=float, help="px a model's crops are sized to the ball for (sized10: 10); none for crops of one size")  # fmt: skip
     ap.add_argument("--hare-margin", type=float, default=100, help="px beyond the outline the first finder's crops reach")  # fmt: skip
     ap.add_argument(
@@ -847,6 +920,8 @@ def main(argv=None):
         raise SystemExit("refused: --aim and --of go together")
     if (a.fill or a.aim) and (a.ask or a.repair or a.check or a.strike_outside or a.between or saved or a.ball_only or a.only or a.fill and a.aim):  # fmt: skip
         raise SystemExit("refused: --fill goes alone, and so does --aim")
+    if a.wary and (a.fill or a.aim or a.ask or a.repair or a.check or a.strike_outside or a.between or saved or a.only or a.no_floor or a.find_weights):  # fmt: skip
+        raise SystemExit("refused: --wary goes alone")
     if a.top < 1 or a.top != TOP and (a.check or a.repair):
         raise SystemExit("refused: --top is 1 or more, without --check and --repair")
     if a.near_far and not a.also:
@@ -1034,6 +1109,14 @@ def main(argv=None):
                 raise SystemExit(f"refused: {folder} is of another video or step")
         base = paths[0]["final"]
         put_in = empty_looks(base, paths[1]["final"], list(map(int, finds)), clip["fps"])  # fmt: skip
+    told, doubted = {}, {}
+    if a.wary:
+        reading = time.time()
+        theirs = {str(t): rows for t, rows in join(a.wary)[0].items()}
+        if missing := finds.keys() - theirs.keys():
+            raise SystemExit(f"refused: --wary has no finds at {len(missing)} looks")
+        told = {int(t): sorted(theirs[t], key=lambda r: -r[2])[:TOP] for t in finds}
+        tick += time.time() - reading  # read beside the choosing, not part of it
     if a.aim:
         done, base = (json.loads((a.of / name).read_bytes()) for name in ("cpu-receipt.json", "hare-track-evidence.json"))  # fmt: skip
         if (done["source_sha256"], done["every"]) != (clip["source_sha256"], a.every):
@@ -1049,8 +1132,14 @@ def main(argv=None):
         path, choosings = base, done["choosings"]
     else:
         aimed = {}
-        with filling(put_in) if a.fill else contextlib.nullcontext():
+        with filling(put_in) if a.fill else contextlib.nullcontext(), wary(told) if a.wary else contextlib.nullcontext({}) as doubted:  # fmt: skip
             path = chosen()
+        for t in {s[0] for s in doubted.get("taken off", ())}:
+            # a line that passes a find taken off is a line, not a find
+            p, off = path.get(str(t)), [s[1:3] for s in doubted["taken off"] if s[0] == t]  # fmt: skip
+            left = [r for r in finds[str(t)] if min(np.hypot(r[0] - x, r[1] - y) for x, y in off) > 1]  # fmt: skip
+            if p and not any(np.hypot(r[0] - p[0], r[1] - p[1]) <= 30 for r in left):
+                p[2] = "interp"
     if a.fill:
         # only the empty looks may be new, or this is not that path
         kept = {t: p for t, p in path.items() if int(t) not in put_in}
@@ -1118,6 +1207,7 @@ def main(argv=None):
         "between": between,
         "filled": {"looks": len(put_in), "from": a.fill[1].name} if a.fill else {},
         "aimed": aimed,
+        "wary": doubted,
         "ask_run": a.ask_run,
         "ask_rounds": asks,
         "ask_settled": sure,
@@ -1141,6 +1231,10 @@ def main(argv=None):
         f"{clip['game_id']} every {receipt['every']}: {len(finds)} looks, "
         f"{sources.count('chosen')} on a find, {sources.count('interp')} bridged"
     )
+    if doubted:
+        n, m = (len(doubted[k]) for k in ("taken off", "weak finds a linked step of over 280 px away"))  # fmt: skip
+        print(f"wary: chosen again {doubted['rounds']} times in {doubted['seconds']:.0f} s, {n} finds taken off, {m} weak finds a linked "
+              f"step of over 280 px away stay, looks without a find {doubted['looks without a find before and after']}")  # fmt: skip
 
 
 if __name__ == "__main__":

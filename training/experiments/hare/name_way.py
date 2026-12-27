@@ -46,6 +46,8 @@ from training.experiments.hare.two_stage_finds import (
     FOURTH,
     LOST,
     NO_PLAYERS,
+    WARY,
+    WARY_KEPT,
 )
 
 LOSS_LOOKS = 13  # 5 s at every 8th frame
@@ -61,8 +63,10 @@ ADDED = {"b-hare2s-prev-keepc", "b-hare1s-prev-keepc-2nd", "b-hare2s-prev-keepc-
 
 
 def late(way: str) -> bool:
-    """Whether a way was added after the rule, is filled, has no search for players or another camera: it is counted, but not named."""
-    return way in ADDED or way.endswith((FILL, FOURTH, LOST, NO_PLAYERS, *AIMED))
+    """Whether a way was added after the rule, is filled, has no search for players, another camera or a wary chooser: it is counted, but not named."""
+    return way in ADDED or way.endswith(
+        (FILL, FOURTH, LOST, NO_PLAYERS, WARY, WARY_KEPT, *AIMED)
+    )
 
 
 def needed(marks: int) -> int:

@@ -210,6 +210,17 @@ def test_a_filled_way_is_made_from_two_paths():
         more = f"--aim {how} --of w/out/{one} --out w/out/{w} "
         assert call(w, pointed_players_every=4) == call(one, pointed_players_every=4).replace(f"--out w/out/{one} ", more)  # fmt: skip
         assert t.finds_of(w) == one
+    # a wary chooser gets the Hare's finds in the order that points, and with a wary kept place other finds of Detector B
+    for end in ("-wary", "-wary-kept"):
+        w = one + end
+        assert count_ways.pointed([w]) == ["--pointed", 1]
+        assert count_ways.needed([w]) == {"b", "b-hare1-prev", "b-hare1s-prev", one, w}
+        told = call(w, pointed_players_every=4, other=["s-2nd=x,y", "s=p,q"])
+        assert "--wary p q --every 8 " in told and f"--out w/out/{w} " in told
+        assert f"--finds w/finds/{w if end == '-wary-kept' else one}.json " in told
+        with pytest.raises(SystemExit, match="needs --other"):
+            call(w, pointed_players_every=4, other=[])
+    assert t.finds_of(f"{one}-wary") == one
     none = f"{one}-noplayers"
     w = f"{none}-line"
     assert count_ways.pointed([w]) == ["--pointed", 1] and t.finds_of(w) == one

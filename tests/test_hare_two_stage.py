@@ -397,6 +397,44 @@ def test_the_last_place_is_kept_until_a_new_find_replaces_it():
     assert counts == [1, 1, 1, 1, 1, 2, 1]
 
 
+def test_the_kept_place_waits_for_a_weak_find_elsewhere_to_be_confirmed():
+    def run(b, hare):
+        looks = sorted(b)
+        frames, counts, *_ = two_stage_finds.run_wary(GRID, b, hare, looks, 1, "nearest", 0.2)  # fmt: skip
+        return frames, counts
+
+    ball, far = [3000.0, 600.0, 0.6, 8.0], [6000.0, 1200.0, 0.25, 8.0]
+    at_ball, at_far = [[*ball[:2], 0.9, 8.0]], [[*far[:2], 0.9, 8.0]]
+    b = dict.fromkeys(range(0, 80, 8), [ball, far])
+    # pointed once to the weak far thing while the ball is there: the surer find keeps the place, and no second place is looked at
+    frames, counts = run(b, {0: at_ball, 8: at_far})
+    assert counts == [1, 2, 1, 1, 1, 1, 1, 1, 1, 1] and frames[72] == [ball]
+    # the ball is gone: the thing stays the candidate until three looks are over, and nothing keeps it after them
+    gone = {t: [ball, far] if t == 0 else [far] for t in b}
+    frames, counts = run(gone, {0: at_ball, 8: at_far})
+    assert counts == [1, 2, 2, 2, 2, 1, 1, 1, 1, 1]
+    assert frames[32] == [far] and frames[40] == []
+    # the Hare sees it as well at one of them: confirmed at the second, and kept
+    did: dict = {}
+    two_stage_finds.run_wary(GRID, gone, {0: at_ball, 8: at_far, 16: at_ball + at_far}, sorted(gone), 1, "nearest", 0.2, did)  # fmt: skip
+    # after that it is a weak find in the kept tile, which moves the place as before
+    assert did == {"waits": 1, "confirmed": 1, "dropped": 0, "moved within the tile by a weak find": 6, "of them without the Hare": 6}  # fmt: skip
+    frames, counts = run(gone, {0: at_ball, 8: at_far, 16: at_ball + at_far})
+    assert counts == [1, 2, 3, 2, 1, 1, 1, 1, 1, 1] and frames[72] == [far]
+    # a strong find elsewhere moves the place at once, as before
+    strong = {t: [ball] if t == 0 else [[*far[:2], 0.3, 8.0]] for t in b}
+    frames, counts = run(strong, {0: at_ball, 8: at_far})
+    assert counts == [1, 2, 1, 1, 1, 1, 1, 1, 1, 1] and frames[72] == strong[72]
+    # a weak find inside the kept tile moves it, as before
+    near = {t: [[3000.0 + 20 * t, 600.0, 0.6 if t == 0 else 0.22, 8.0]] for t in b}
+    frames, _ = run(near, {0: at_ball})
+    assert all(frames.values())
+    # nothing is kept or waited for across half-time
+    halves = {t: [far] for t in (0, 8, 16, 1000, 1008)}
+    frames, counts = run(halves, {0: at_far, 8: at_far})
+    assert counts == [1, 2, 1, 0, 0]
+
+
 def test_the_hare_also_searches_at_a_look_between_once_detector_b_lost_the_ball():
     ball, away = [3000.0, 600.0, 0.6, 8.0], [6000.0, 1200.0, 0.6, 8.0]
     looks = [0, 8, 16, 24, 32, 40, 1000, 1008]
@@ -476,7 +514,7 @@ def test_the_way_that_asks_comes_with_its_files_and_changes_no_other(tmp_path):
         assert found["frames"] == {t: rows[:n] for t, rows in many.items()}
     # the pointer: with the other form the Hare points at another tile, where Detector B sees nothing
     pointers = {f"{w}.json" for w in ("b-hare1", "b-hare1-prev", "b-prev1", "b-hare1-prev-100", "b-hare1s-prev", "b-hare1s-prev-150", "b-hare1s-prev-2nd", "b-hare1s-prev-keep", "b-hare1s-prev-keepc", "b-hare1-prev-keep", "b-hare1-prev-keepc", "b-hare1-prev-2nd", "b-hare1-prev-keep-2nd", "b-hare1-prev-keepc-2nd", "b-hare1s-prev-keep-2nd", "b-hare1s-prev-keepc-2nd")}  # fmt: skip
-    pointers |= {f"{w}.json" for w in ("b-hare1s-prev-4th", "b-hare1s-prev-keep-4th", "b-hare1s-prev-keepc-4th", "b-hare1s-prev-keepc-2nd-lost", "b-hare-mix0-2nd", "b-hare-mix0-4th")}  # fmt: skip
+    pointers |= {f"{w}.json" for w in ("b-hare1s-prev-4th", "b-hare1s-prev-keep-4th", "b-hare1s-prev-keepc-4th", "b-hare1s-prev-keepc-2nd-lost", "b-hare1s-prev-keepc-wary-kept", "b-hare-mix0-2nd", "b-hare-mix0-4th")}  # fmt: skip
     assert more == {"b-hare-h.json", "asked.json"} | mapped | others | pointers
     one, two = (json.loads((tmp_path / "with" / f"b-hare1-prev{x}.json").read_text())["frames"] for x in ("", "-100"))  # fmt: skip
     assert len(one["8"]) == 1 and not any(two.values())

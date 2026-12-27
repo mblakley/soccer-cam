@@ -810,6 +810,105 @@ def test_the_path_is_chosen_again_with_a_tile_between_two_looks(tmp_path, mock_f
         clip_path.main([str(a) for a in [*args[:-1], rows, "--out", tmp_path / "no"]])
 
 
+def test_a_weak_find_after_a_restart_or_a_break_must_be_confirmed():
+    def bad(scores, links, hare_at=(), gap=0.4, choice=None):
+        n = len(scores)
+        rows = [np.array([[1000.0 + 10 * k, 500.0, s]]) for k, s in enumerate(scores)]
+        times = np.arange(n) * gap
+        choice = [0] * n if choice is None else choice
+        hare = [[[1040.0 + 10 * k, 520.0, 0.1]] if k in hare_at else [] for k in range(n)]  # fmt: skip
+        return [k for k, _ in clip_path.unconfirmed(times, rows, np.array(choice), np.array(links, bool), hare)]  # fmt: skip
+
+    on, off = True, False
+    # strong finds pass, and so do weak ones linked to them
+    assert bad([0.5, 0.2, 0.2, 0.2], [off, on, on, on]) == []
+    # a restart on a weak run without the other finder: all of it goes, up to the first strong one
+    assert bad([0.5, 0.2, 0.2, 0.2, 0.3, 0.2], [off, off, on, on, on, on]) == [1, 2, 3]
+    # confirmed: two of the next three looks linked, the other finder at one of them, not at its own look
+    assert bad([0.5, 0.2, 0.2, 0.2], [off, off, on, on], [3]) == []
+    assert bad([0.5, 0.2, 0.2, 0.2, 0.2, 0.2], [off, off, on, on, on, on], [1]) == [1, 2, 3, 4, 5]  # fmt: skip
+    # the other finder is there, but the path goes elsewhere after one look
+    assert bad([0.5, 0.2, 0.2, 0.9], [off, off, on, off], [2, 3]) == [1, 2]
+    # one of three missed is allowed, two are not
+    assert bad([0.5, 0.2, 0.0, 0.2, 0.2], [off, off, off, on, on], [4], choice=[0, 0, -1, 0, 0]) == []  # fmt: skip
+    assert bad([0.5, 0.2, 0.0, 0.0, 0.2], [off, off, off, off, on], [4], choice=[0, 0, -1, -1, 0]) == [1, 4]  # fmt: skip
+    # what comes after half-time confirms nothing before it
+    rows = [np.array([[1000.0, 500.0, s]]) for s in (0.5, 0.2, 0.9, 0.9)]
+    hare = [[[1000.0, 500.0, 0.5]]] * 4
+    for times, bad_ones in (([0, 0.4, 0.8, 1.2], []), ([0, 0.4, 900, 900.4], [(1, 0)])):
+        links = np.array([off, off, on, on])
+        assert clip_path.unconfirmed(np.array(times), rows, np.zeros(4, int), links, hare) == bad_ones  # fmt: skip
+    # a link over more than a second is a break
+    assert bad([0.5, 0.2, 0.2, 0.2], [off, on, on, on], gap=1.1) == [1, 2, 3]
+
+
+def test_the_path_is_chosen_again_without_what_nobody_confirms(tmp_path, mock_file_system, monkeypatch):  # fmt: skip
+    pytest.importorskip("scipy")
+    from tests.test_flight_arc import LENGTH, WIDTH, PanoramaCamera
+    from video_grouper.inference.world_geometry import _touchline_world_points
+
+    camera = PanoramaCamera()
+
+    def seen(x, y):
+        return [float(v) for v in camera.pixels(np.array([[x, y, 0.0]]))[0]]
+
+    ground = _touchline_world_points(LENGTH, WIDTH)
+    outline = camera.pixels(np.column_stack([ground, np.zeros(len(ground))]))
+    field = write(tmp_path / "field.json", {"polygon": outline.tolist()})
+    looks = range(0, 1600, 8)
+    # the ball rolls, is lost for 16 s, and meanwhile something weak creeps along far away
+    ball = {t: [*seen(20 + t / 200, 25), 0.8, 14.0] for t in looks}
+    thing = {t: [*seen(70 + t / 100, 30), 0.25, 14.0] for t in looks}
+    finds = {str(t): [thing[t]] if 480 <= t < 800 else [ball[t]] for t in looks}
+    edge = (seen(50, 27)[0], thing[480][0] > ball[480][0])
+    people = {t: [] for t in finds}
+    clip = {"size": SIZE, "n": 1600, "fps": 20.0}
+
+    def run(name, hare=None):
+        out = tmp_path / name
+        out.mkdir()
+        with clip_path.wary(hare) if hare else nullcontext({}) as did:
+            return clip_path.choose(clip, field, finds, people, out, crowd="beside"), did  # fmt: skip
+
+    def at_thing(path):
+        return [
+            t
+            for t, p in path.items()
+            if p[2] == "chosen" and (p[0] > edge[0]) == edge[1]
+        ]
+
+    before, _ = run("before")
+    assert len(at_thing(before)) > 20
+    after, did = run("alone", {t: [ball[t]] for t in looks})
+    assert not at_thing(after) and did["rounds"] >= 1
+    # all of them of the weak run; its last few are not worth a restart by themselves
+    assert {s[0] for s in did["taken off"]} <= set(range(480, 800, 8))
+    assert len(did["taken off"]) > 20
+    assert {t: p for t, p in after.items() if not 400 <= int(t) < 900} == {t: p for t, p in before.items() if not 400 <= int(t) < 900}  # fmt: skip
+    # the Hare sees the thing too: nothing changes
+    same, did = run("both", {t: [ball[t], thing[t]] for t in looks})
+    assert same == before and did["taken off"] == [] and did["rounds"] == 0
+    # a chooser that never settles is refused
+    monkeypatch.setattr(clip_path, "WARY_ROUNDS", 0)
+    with pytest.raises(SystemExit, match="unconfirmed finds after 0 rounds"):
+        run("never", {t: [ball[t]] for t in looks})
+    monkeypatch.undo()
+    # the same through the program itself, from files
+    game = {"game_id": "g", "source_sha256": "g", **clip}
+    monkeypatch.setattr(clip_path, "read_game", lambda folder: (game, {"samples": []}))
+    rows = write(tmp_path / "finds.json", {"frames": finds, "people": people})
+    alone = write(tmp_path / "hare.json", {"frames": {str(t): [ball[t]] for t in looks}})  # fmt: skip
+    args = ["--game-dir", tmp_path, "--field", field, "--players", rows, "--finds", rows, "--every", 8]  # fmt: skip
+    args += ["--crowd", "beside", "--framing", "wide45"]
+    clip_path.main([str(a) for a in [*args, "--wary", alone, "--out", tmp_path / "main"]])  # fmt: skip
+    path = json.loads((tmp_path / "main" / "hare-track-evidence.json").read_text())["final"]  # fmt: skip
+    receipt = json.loads((tmp_path / "main" / "cpu-receipt.json").read_text())
+    assert not at_thing(path) and len(receipt["wary"]["taken off"]) > 20
+    assert 0 < receipt["wary"]["seconds"] < receipt["choose_seconds"]
+    with pytest.raises(SystemExit, match="wary goes alone"):
+        clip_path.main([str(a) for a in [*args, "--wary", alone, "--strike-outside", 5, "--out", tmp_path / "no"]])  # fmt: skip
+
+
 def test_a_hole_of_any_length_gets_a_straight_line_but_not_half_time():
     nan = float("nan")
     frames = [0, 8, 16, 24, 32, 40, 1000, 1008, 1016]

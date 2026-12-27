@@ -113,7 +113,9 @@ def pointed(asked: list[str]) -> list:
             if (
                 m := re.fullmatch(
                     POINTED,
-                    w.removesuffix("-line")
+                    w.removesuffix("-wary-kept")
+                    .removesuffix("-wary")
+                    .removesuffix("-line")
                     .removesuffix("-mid")
                     .removesuffix("-fill")
                     .removesuffix("-noplayers")
@@ -136,6 +138,17 @@ def choosing(way: str, work: Path, a, margin) -> list:
         call[call.index("--out") + 1] = work / "out" / way
         at = call.index("--every")
         return [*call[:at], "--players-every", 0, *call[at:]]
+    if way.endswith(("-wary", "-wary-kept")):  # two_stage_finds.WARY, WARY_KEPT
+        base = way[: way.index("-wary")]
+        call = choosing(base, work, a, margin)
+        told = [text.split("=", 1)[1].split(",") for text in a.other if text.startswith("s=")]  # fmt: skip
+        if not told:
+            raise SystemExit(f"refused: {way} needs --other s=...")
+        if way.endswith("-kept"):
+            call[call.index("--finds") + 1] = work / "finds" / f"{way}.json"
+        call[call.index("--out") + 1] = work / "out" / way
+        at = call.index("--every")
+        return [*call[:at], "--wary", *told[0], *call[at:]]
     if way.endswith("-twice"):  # two_stage_finds.TWICE
         call = choosing(way.removesuffix("-twice"), work, a, margin)
         at = call.index("--out")
@@ -286,7 +299,9 @@ def count(a) -> None:
         if re.fullmatch(r"b-hare-w\d+a", w):
             every_way += [w[:-1] + "d", w[:-1] + "d3"]
     every_way += ["b-hare-mix0d", "b-hare-mix0d3", "b-hare-mix0p", "b-hare-mix0v"]
-    every_way += [w for w in BASE if w.endswith(("-twice", "-noplayers", *FROM_OTHERS))]
+    every_way += [
+        w for w in BASE if w.endswith(("-twice", "-noplayers", "-wary", *FROM_OTHERS))
+    ]
     if unknown := [w for w in asked if w not in every_way]:
         raise SystemExit(f"refused: there is no way {unknown}")
     for number in range(1, len(rounds) + 1):
