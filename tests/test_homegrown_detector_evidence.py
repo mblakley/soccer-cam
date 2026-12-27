@@ -162,6 +162,8 @@ def test_default_candidate_cache_binding_survives_optional_evidence():
             "near_model_path",
             "hare_model_path",
             "hare_way",
+            "hare_read_ahead",
+            "hare_on_processor",
             "observation_profile",
             "detect_frame_phase",
             "shared_motion_strength",
