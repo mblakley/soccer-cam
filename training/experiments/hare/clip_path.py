@@ -542,6 +542,64 @@ def filling(places: dict[int, tuple]):
         continuity_recovery.recover_track = was
 
 
+def across(frames, times, xy, sure, hold_s: float) -> tuple:
+    """A track with a straight line over every hole between two places, however long, and as sure there as the framer is of a hole it
+    bridges itself. A hole with a longer step between looks in it, as at half-time, stays one. Also which looks were given a place."""
+    xy, sure = np.array(xy, float), np.array(sure, float)
+    given = np.zeros(len(xy), bool)
+    frames, times = np.asarray(frames), np.asarray(times, float)
+    have, step = np.flatnonzero(np.isfinite(xy).all(1)), min(np.diff(frames), default=0)
+    for a, b in zip(have[:-1], have[1:], strict=True):
+        if b - a == 1 or np.diff(frames[a : b + 1]).max() > step:
+            continue
+        k = np.arange(a + 1, b)
+        since, left = times[k] - times[a], times[b] - times[k]
+        xy[k] = xy[a] + (since / (times[b] - times[a]))[:, None] * (xy[b] - xy[a])
+        sure[k] = np.maximum(0.3, 1.0 - np.minimum(since, left) / hold_s)
+        given[k] = True
+    return xy, sure, given
+
+
+@contextlib.contextmanager
+def aiming(how: str, people: dict, size, path: dict):
+    """What the camera is given in a hole of the ball's track: ``line``, the straight line between the places on both sides, or ``mid``,
+    halfway between that and the middle of the players, which is taken on a straight line between the looks with players. A hole is
+    where the finished ``path`` is on no find and the framer has no place, or holds the camera at an earlier one; a hole it goes
+    over in a straight line itself is none. Gives the looks that got a place."""
+    from video_grouper.inference import continuity_recovery  # noqa: PLC0415
+    from video_grouper.inference.experiment_framer import (  # noqa: PLC0415
+        players_center,
+    )
+
+    was = continuity_recovery.recover_track
+
+    looks: list[int] = []
+
+    def put_in(frames, times, active, positions, *more, **options):
+        xy, sure, events = was(frames, times, active, positions, *more, **options)
+        cfg, xy = options["track_cfg"], np.array(xy, float)
+        found = np.array([path.get(str(int(t)), ("", "", ""))[2] == "chosen" for t in frames])  # fmt: skip
+        xy[~found & ~(xy == positions).all(1)] = np.nan  # held, or lost
+        xy, sure, given = across(frames, times, xy, sure, cfg.interp_max_s)
+        if how == "mid" and given.any():
+            boxes = [np.asarray(people.get(str(int(t))) or [], float).reshape(-1, 4) / [*size, *size] for t in frames]  # fmt: skip
+            middle = players_center(boxes, *size, options["polygon"] if cfg.play_zone_cost > 0 else None)  # fmt: skip
+            known = np.isfinite(middle).all(1)
+            if not known.any():
+                raise SystemExit("refused: --aim mid without a single player")
+            there = np.stack([np.interp(frames, np.asarray(frames)[known], middle[known, i]) for i in (0, 1)], 1)  # fmt: skip
+            xy[given] = (xy[given] + there[given]) / 2
+        looks[:] = np.asarray(frames)[given].tolist()
+        sure = np.where(np.isfinite(xy).all(1), sure, 0.0)
+        return xy, sure, events
+
+    continuity_recovery.recover_track = put_in
+    try:
+        yield looks
+    finally:
+        continuity_recovery.recover_track = was
+
+
 def empty_looks(path: dict, other: dict, looks, fps: float) -> dict[int, tuple]:
     """Where ``other`` is at the looks at which ``path`` has no position. Both are read as ``game_table.load`` does: the finds
     the path goes through and the straight line over holes of up to ``BRIDGE_S``."""
@@ -713,6 +771,8 @@ def main(argv=None):
         help="folders of two chosen paths, the first chosen with this call: its looks without a position get the other's, and the "
         "camera is planned from both",
     )
+    ap.add_argument("--aim", choices=("line", "mid"), help="with --of: only the camera is planned anew, with this place to look at where the path has none (aiming)")  # fmt: skip
+    ap.add_argument("--of", type=Path, metavar="SAME", help="folder of the finished path, chosen with this call; it stays as it is")  # fmt: skip
     ap.add_argument("--ball-px", type=float, help="px a model's crops are sized to the ball for (sized10: 10); none for crops of one size")  # fmt: skip
     ap.add_argument("--hare-margin", type=float, default=100, help="px beyond the outline the first finder's crops reach")  # fmt: skip
     ap.add_argument(
@@ -772,8 +832,10 @@ def main(argv=None):
         raise SystemExit("refused: --check-keeps-scores goes with --check")
     if a.between and (a.ask or a.repair or a.check or a.strike_outside or saved or a.start or a.restart_by_time or a.top != TOP or a.every % 2):  # fmt: skip
         raise SystemExit("refused: --between goes alone, with an even --every")
-    if a.fill and (a.ask or a.repair or a.check or a.strike_outside or a.between or saved or a.ball_only or a.only):  # fmt: skip
-        raise SystemExit("refused: --fill goes alone")
+    if bool(a.aim) != bool(a.of):
+        raise SystemExit("refused: --aim and --of go together")
+    if (a.fill or a.aim) and (a.ask or a.repair or a.check or a.strike_outside or a.between or saved or a.ball_only or a.only or a.fill and a.aim):  # fmt: skip
+        raise SystemExit("refused: --fill goes alone, and so does --aim")
     if a.top < 1 or a.top != TOP and (a.check or a.repair):
         raise SystemExit("refused: --top is 1 or more, without --check and --repair")
     if a.near_far and not a.also:
@@ -961,8 +1023,23 @@ def main(argv=None):
                 raise SystemExit(f"refused: {folder} is of another video or step")
         base = paths[0]["final"]
         put_in = empty_looks(base, paths[1]["final"], list(map(int, finds)), clip["fps"])  # fmt: skip
-    with filling(put_in) if a.fill else contextlib.nullcontext():
-        path = chosen()
+    if a.aim:
+        done, base = (json.loads((a.of / name).read_bytes()) for name in ("cpu-receipt.json", "hare-track-evidence.json"))  # fmt: skip
+        if (done["source_sha256"], done["every"]) != (clip["source_sha256"], a.every):
+            raise SystemExit(f"refused: {a.of} is of another video or step")
+        base = base["final"]
+        with aiming(a.aim, people, clip["size"], base) as given:
+            path = chosen()
+        found = {t: p for t, p in base.items() if p[2] == "chosen"}
+        if found != {t: path.get(t) for t in found}:
+            raise SystemExit(f"refused: chosen again, the path of {a.of} is another")  # fmt: skip
+        aimed = {"how": a.aim, "looks": len(given), "of": a.of.name}
+        aimed["held before"] = sum(str(t) in base for t in given)
+        path, choosings = base, done["choosings"]
+    else:
+        aimed = {}
+        with filling(put_in) if a.fill else contextlib.nullcontext():
+            path = chosen()
     if a.fill:
         # only the empty looks may be new, or this is not that path
         kept = {t: p for t, p in path.items() if int(t) not in put_in}
@@ -1029,6 +1106,7 @@ def main(argv=None):
         "checked": checked,
         "between": between,
         "filled": {"looks": len(put_in), "from": a.fill[1].name} if a.fill else {},
+        "aimed": aimed,
         "ask_run": a.ask_run,
         "ask_rounds": asks,
         "ask_settled": sure,

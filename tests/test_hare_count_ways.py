@@ -201,6 +201,15 @@ def test_a_filled_way_is_made_from_two_paths():
     for w in (rare, "b-hare-mix0-4th", "b-hare1s-prev-keepc-2nd-lost"):
         assert f"--finds w/finds/{w}.json --players-every 4 --every 8" in call(w, pointed_players_every=4)  # fmt: skip
     assert count_ways.pointed([f"{rare}-fill", "b-hare1s-prev-keepc-2nd-lost"]) == ["--pointed", 1, 2]  # fmt: skip
+    # the same path with the camera planned anew: from one finished path, at the hours of that way
+    one = "b-hare1s-prev-keepc"
+    for how in ("line", "mid"):
+        w = f"{one}-{how}"
+        assert count_ways.pointed([w]) == ["--pointed", 1]
+        assert count_ways.needed([w]) == {"b", "b-hare1-prev", "b-hare1s-prev", one, w}
+        more = f"--aim {how} --of w/out/{one} --out w/out/{w} "
+        assert call(w, pointed_players_every=4) == call(one, pointed_players_every=4).replace(f"--out w/out/{one} ", more)  # fmt: skip
+        assert t.finds_of(w) == one
     # its hours are the pointer's and one more choosing
     assert t.finds_of(way) == base
     rows = [{"way": base, "looks": "100", "tiles_mean": "2.08", "crops": "300"}]

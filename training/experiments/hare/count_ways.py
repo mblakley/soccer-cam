@@ -47,6 +47,8 @@ TESTS = [
 CHECKED = ("b-hare-f", "b-follow-g")
 POINTED = r"b-(?:hare|prev)(\d+)s?(?:-prev)?(?:-\d+|-keepc?)?(?:-2nd(?:-lost)?|-4th)?"  # Detector B in a few tiles only, and only its finds
 
+FROM_OTHERS = ("-fill", "-line", "-mid")  # made from finished paths
+
 
 def say(text: str) -> None:
     print(time.strftime("%m-%d %H:%M:%S"), text, flush=True)
@@ -111,7 +113,9 @@ def pointed(asked: list[str]) -> list:
             if (
                 m := re.fullmatch(
                     POINTED,
-                    w.removesuffix("-fill")
+                    w.removesuffix("-line")
+                    .removesuffix("-mid")
+                    .removesuffix("-fill")
                     .removesuffix("-noplayers")
                     .removesuffix("-twice"),
                 )
@@ -136,6 +140,11 @@ def choosing(way: str, work: Path, a, margin) -> list:
         call = choosing(way.removesuffix("-twice"), work, a, margin)
         at = call.index("--out")
         return [*call[:at], "--between", *a.b, "--out", work / "out" / way, *call[at + 2 :]]  # fmt: skip
+    if way.endswith(("-line", "-mid")):  # two_stage_finds.AIMED
+        base, how = way.rsplit("-", 1)
+        call = choosing(base, work, a, margin)
+        at = call.index("--out")
+        return [*call[:at], "--aim", how, "--of", work / "out" / base, "--out", work / "out" / way, *call[at + 2 :]]  # fmt: skip
     if way.endswith("-fill"):  # two_stage_finds.FILL
         from training.experiments.hare.two_stage_finds import (  # noqa: PLC0415
             filled_from,
@@ -234,7 +243,7 @@ def count(a) -> None:
     now = setting(a, version["code"]["commit"])
     if a.paths_of:
         every = needed([w for w in re.split("[,/]", a.only) if w])
-        now = take_over(a.paths_of, work, now, {w for w in every if not w.endswith("-fill")})  # fmt: skip
+        now = take_over(a.paths_of, work, now, {w for w in every if not w.endswith(FROM_OTHERS)})  # fmt: skip
     keep_setting(work, now)
     (work / "out").mkdir(parents=True, exist_ok=True)
     run("pytest", "-q", "-p", "no:cacheprovider", "--basetemp", work / "pytest", *TESTS)
@@ -277,7 +286,7 @@ def count(a) -> None:
         if re.fullmatch(r"b-hare-w\d+a", w):
             every_way += [w[:-1] + "d", w[:-1] + "d3"]
     every_way += ["b-hare-mix0d", "b-hare-mix0d3", "b-hare-mix0p", "b-hare-mix0v"]
-    every_way += [w for w in BASE if w.endswith(("-twice", "-noplayers", "-fill"))]
+    every_way += [w for w in BASE if w.endswith(("-twice", "-noplayers", *FROM_OTHERS))]
     if unknown := [w for w in asked if w not in every_way]:
         raise SystemExit(f"refused: there is no way {unknown}")
     for number in range(1, len(rounds) + 1):
@@ -297,9 +306,9 @@ def count(a) -> None:
             if out.exists():
                 out.rename(out.with_name(f"{way}.unfinished-{time.strftime('%H%M%S')}"))
             calls.append(choosing(way, work, a, margin))
-        # a filled path is made from two finished ones
-        for part in ("", "-fill"):
-            these = [c for c in calls if ("--fill" in c) == bool(part)]
+        # a filled path is made from two finished ones, one with another camera from one
+        for part in ("", "-from-others"):
+            these = [c for c in calls if ("--fill" in c or "--of" in c) == bool(part)]
             run_together(these, work / "logs" / f"{number}{part}-{time.strftime('%H%M%S')}", a.at_once)  # fmt: skip
         tiles = into / "tiles-all.csv"
         run(HARE + "two_stage_finds", "--passes", work / "finds" / "tiles.csv", "--paths", work / "out", "--field", a.field,

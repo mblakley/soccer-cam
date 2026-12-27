@@ -2,7 +2,7 @@
 
 import hashlib
 import json
-from contextlib import nullcontext
+from contextlib import contextmanager, nullcontext
 
 import numpy as np
 import pytest
@@ -671,6 +671,27 @@ def test_without_a_camera_the_ball_takes_the_same_path(tmp_path, mock_file_syste
         assert all(path[str(t)][:2] == [*xy] for t, xy in places.items())
         camera = json.loads((out / "clip-framer-camera-path.json").read_text())
         assert (camera["frames"] == cameras[0]["frames"]) == (not places)
+    # with a hole of 8 s the camera is planned anew from what it is given there, and every place of the ball stays
+    holed = {t: [] if 400 <= int(t) < 560 else rows for t, rows in finds.items()}
+    seen_to = {}
+    for how in ("now", "line", "mid"):
+        out = tmp_path / how
+        out.mkdir()
+        before = seen_to["now"][0] if seen_to else {}
+        with clip_path.aiming(how, people, SIZE, before) if before else nullcontext([]) as given:  # fmt: skip
+            path = clip_path.choose(clip, field, holed, people, out)
+        camera = json.loads((out / "clip-framer-camera-path.json").read_text())
+        seen_to[how] = path, camera["frames"], given
+    now, line, mid = (seen_to[how][0] for how in ("now", "line", "mid"))
+    new = [str(t) for t in seen_to["line"][2]]
+    assert new and seen_to["mid"][2] == seen_to["line"][2]
+    for other in (line, mid):
+        assert {t: p for t, p in other.items() if t not in new} == {t: p for t, p in now.items() if t not in new}  # fmt: skip
+    assert not any(now.get(t, ("", "", ""))[2] == "chosen" for t in new)
+    assert all(line[t][:2] != mid[t][:2] for t in new)
+    steps = np.diff([line[t][:2] for t in new], axis=0)  # one straight line, evenly
+    assert len(steps) > 5 and np.allclose(steps, steps[0], atol=1e-6)
+    assert len({json.dumps(frames) for _, frames, _ in seen_to.values()}) == 3
     # the camera finds its way without a single player, and so does the ball
     out = tmp_path / "nobody"
     out.mkdir()
@@ -772,6 +793,67 @@ def test_the_path_is_chosen_again_with_a_tile_between_two_looks(tmp_path, mock_f
         clip_path.main([str(a) for a in [*args, "--ask", tiles, "--out", tmp_path / "no"]])  # fmt: skip
     with pytest.raises(SystemExit, match="looks between"):
         clip_path.main([str(a) for a in [*args[:-1], rows, "--out", tmp_path / "no"]])
+
+
+def test_a_hole_of_any_length_gets_a_straight_line_but_not_half_time():
+    nan = float("nan")
+    frames = [0, 8, 16, 24, 32, 40, 1000, 1008, 1016]
+    x = [nan, 100, nan, nan, nan, 140, nan, 200, nan]
+    xy = [[v, 2 * v] for v in x]
+    sure = [0.0 if v != v else 1.0 for v in x]
+    got, how_sure, given = clip_path.across(frames, [t / 20 for t in frames], xy, sure, 1.0)  # fmt: skip
+    assert got[2:5].tolist() == [[110, 220], [120, 240], [130, 260]]
+    assert how_sure.round(2).tolist() == [0, 1, 0.6, 0.3, 0.6, 1, 0, 1, 0]
+    assert given.tolist() == [2 <= n <= 4 for n in range(9)]
+    assert np.isnan(got[[0, 6, 8]]).all()
+
+
+def test_the_camera_alone_is_planned_anew_and_the_path_stays(tmp_path, mock_file_system, monkeypatch):  # fmt: skip
+    game = {"game_id": "g", "source_sha256": "g", "size": SIZE, "n": 1200, "fps": 20.0}
+    monkeypatch.setattr(clip_path, "read_game", lambda folder: (game, {"samples": []}))
+    looks = range(0, 400, 8)
+    mine = {str(t): [] if 160 <= t <= 200 else [[3000.0 + t, 600.0, 0.5]] for t in looks}  # fmt: skip
+    field = write(tmp_path / "field.json", {"polygon": FIELD})
+    given: list = []
+
+    def choose(clip, field, finds, *more):
+        path = {t: [*f[0][:2], "chosen"] for t, f in finds.items() if f}
+        return path | {t: [1.0, 1.0, "interp"] for t in finds if given and t not in path}  # fmt: skip
+
+    @contextmanager
+    def aiming(how, people, size, path):
+        given.append((how, size))
+        yield [int(t) for t in mine if t not in path]
+        given.clear()
+
+    monkeypatch.setattr(clip_path, "choose", choose)
+    monkeypatch.setattr(clip_path, "aiming", aiming)
+
+    def run(name, finds, *more):
+        rows = write(tmp_path / f"{name}.json", {"frames": finds, "people": dict.fromkeys(finds, [])})  # fmt: skip
+        out = tmp_path / "out" / name
+        args = ["--game-dir", tmp_path, "--field", field, "--players", rows, "--finds", rows]  # fmt: skip
+        clip_path.main([str(a) for a in [*args, "--every", 8, *more, "--out", out]])
+        return [json.loads((out / f"{n}.json").read_text()) for n in ("hare-track-evidence", "cpu-receipt")]  # fmt: skip
+
+    (tmp_path / "out").mkdir()
+    first, _ = run("first", mine)
+    same = ("--aim", "mid", "--of", tmp_path / "out" / "first")
+    path, receipt = run("mid", mine, *same)
+    assert path == first and receipt["choosings"] == 1
+    assert receipt["aimed"] == {
+        "how": "mid",
+        "looks": 6,
+        "of": "first",
+        "held before": 0,
+    }
+    other = {t: [[4000.0, 700.0, 0.5]] for t in mine}
+    with pytest.raises(SystemExit, match="is another"):
+        run("wrong", other, *same)
+    with pytest.raises(SystemExit, match="go together"):
+        run("no", mine, "--aim", "line")
+    with pytest.raises(SystemExit, match="so does --aim"):
+        run("no", mine, *same, "--strike-outside", 5)
 
 
 def test_a_look_without_a_position_gets_the_one_of_the_other_path(tmp_path, mock_file_system, monkeypatch):  # fmt: skip

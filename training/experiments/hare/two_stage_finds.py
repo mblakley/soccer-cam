@@ -202,6 +202,9 @@ FILLED = (
     "b-hare2s-prev-keepc-4th",
 )
 BASE |= {f"{w}{FILL}": w for w in FILLED}
+# the same path, but in its gaps the camera is given the straight line over them, or the point halfway from it to the players
+AIMED = ("-line", "-mid")
+BASE |= {f"b-hare1s-prev-keepc{x}": "b-hare1s-prev-keepc" for x in AIMED}
 SEEN_PX = 60.0  # as near as the strong path is read (strong_path.APART_PX)
 LISTED_S = 5.0  # a hold this long is listed with its time
 SURE_S = 2.0  # a stretch on a wrong object this long has to be found out
@@ -365,7 +368,9 @@ def run(grid, b, hare, looks, top, hold, expect_floor):
 
 def finds_of(way: str) -> str:
     """The way whose finds the path of ``way`` was chosen from: its own without these endings, else its base's."""
-    own = way.removesuffix(FILL).removesuffix(NO_PLAYERS).removesuffix(TWICE)
+    own = way
+    for ending in (*AIMED, FILL, NO_PLAYERS, TWICE):
+        own = own.removesuffix(ending)
     return own if own != way else BASE.get(way, "")
 
 
