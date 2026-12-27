@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import json
-from functools import partial
 from hashlib import sha256
 from itertools import pairwise
 from pathlib import Path
@@ -299,19 +298,19 @@ def solve_clip_framer(
         }
     )
     offset = settings.select_framer_global_offset
-    plan = partial(
-        plan_clip,
-        near=near,
-        g_start=start + offset,
-        g_end=end + offset,
-        hybrid=bool(near),
-        track_cfg=track_cfg,
-        path_cfg=path_cfg,
-        field_size=field_size_for_clip(field, settings.select_framer_field_format),
-        near_canvas=NearCanvas.from_artifact(art, (obs["width"], obs["height"])),
-        recover_camera_track=not reference,
-        reference_projection=reference,
-    )
+    options = {
+        "hybrid": bool(near),
+        "track_cfg": track_cfg,
+        "path_cfg": path_cfg,
+        "field_size": field_size_for_clip(field, settings.select_framer_field_format),
+        "near_canvas": NearCanvas.from_artifact(art, (obs["width"], obs["height"])),
+        "recover_camera_track": not reference,
+        "reference_projection": reference,
+    }
+
+    def plan(seen: dict, **more):
+        return plan_clip(seen, near, start + offset, end + offset, **options, **more)
+
     commands, diagnostics, track = plan(obs)
     # The Hare pointer's "-fill" way: where the chosen track has no place, the track chosen from the small
     # model's own finds stands in, and the camera is planned from both.
