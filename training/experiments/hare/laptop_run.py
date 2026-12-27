@@ -12,6 +12,7 @@ Usage: python -m training.experiments.hare.laptop_run --game-dir DIR --hare RUN_
 """
 
 import argparse
+import gc
 import json
 import subprocess
 import sys
@@ -248,6 +249,12 @@ def run(a) -> dict:
         "tiles_a_look": sum(len(asked[t]) for t in done) / len(done), "crops_a_look": len(grid),
         "seconds": clock.seconds, "units": clock.units, "overhead_s": loaded,
     }  # fmt: skip
+    # the chooser is a program of its own and takes memory of its own: give back the models and the pictures first
+    del model, single, session, detector, detector_session, person_session
+    pictures.clear()
+    image = picture = None
+    gc.collect()
+    note(progress, mark="freed", **memory())
     result["choose"] = choose(a, done, clock)
     note(progress, mark="chosen", choose=result["choose"], **memory())
     result["memory"], result["frames_kept"] = memory(), kept

@@ -22,7 +22,7 @@ param(
     [int]$LimitMinutes = 30,
     [int]$LoopSeconds = 1200,
     [int]$ChooseSeconds = 450,
-    [double]$NeedGB = 6.0,
+    [double]$NeedGB = 5.5,
     [int]$QuietSeconds = 60,
     [int]$WaitQuietMinutes = 10,
     [switch]$AnyChip
