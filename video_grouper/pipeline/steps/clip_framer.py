@@ -57,6 +57,8 @@ class ClipFramerSettings(BaseModel):
     # For the Hare pointer only: a weak find the track comes to afresh, or one outside the field without a strong
     # score, is taken up only if it is confirmed; until then the last place is kept.
     select_framer_confirm_finds: bool = False
+    # Where the chosen track leaves the field and is found again at the same place, the camera stays there.
+    select_framer_hold_exits: bool = False
 
 
 def view_for_recording(view: str, width: int) -> dict:
@@ -310,6 +312,9 @@ def solve_clip_framer(
         "recover_camera_track": not reference,
         "reference_projection": reference,
     }
+
+    if settings.select_framer_hold_exits:
+        options["hold_exits"] = True
 
     if settings.select_framer_confirm_finds and "hare" in art:
         if "hare_finds_frames" not in art:

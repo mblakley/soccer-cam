@@ -8,7 +8,7 @@ import av
 import numpy as np
 import pytest
 
-from video_grouper.inference import hare_confirm, hare_pointer, hare_search
+from video_grouper.inference import exit_hold, hare_confirm, hare_pointer, hare_search
 from video_grouper.inference.hare_scorer import edge_px, rescore
 from video_grouper.pipeline.steps import ball_detect
 from video_grouper.pipeline.steps.clip_framer import empty_places
@@ -536,3 +536,68 @@ def test_a_still_thing_outside_the_outline_is_not_confirmed():
         _choose_the_first, times, rows, seen, outline, (7680, 2160)
     )
     assert choice[0] == 0
+
+
+SQUARE = [[0, 0], [4000, 0], [4000, 2000], [0, 2000]]
+
+
+def _track(lost, places=None, on_again=(), n=300, frames=None, edge=100.0):
+    """A look every 0.4 s, on a find except at the looks ``lost`` = [first, end)."""
+    on = np.ones(n, bool)
+    on[lost[0] : lost[1]] = False
+    on[list(on_again)] = True
+    xy = np.tile([edge, 1000.0], (n, 1))
+    for k, at in (places or {}).items():
+        xy[k] = at
+    frames = np.arange(n) * 8 if frames is None else frames
+    return frames, frames / 20, on, xy
+
+
+def _exits(*args, **kwargs):
+    return exit_hold.exits(*_track(*args, **kwargs), SQUARE)
+
+
+def test_exits_found_near_the_outline_after_a_gap():
+    # the last find is look 9, the next is look 20: held to 1 s before it, then the place it comes back at
+    (h,) = _exits((10, 20))
+    assert (h["from"], h["place"], h["back"]) == (9, (100.0, 1000.0), 20)
+    assert h["held"] == list(range(10, 18)) and h["ahead"] == [18, 19]
+    # 150 px inside or outside the outline and no more; 2 s without a find and no less
+    assert _exits((10, 20), edge=150.0) and _exits((10, 20), edge=-150.0)
+    assert not _exits((10, 20), edge=151.0) and not _exits((10, 20), edge=-151.0)
+    assert _exits((10, 14)) and not _exits((10, 13))
+    # lone finds and pairs do not end it, three in a row do
+    (h,) = _exits((10, 60), {25: (100.0, 900.0)}, (25, 40, 41, *range(50, 60)))
+    assert (h["back"], h["held"][-1]) == (50, 47)
+    # at most 60 s
+    (h,) = _exits((10, 200))
+    assert h["held"] == list(range(10, 160)) and h["ahead"] == []
+
+
+def test_no_hold_goes_over_a_break_in_the_looks():
+    frames = np.arange(300) * 8
+    frames[30:] += 5000
+    (h,) = _exits((20, 40), frames=frames)
+    assert h["held"] == list(range(20, 30)) and (h["ahead"], h["back"]) == ([], None)
+
+
+def test_held_moves_the_camera_only_where_the_ball_comes_back_to_that_place():
+    for back_x, kept in ((100.0, True), (240.0, True), (260.0, False)):
+        frames, times, on, xy = _track((10, 20), {20: (back_x, 1000.0)})
+        conf = on.astype(float)
+        given = np.tile([2000.0, 500.0], (len(on), 1))
+        seen = xy.copy()
+        out, sure = exit_hold.held(frames, times, xy, conf, given, conf, SQUARE)
+        assert np.array_equal(xy, seen) and np.all(given == [2000.0, 500.0])
+        if not kept:
+            assert np.array_equal(out, given) and np.array_equal(sure, conf)
+            continue
+        assert np.all(out[10:18] == [100.0, 1000.0])
+        assert np.all(out[18:20] == [back_x, 1000.0])
+        assert np.all(sure[10:20] == exit_hold.HELD_SURE)
+        assert np.array_equal(out[20:], given[20:]) and sure[20] == 1.0
+    # a gap with no return is not held
+    frames, times, on, xy = _track((290, 300))
+    conf = on.astype(float)
+    out, sure = exit_hold.held(frames, times, xy, conf, xy, conf, SQUARE)
+    assert np.array_equal(sure, conf)

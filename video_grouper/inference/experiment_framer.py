@@ -1050,6 +1050,7 @@ def plan_clip(
     reference_projection: bool = True,
     put_in: dict[int, tuple[float, float]] | None = None,
     confirm: dict[int, list] | None = None,
+    hold_exits: bool = False,
 ):
     """Plan a camera path for global frames ``[g_start, g_end)``.
 
@@ -1064,7 +1065,8 @@ def plan_clip(
     game's pose, needed when ``path_cfg.zoom_size_source == "camera_model"``.
     ``put_in``: ``{frame: (x, y)}`` places for the ball once its track is chosen, as good as finds for the camera.
     ``confirm``: ``{frame: [[x_px, y_px, score], ...]}``, the Hare's own finds; with them a doubtful find must be confirmed
-    (:mod:`video_grouper.inference.hare_confirm`)."""
+    (:mod:`video_grouper.inference.hare_confirm`).
+    ``hold_exits``: hold the camera where the ball left the field (:mod:`video_grouper.inference.exit_hold`)."""
     if path_cfg.zoom_size_source not in ("flat", "camera_model"):
         raise ValueError(f"unknown zoom_size_source {path_cfg.zoom_size_source!r}")
     if path_cfg.zoom_size_source == "camera_model" and camera_model is None:
@@ -1203,6 +1205,7 @@ def plan_clip(
         track_cfg,
         image_size=(width, height),
     )
+    seen_xy, seen_conf = ball_xy, conf
     recovery = None
     if recover_camera_track:
         from video_grouper.inference.continuity_recovery import (
@@ -1227,6 +1230,12 @@ def plan_clip(
             image_size=(width, height),
             polygon=polygon,
             geometry=geometry,
+        )
+    if hold_exits:
+        from video_grouper.inference.exit_hold import held  # noqa: PLC0415
+
+        ball_xy, conf = held(
+            frames[span], times[span], seen_xy, seen_conf, ball_xy, conf, polygon
         )
     if put_in:
         ball_xy, conf = np.array(ball_xy, float), np.array(conf, float)

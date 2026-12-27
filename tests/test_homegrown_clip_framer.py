@@ -215,3 +215,30 @@ def test_which_far_balls_are_doubted_reaches_the_ball_path(
         art, str(field), tmp_path / "trajectory.json", ClipFramerSettings(**settings)
     )
     assert asked["track"].play_only_beside is only_beside
+
+
+@pytest.mark.parametrize(
+    ("settings", "asked_for"),
+    [({}, None), ({"select_framer_hold_exits": True}, True)],
+)
+def test_holding_where_the_ball_left_is_asked_only_when_set(
+    tmp_path, monkeypatch, settings, asked_for
+):
+    art = {"src_w": 7680, "src_h": 2160, "fps": 20.0, "n_frames": 9}
+    art["observation_profile"] = "production"
+    art["frames"] = {str(i): [[1822, 438, 0.329, 8]] for i in (0, 4, 8)}
+    art["people"] = {str(i): [[90, 110, 110, 220]] for i in (0, 4, 8)}
+    field = tmp_path / "field_polygon.json"
+    field.write_text(json.dumps({"polygon": [[100, 150]] * 10}), encoding="utf-8")
+    asked = {}
+
+    def plan(obs, near, start, end, **kwargs):
+        asked.update(kwargs)
+        track = {"frames": [0, 4], "ball_xy": [[1822, 438], [1780, 451]]}
+        return [[2769.0, 754.0, 40.0]] * (end - start), {"fps": 20}, track
+
+    monkeypatch.setattr(experiment_framer, "plan_clip", plan)
+    solve_clip_framer(
+        art, str(field), tmp_path / "trajectory.json", ClipFramerSettings(**settings)
+    )
+    assert asked.get("hold_exits") is asked_for
