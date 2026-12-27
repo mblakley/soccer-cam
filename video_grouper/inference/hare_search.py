@@ -162,3 +162,21 @@ class HareSearch:
                     if not _in(x0 + x, y0 + y, self.stamp)
                 ]
         return ranked(found, self.polygon)
+
+    def window(
+        self, pictures: dict[int, np.ndarray], centre: tuple[float, float]
+    ) -> list[tuple[float, float, float]]:
+        """The finds ``(x, y, score)`` of one crop centred on ``centre``."""
+        width, height = self.size
+        c = self.crop
+        x0 = int(np.clip(round(centre[0]) - c // 2, 0, width - c))
+        y0 = int(np.clip(round(centre[1]) - c // 2, 0, height - c))
+        views = {o: pictures[o][y0 : y0 + c, x0 : x0 + c] for o in self.offsets}
+        one = np.empty_like(self._batch[:1])
+        crop_input(views, self.offsets, one[0])
+        heat, offset = self.session.run(["heat", "offset"], {"crops": one})
+        return [
+            (x0 + x, y0 + y, score)
+            for x, y, score in peaks(heat[0, 0], offset[0])
+            if not _in(x0 + x, y0 + y, self.stamp)
+        ]

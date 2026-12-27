@@ -18,12 +18,15 @@ With no configured or embedded selector, use the in-field confidence heuristic.
 from __future__ import annotations
 
 import asyncio
+import contextlib
+import functools
 import io
 import json
 import logging
+from collections.abc import Callable
 from dataclasses import replace
 from pathlib import Path
-from typing import BinaryIO, cast
+from typing import Any, BinaryIO, cast
 
 import numpy as np
 
@@ -57,8 +60,80 @@ from video_grouper.pipeline.steps.licensed_model import (
     selector_digest,
 )
 from video_grouper.pipeline.steps.render_motion import RenderMotion
+from video_grouper.utils.atomic_json import write_json
 
 logger = logging.getLogger(__name__)
+
+
+def _run_hare_window(
+    video_path: str,
+    folder: Path,
+    track_path: Path,
+    polygon_path: str,
+    offset: int,
+    out_path: Path,
+) -> None:
+    """:func:`video_grouper.inference.hare_pointer.between` over the chosen path, on the video's own frames."""
+    import av
+
+    from video_grouper.inference import hare_pointer
+    from video_grouper.inference.ball_detector import (
+        chip_decoder,
+        decode_thread_count,
+        decoded_frames,
+    )
+    from video_grouper.inference.hare_search import HareSearch, read_manifest
+    from video_grouper.inference.model_runtime import open_model
+
+    spec, _ = read_manifest(folder)
+    track = json.loads(track_path.read_bytes())
+    path = {
+        int(t) - offset: (float(xy[0]), float(xy[1]))
+        for t, xy in zip(track["frames"], track["ball_xy"], strict=True)
+        if xy is not None
+    }
+    polygon = np.asarray(
+        json.loads(Path(polygon_path).read_bytes())["polygon"], np.float32
+    )
+    open_video = functools.partial(av.open, video_path)
+    with contextlib.closing(open_video()) as box:
+        stream = box.streams.video[0]
+        width, height = stream.codec_context.width, stream.codec_context.height
+        fps = float(stream.average_rate or 20)
+    search = HareSearch(
+        open_model(folder / "hare.onnx", True), spec, polygon, width, height
+    )
+    chip = chip_decoder(open_video)
+    open_frames: Callable[..., Any] = open_video
+    conversion, threads = {}, decode_thread_count()
+    if chip is not None:
+        _, to_bgr, open_frames = chip
+        conversion, threads = {"to_bgr": to_bgr}, 0
+
+    def frames(wanted):
+        count = 0
+        with contextlib.closing(
+            decoded_frames(
+                open_frames,
+                wanted,
+                fps,
+                thread_count=threads,
+                queue_frames=8,
+                cpu_resume=open_video if chip else None,
+                **conversion,
+            )
+        ) as reading:
+            for frame in reading:
+                if frame.bgr is not None:
+                    yield count, frame.bgr
+                count += 1
+        return count
+
+    found = hare_pointer.between(frames, search, path)
+    write_json(
+        str(out_path), {"frames": {str(t + offset): f for t, f in found.items()}}
+    )
+    logger.info("select: %d positions between looks", len(found))
 
 
 class BallSelectStepConfig(ClipFramerSettings):
@@ -70,6 +145,10 @@ class BallSelectStepConfig(ClipFramerSettings):
     # Champion replay config (held-out validated): learned emission + static
     # hybrid, physics transitions, aerial bridge, out-of-bounds pin.
     select_emission_weight: float = 1.0
+    # A Hare model folder: after the clip framer has chosen the path, look once
+    # halfway between every two looks, in one crop centred on it, and write the
+    # finds to clip-framer-between.json. The path and the camera are not changed.
+    select_hare_window_model_path: str | None = None
     select_pnone_scale: float = 1.0
     select_static_w: float = 2.0
     select_phys_sigma_px: float = 5.0
@@ -452,6 +531,24 @@ class BallSelectStep(PipelineStep[BallSelectStepConfig]):
                 str(prepared.with_name("clip-framer-track.json")),
             )
             manifest.artifacts.pop("camera_recovery_path", None)
+            if folder := self.config.select_hare_window_model_path:
+                if manifest.get("render_motion_path"):
+                    raise ValueError(
+                        "select: the window between looks reads unstabilized video"
+                    )
+                between_path = prepared.with_name("clip-framer-between.json")
+                await asyncio.to_thread(
+                    _run_hare_window,
+                    str(in_path),
+                    Path(folder),
+                    prepared.with_name("clip-framer-track.json"),
+                    cast(str, polygon_path),
+                    self.config.select_framer_global_offset,
+                    between_path,
+                )
+                manifest.put("clip_framer_between_path", str(between_path))
+            else:
+                manifest.artifacts.pop("clip_framer_between_path", None)
             return True
         manifest.artifacts.pop(PLANNED_CLIP_KEY, None)
         manifest.artifacts.pop("clip_framer_diagnostics_path", None)

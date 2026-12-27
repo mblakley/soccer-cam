@@ -290,3 +290,29 @@ def test_reading_ahead_keeps_cached_results_and_the_default_binding(tmp_path):
     assert ball_detect._detector_sha256(step()) == ball_detect._detector_sha256(
         step(hare_read_ahead=False, hare_on_processor=True)
     )
+
+
+class _Window:
+    offsets = [-2, 0]
+    crop = 256
+
+    def __init__(self):
+        self.asked = []
+
+    def window(self, pictures, centre):
+        self.asked.append(
+            (int(pictures[0][0, 0, 0]), int(pictures[-2][0, 0, 0]), centre)
+        )
+        frame = self.asked[-1][0]
+        if frame == 12:
+            return [(150.0, 100.0, 0.2)]  # not sure enough
+        return [(centre[0] + 10, centre[1], 0.9), (centre[0], centre[1], 0.4)]
+
+
+def test_one_window_halfway_between_two_looks_of_the_path():
+    search = _Window()
+    path = {0: (100.0, 100.0), 8: (200.0, 100.0), 16: (200.0, 300.0), 32: (0.0, 0.0)}
+    found = hare_pointer.between(_video(40), search, path)
+    # frames 4 and 12 lie between looks of the path; 16-32 has no look at 24
+    assert search.asked == [(4, 2, (150.0, 100.0)), (12, 10, (200.0, 200.0))]
+    assert found == {4: [160.0, 100.0, 0.9]}
