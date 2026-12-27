@@ -2,6 +2,16 @@
 
 Each experiment has: hypothesis, method, result, conclusion. Failures are as valuable as successes.
 
+## 2026-12-26 — Planned: without a search for players, with the straight line over the camera's gaps (`b-hare1s-prev-keepc-noplayers-line`). Written after both games were read, before its count and before any count of `-line`
+
+Without players the path holds, and the camera, which turns to the middle of the picture in a gap, does not (entry below). The line needs no players. So the two are put together: the same finds, tiles and hours as `b-hare1s-prev-keepc-noplayers` (about 7.1 and 7.3 h), the camera as `-line`.
+
+- *Flag:* a late row. It can be second, never the name. `-line` and `-mid` are late rows too.
+- *Judged* by the camera rule against `b-hare1s-prev-keepc` as it is: no fewer marks in the picture on both games, fewer times of 5 s or more out of it on which both references agree, none over 8 s added.
+- *Printed:* every column that row has, the picture with its exact counts, the hours unrounded.
+- *A gap with no find after it, at the end of a half:* the camera stays at the last place until the half ends, with the lowest sureness of a gap (0.3); before the first find of a half it stands at that first place. Players are what it would turn to otherwise, and there are none. `-line` and `-mid` with players keep to what was ruled: there the camera does as now. In the first count of those two (84797a94) a held place at the end of a half would have been dropped by mistake; neither game has one, their halves begin and end on a find but for one look, so the numbers are not touched.
+- *Order:* after the count of `-line` and `-mid` on Fairport 05.30, before Fairport 05.28.
+
 ## 2026-12-26 — Result: without a search for players `b-hare1s-prev-keepc` has the ball in the picture at 95% of the marks on both games within 8 hours, but its camera leaves the ball about twice as often
 
 By the rule of 0cd483e9. MacBook, counts at a44fa23, table by f044dade. Both ways were added after both games were read: these two are the only ways of the table under 8 h that reach the target, and by the third form `b-hare1s-prev-keepc-noplayers`, the faster, is second; it is not the name. Fairport 05.30 is on the line exactly (266 of 266 needed).
