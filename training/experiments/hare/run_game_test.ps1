@@ -31,6 +31,7 @@
 # -BatchCheck 45 searches every 45th look of the first half again with the hare, crop by crop, and stops the run if the finds in batches
 # differ (look_speed.py: a find of 0.05 or more lacks a partner within 1 px and 0.01 at more than 1 in 100, or a best find changed)
 # or if fewer than 500 such finds were there to compare.
+# -Strips searches the same area with the hare in a few wide pieces in place of crops (field_score.py --strips); no -Batch with it.
 param(
   [Parameter(Mandatory)][string]$Work,
   [Parameter(Mandatory)][string]$Server,
@@ -51,6 +52,7 @@ param(
   [string[]]$SearchOnly = @(),
   [int]$Batch = 0,
   [int]$BatchCheck = 0,
+  [switch]$Strips,
   [double]$HareMargin = 100,   # px beyond the outline up to which the hare's finds are kept
   [string]$Provider = 'CUDAExecutionProvider',
   [double]$KeepFreeGB = 60,
@@ -96,6 +98,7 @@ Run @('-m', 'pytest', '-q', '-p', 'no:cacheprovider', '--basetemp', "$Work\pytes
       'tests/test_hare_game_table.py', 'tests/test_hare_clip_film.py', 'tests/test_hare_instrument_check.py', 'tests/test_far_person_rows.py')
 
 $source = "\\$Server\video\$Game"
+if ($Strips -and $Batch) { Stop-Run 'refused: batches are for crops, not strips' }
 if ($SearchOnly | Where-Object { $_ -notin 'hare', 'b' }) { Stop-Run 'refused: -SearchOnly takes hare and b' }
 if ($BatchCheck -and (-not $Batch -or ($SearchOnly -and 'hare' -notin $SearchOnly))) { Stop-Run 'refused: -BatchCheck needs -Batch and the hare' }
 $beside = if ($SearchOnly) { @('game.json') } else { @('game.json', 'ball_labels.jsonl', 'autocam_detections.jsonl') }
@@ -150,6 +153,7 @@ foreach ($h in $halves) {
               '--run', $HareDir, '--stage', "$Work\stage", '--every', "$Every", '--provider', $Provider,
               '--out', "$Work\rows\hare-h$n.json", '--require-clean')
     if ($Batch) { $call += '--batch', "$Batch" }
+    if ($Strips) { $call += '--strips' }
     if ($HareMargin -ne 100) { $call += '--margin', $HareMargin.ToString([Globalization.CultureInfo]::InvariantCulture) }
     Run $call
   }
