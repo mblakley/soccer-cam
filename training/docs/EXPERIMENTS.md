@@ -2,6 +2,39 @@
 
 Each experiment has: hypothesis, method, result, conclusion. Failures are as valuable as successes.
 
+## 2026-12-27 — Result: with a visible ball out of play stopping the clock where the restart is followed, one loss over 8 s is left for `b-hare2s-prev` with the confirming choice
+
+**The measure was changed twice by Mark after counts were read** (9:24 to 9:31 AM, and about 1:20 PM). Rule 170dd369, committed before the count. MacBook, 9827e6dd, live paths. Agreed times, Mark's answers and the reader's places together: how many of 5 s or more, over 8 s, the longest. `-fill` and `-wary-field` are late ways.
+
+| game | way | as before any change, agreed only | since this morning | IF it were a plain yes | **Mark's answer of 1:20 PM** |
+|---|---|---|---|---|---|
+| Fairport 05.30 | `b-hare2s-prev` | 1, 1, 8.9 s | 3, 1, 14.2 s | 3, 1, 8.1 s | **3, 1, 14.2 s** |
+| | with the confirming choice | 1, 1, 9.3 s | 2, 0, 7.5 s | 1, 0, 7.5 s | **2, 0, 7.5 s** |
+| | `b-hare1s-prev-fill` | 0 | 2, 1, 13.6 s | 2, 1, 13.6 s | **2, 1, 13.6 s** |
+| Lakefront | `b-hare2s-prev` | 3, 1, 9.6 s | 2, 1, 9.6 s | 1, 0, 8.0 s | **1, 0, 8.0 s** |
+| | with the confirming choice | 2, 1, 9.6 s | 3, 1, 9.6 s | 2, 0, 8.0 s | **2, 0, 8.0 s** |
+| | `b-hare1s-prev-fill` | 3, 2, 10.4 s | 3, 2, 10.4 s | 2, 2, 10.4 s | **2, 2, 10.4 s** |
+| Fairport 05.28 | `b-hare2s-prev` | 1, 0, 6.0 s | 2, 1, 10.0 s or more | the same | **2, 1, 10.0 s or more** |
+| | with the confirming choice | 1, 0, 8.0 s | 2, 1, 10.0 s or more | the same | **2, 1, 10.0 s or more** |
+| | `b-hare1s-prev-fill` | 5, 0, 6.4 s | 5, 1, 10.0 s or more | 4, 1, 10.0 s or more | **4, 1, 10.0 s or more** |
+
+**Where the rule was applied** (frames of the whole recording; the picture's left and right edge in source px; `b-hare2s-prev` / with the confirming choice / `-fill`):
+
+| place | out of play | restart | the restart ball | the picture | the stop |
+|---|---|---|---|---|---|
+| L3 | 18060 | not seen, read to 18380 | (1500, 527) at 18380, by the references | 722 to 2673 / 478 to 3042 / 855 to 3068 | holds for all three |
+| D5 | 17976 | 18056 | (6378, 690), then (6367, 646) | 3255 to 5167 / 3648 to 6435 / 4886 to 6947 (at 18076) | fails / fails / holds, where `-fill` has no loss anyway |
+| D13 | 101328, visible in a player's hands | not seen, read to 101528 | (185, 1326) at 101528 | 572 to 3438 / 658 to 3393 / 2942 to 5212 | fails for all three |
+| G7 | 85678 | not seen, read to 86092 | (1720, 675) at 86092 | 186 to 2926 / 185 to 2926 / 1043 to 2938 | holds for all three; takes one time from `-fill` |
+| G2 | 19915 | not seen, read to 20076 | (5145, 555) at 20076, by the references; not where the reader has the spare | 4619 to 7114 / 4179 to 7006 / 4753 to 7565 | holds; no counted time of these ways lies there |
+| G3 | 22450 | 22595 | not known: the references do not agree | - | fails; no counted time of these ways lies there |
+
+1. **"None over 8 s" now holds on Lakefront and, with the confirming choice, on Fairport 05.30.** What is left for it is D13, a throw-in on Fairport 05.28 for which the camera is not there. L4 on Lakefront and a kick-off on Fairport 05.28 stand at 8.0 s, on the line. At most 4 holds on all three games.
+2. The confirming choice still passes its rule under this measure: the 14.2 s on Fairport 05.30 goes, none over 8 s is added.
+3. *D5 with the confirming choice fails by a hair:* the ball is back in the picture at Mark's next answer, 40 frames after the restart, where 2 s are 39.4. It is a time of 6.1 s either way under 8.
+4. *A dead ball on the field is not covered* by the rule as written: the 10.4 s of `-fill` on Lakefront (a free kick) and the 8.0 s with the confirming choice on Fairport 05.28 (a kick-off) count.
+5. The unread and unreadable disputed times (D6, D7, D8, D9, D12) stay open, as before.
+
 ## 2026-12-27 — Planned: the clock also stops for a visible ball out of play, if the camera follows the ball of the restart. Written before it was counted
 
 **The second change of the measure by Mark after counts were read.** The answer to the open question, about 1:20 PM: "Yes, the clock stops for a game ball that is out of play but still visible, as long as we follow whatever ball is being used for the restart!" It is a yes with a condition, so the column prepared for a plain yes does not settle it. Rule by the lead; points marked * are details I settled.
