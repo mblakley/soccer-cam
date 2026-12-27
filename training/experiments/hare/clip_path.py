@@ -498,6 +498,32 @@ def without_floor():
 
 
 @contextlib.contextmanager
+def fixed_by_strength():
+    """The chooser first deletes the finds that stay at one spot longer than a ball rests, from the weakest find on. Here a find of
+    ``CLEAR`` or more is deleted only if such finds alone make a fixed thing, so weak finds around a ball at rest do not take it along.
+    Yields how many finds were spared."""
+    from video_grouper.inference import experiment_framer  # noqa: PLC0415
+
+    was, told = experiment_framer.fixed_response_rows, {"strong": CLEAR, "spared": 0}
+
+    def marked(times, frames, height, **how):
+        every = was(times, frames, height, **how)
+        alone = was(times, frames, height, **{**how, "floor": CLEAR})
+        out = []
+        for rows, m, s in zip(frames, every, alone, strict=True):
+            sure = np.asarray(rows, float).reshape(-1, 3)[:, 2] >= CLEAR
+            told["spared"] += int((m & sure & ~s).sum())
+            out.append(np.where(sure, s, m))
+        return out
+
+    experiment_framer.fixed_response_rows = marked
+    try:
+        yield told
+    finally:
+        experiment_framer.fixed_response_rows = was
+
+
+@contextlib.contextmanager
 def without_camera():
     """The ball's path alone: the camera's lens, pan and tilt stay at one value and are not worked out.
 
@@ -809,6 +835,7 @@ def main(argv=None):
         "--top", type=int, default=TOP, help="finds a look the path is chosen from"
     )
     ap.add_argument("--no-floor", action="store_true", help="the scores are no finder's own: finds under 0.05 are not dropped")  # fmt: skip
+    ap.add_argument("--fixed-by-strength", action="store_true", help="a find of CLEAR or more is deleted as a fixed thing only if such finds alone make one")  # fmt: skip
     ap.add_argument("--field-format", default="11v11")
     ap.add_argument(
         "--spare-seconds",
@@ -1049,14 +1076,17 @@ def main(argv=None):
     framing = FRAMINGS.get(a.framing)
     restart = restart_costs(a.every) if a.restart_by_time else None
 
-    choosings = 0
+    choosings, by_strength = 0, {}
 
     def chosen(ball_only=a.ball_only):
-        nonlocal choosings
+        nonlocal choosings, by_strength
         choosings += 1
         with (
             without_camera() if ball_only else contextlib.nullcontext(),
             without_floor() if a.no_floor else contextlib.nullcontext(),
+            fixed_by_strength()
+            if a.fixed_by_strength
+            else contextlib.nullcontext({}) as by_strength,  # fmt: skip
         ):
             return choose(
                 clip,
@@ -1259,6 +1289,7 @@ def main(argv=None):
         "filled": {"looks": len(put_in), "from": a.fill[1].name} if a.fill else {},
         "aimed": aimed,
         "wary": doubted,
+        "fixed_by_strength": by_strength,
         "ask_run": a.ask_run,
         "ask_rounds": asks,
         "ask_settled": sure,

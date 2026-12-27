@@ -614,6 +614,29 @@ def test_finds_with_another_number_as_their_score_are_not_dropped():
     assert ef.FLOOR == 0.05
 
 
+def test_a_ball_at_rest_is_not_deleted_with_the_weak_finds_around_it():
+    from video_grouper.inference import experiment_framer as ef
+
+    times = (
+        np.arange(300) * 0.4
+    )  # two minutes; weak finds at one spot all along, the ball lies there for 8 s
+    weak, ball, post = [1000.0, 900.0, 0.1], [1002.0, 901.0, 0.8], [3000.0, 500.0, 0.7]  # fmt: skip
+    rows = [np.array([weak, post] + [ball] * (100 <= k < 120)) for k in range(300)]
+    how = {"tight_radius": 0.004, "wide_pass": False}
+    kept, n = ef.remove_fixed(times, rows, 2160, **how)
+    assert n == 620 and not sum(map(len, kept))
+    was = ef.fixed_response_rows
+    with clip_path.fixed_by_strength() as told:
+        kept, n = ef.remove_fixed(times, rows, 2160, **how)
+    # a strong thing that stays, like a white post, goes as before
+    assert n == 600 and told == {"strong": 0.5, "spared": 20}
+    assert [len(r) for r in kept] == [int(100 <= k < 120) for k in range(300)]
+    assert kept[100][0].tolist() == ball and ef.fixed_response_rows is was
+    with pytest.raises(ValueError), clip_path.fixed_by_strength():
+        raise ValueError
+    assert ef.fixed_response_rows is was
+
+
 def test_without_a_camera_the_ball_takes_the_same_path(tmp_path, mock_file_system):
     pytest.importorskip("scipy")
     from tests.test_flight_arc import LENGTH, WIDTH, PanoramaCamera
