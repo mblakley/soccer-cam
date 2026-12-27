@@ -15,6 +15,15 @@ Each experiment has: hypothesis, method, result, conclusion. Failures are as val
 - *Beside it, no gate:* at each restart, whether the ball is in the picture at the first look at or after the frame at which it is visible again, and at any look within 2 s of it. The ball is where the reader puts it, else at the strong path's place; with neither, "not known".
 - Marks in the picture do not change: a mark is a ball that is seen.
 
+*Added after the reader's first pass over the 14 places had come and before a count with it (the lead, 10:54 AM):*
+
+- The clock stops only where the reader says, "sure" or "fairly", that the game ball left the field and went out of sight. That is L1 (Lakefront), F1 (Fairport 05.30) and G4 (Fairport 05.28). That the reader cannot tell whether the ball that comes back is the same one does not undo it.
+- G4's ball is not seen again in what was read. The clock runs again from the end of the reading.
+- A ball off the field that can be seen (L3, G2) is no exception. Whether a visible dead ball before a goal kick should be one is asked of Mark; until then it counts.
+- Second passes over L3, G1, G3, G5, G7, G8 and two further places of the replays are under way. The result is given once, after them.
+- *At a restart the ball is where the reader puts it, held there for the 2 s, never at the strong path's place;* without a place from the reader, "not known". This replaces what is said above.
+- Named without changing a count, "reference not on the game ball": G7 (the top of a corner flag), and L1 and G2 (a spare ball for part of the time).
+
 **3. The confirming choice on `b-hare2s-prev` (`-wary-field`), opened once more** (rule by the lead, 9:24 AM). It comes into the freeze only if, under this measure, it takes away a counted time over 8 s on some game, adds none on any, and has at most 2 fewer marks in the picture on each. Judged replay against replay. The same choosing on the live finds, which it does not change, is shown beside; if the two disagree, that is said. No other way that was dropped is opened again. Known before: by the old measure it has 2 against 3 such times on Lakefront, 1 against 1 on Fairport 05.30, 0 against 0 on Fairport 05.28.
 
 **4. Hours from the timing, "timed on 2 minutes of video"**, beside the reckoned ones: 13,500 looks x (0.922 s first reading x this game's crops a look / the timed clip's + 0.169 s x tiles a look + 0.06 s second decode + 0.054 s for each choosing of a path) / 3600. `b-hare2s-prev` chooses one path, `-fill` two.
