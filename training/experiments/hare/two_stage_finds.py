@@ -163,13 +163,16 @@ PRICED = "-8c12"  # the share of finds of its score that are the ball as a find'
 OTHERS = ("r", "rs", *NARROWER, PRICED)
 # finds in another order: b-hareKs-prev points at the best K of it, b-hareKs-prev-150 at those not farther beside the field, and
 # the ways with SECOND at the best of an order made from every second look alone
-ORDERED = {"s": "", "s-150": "-150", "s-2nd": "-2nd"}
+ORDERED = {"s": "", "s-150": "-150", "s-2nd": "-2nd", "s-4th": "-4th"}
 # Detector B's last place is kept until a new find; with c its tile is centred on it
 KEEP = ("-keep", "-keepc")
 BASE |= {f"b-hare-mix0{x}": "b-hare-mix0" for x in OTHERS} | {f"{w}m": w for w in MAPPED}  # fmt: skip
 BASE |= {f"b-hare-h{x}": "b-hare-h" for x in OTHERS}
 BASE |= {f"b-hare6-prev{x}": "b-hare6-prev" for x in NARROWER}
 SECOND = "-2nd"  # the Hare at every second look, Detector B alone at the looks between
+FOURTH = "-4th"  # the same with the Hare at every fourth
+RARER = {SECOND: 2, FOURTH: 4}
+LOST = "-lost"  # and at a look between if the look before had no find of Detector B in its tiles
 KEPT_UP_TO = 3  # the forms of KEEP are made for the best 1 to 3 finds
 POINTERS = tuple(f"b-hare{k}s-prev" for k in (1, 2, 3, 6))
 RAW = tuple(
@@ -177,7 +180,11 @@ RAW = tuple(
 )  # in the order of the Hare's own scores
 KEEPERS = {f"b-hare{k}{s}-prev{x}": f"b-hare{k}{s}-prev" for k in range(1, KEPT_UP_TO + 1) for s in ("s", "") for x in KEEP}  # fmt: skip
 FIRST = (*POINTERS, *RAW, *KEEPERS)
-BASE |= KEEPERS | {f"{w}{SECOND}": w for w in FIRST}
+BASE |= KEEPERS | {f"{w}{x}": w for w in FIRST for x in RARER}
+BASE |= {f"b-hare{k}s-prev-keepc{SECOND}{LOST}": f"b-hare{k}s-prev-keepc{SECOND}" for k in range(1, KEPT_UP_TO + 1)}  # fmt: skip
+BASE |= {
+    f"b-hare-mix0{x}": "b-hare-mix0" for x in RARER
+}  # the Hare alone, at these looks only
 BASE |= {w: w.replace("s-", "-") for w in POINTERS} | {f"{w}-150": w for w in POINTERS}  # fmt: skip
 LONG, LONGER = 24, {"rs24": "rs", "-24": ""}  # more finds a look, of which form
 BASE |= {f"b-hare-mix0{x}": f"b-hare-mix0{of}" for x, of in LONGER.items()}
@@ -188,7 +195,13 @@ NO_PLAYERS = "-noplayers"
 BASE |= {f"{w}{NO_PLAYERS}": w for w in (*FIRST, *(w for w in BASE if w.endswith(TWICE)))}  # fmt: skip
 # where the pointer has no position it takes the one of the Hare's own path, mix0, from the two finished paths
 FILL = "-fill"
-BASE |= {f"{w}{FILL}": w for w in POINTERS[:3]}
+FILLED = (
+    *POINTERS[:3],
+    "b-hare1s-prev-keepc-2nd",
+    "b-hare2s-prev-keepc-2nd",
+    "b-hare2s-prev-keepc-4th",
+)
+BASE |= {f"{w}{FILL}": w for w in FILLED}
 SEEN_PX = 60.0  # as near as the strong path is read (strong_path.APART_PX)
 LISTED_S = 5.0  # a hold this long is listed with its time
 SURE_S = 2.0  # a stretch on a wrong object this long has to be found out
@@ -356,25 +369,36 @@ def finds_of(way: str) -> str:
     return own if own != way else BASE.get(way, "")
 
 
-def every_second(looks) -> list[int]:
-    """The first look of each half and every second one after it. A half begins where two looks are farther apart than usual."""
+def filled_from(way: str) -> str:
+    """The path that fills the pointer ``way``: the Hare alone at the looks this way itself gives it, so that filling asks no more of it."""
+    return "b-hare-mix0" + next((x for x in RARER if way.removesuffix(FILL).endswith(x)), "")  # fmt: skip
+
+
+def every_nth(looks, nth: int) -> list[int]:
+    """The first look of each half and every ``nth`` after it. A half begins where two looks are farther apart than usual."""
     first, out, n = begins(looks), [], 0
     for t in looks:
         n = 0 if t in first else n + 1
-        if n % 2 == 0:
+        if n % nth == 0:
             out.append(t)
     return out
 
 
-def run_keep(grid, b, hare, looks, k: int, hold, expect_floor, centred: bool) -> tuple:
+def run_keep(grid, b, hare, looks, k: int, hold, expect_floor, centred: bool, spare=None, searched=None) -> tuple:  # fmt: skip
     """``b-hareK-prev`` as ``run`` gives it, but Detector B's last place, its best kept find of ``expect_floor`` or more, is kept until
     a new one replaces it or the half ends. ``centred``: a square as large as a tile with that place in its middle, one more tile at
-    every look, in place of the tile of the grid."""
+    every look, in place of the tile of the grid. ``spare``: the Hare's finds at the looks between its own; it searches there too if
+    Detector B had no such find at the look before. ``searched`` takes in those looks."""
     frames, counts, kept_n, doubt_n, first, last = {}, [], 0, 0, begins(looks), None
+    lost = False
     for t in looks:
         last = None if t in first else last
         tiles: set = set()
-        for f in best(hare.get(t, []), k) + ([last] if last and not centred else []):
+        points = hare.get(t, [])
+        if lost and spare and t in spare and t not in first:
+            points = spare[t]
+            searched.append(t)
+        for f in best(points, k) + ([last] if last and not centred else []):
             tiles |= grid.holding(f[0], f[1], hold)
         kept, doubtful = strike(grid, b.get(t, []), tiles)
         square = last if centred else None
@@ -383,8 +407,8 @@ def run_keep(grid, b, hare, looks, k: int, hold, expect_floor, centred: bool) ->
         frames[t] = best(kept, TOP)
         counts.append(len(tiles) + bool(square))
         kept_n, doubt_n = kept_n + len(kept), doubt_n + doubtful
-        if top := [f for f in best(kept, 1) if f[2] >= expect_floor]:
-            last = top[0]
+        top = [f for f in best(kept, 1) if f[2] >= expect_floor]
+        last, lost = (top[0], False) if top else (last, True)
     return frames, counts, kept_n, doubt_n
 
 
@@ -1668,11 +1692,11 @@ def main(argv=None):
                 for k in a.pointed if k <= KEPT_UP_TO for form in KEEP
             }  # fmt: skip
 
-        def every_second_forms(rows, s: str, there: list, crops: int) -> dict:
+        def rarer_forms(rows, s: str, there: list, crops: int, last=SECOND) -> dict:
             """Every first path with the Hare at the looks ``there`` alone."""
             at_these = run(a.grid, b, rows, looks, a.pointed, a.hold, a.expect_floor)
-            out = {f"b-hare{k}{s}-prev{SECOND}": at_these[f"b-hare{k}-prev"] for k in a.pointed}  # fmt: skip
-            out |= kept_forms(rows, s, SECOND)
+            out = {f"b-hare{k}{s}-prev{last}": at_these[f"b-hare{k}-prev"] for k in a.pointed}  # fmt: skip
+            out |= kept_forms(rows, s, last)
             a.watched |= {w: asked_row({"asked": there}, len(looks), crops) | {"asked_by": ""} for w in out}  # fmt: skip
             return out
 
@@ -1680,9 +1704,9 @@ def main(argv=None):
         if a.pointed:
             from training.experiments.hare.field_score import crops_of  # noqa: PLC0415
 
-            there = every_second(looks)
+            there = every_nth(looks, 2)
             whole = len(crops_of(a.size, watch.CROP, np.asarray(polygon, np.float32), a.hare_margin, a.ball_px))  # fmt: skip
-            result |= every_second_forms({t: hare[t] for t in there}, "", there, whole)
+            result |= rarer_forms({t: hare[t] for t in there}, "", there, whole)
         others, crops_of_other, did = {}, {}, {}
         for text in a.other:
             x, files = text.split("=", 1)
@@ -1703,11 +1727,25 @@ def main(argv=None):
                 more = kept_forms(others[x], "s")
                 result |= more
                 a.watched |= {w: other_row(crops_of_other[x]) for w in more}
-            if x == "s-2nd" and a.pointed:
-                there = every_second(looks)
-                if any(others[x][t] for t in set(looks) - set(there)):
-                    raise SystemExit("refused: s-2nd has finds at looks between every second one")  # fmt: skip
-                result |= every_second_forms(others[x], "s", there, crops_of_other[x])
+            if a.pointed and ORDERED.get(x) in RARER:
+                last = ORDERED[x]
+                there = every_nth(looks, RARER[last])
+                between = set(looks) - set(there)
+                if any(others[x][t] for t in between):
+                    raise SystemExit(f"refused: {x} has finds at looks the Hare does not make")  # fmt: skip
+                result |= rarer_forms(others[x], "s", there, crops_of_other[x], last)
+                w = f"b-hare-mix0{last}"
+                alone = {t: best(hare[t], TOP) if t not in between else [] for t in looks}  # fmt: skip
+                result[w] = (alone, [0] * len(looks), sum(len(hare[t]) for t in there), 0)  # fmt: skip
+                a.watched[w] = asked_row({"asked": there}, len(looks), crops_of_other[x]) | {"asked_by": ""}  # fmt: skip
+                # the scorer cannot order beforehand what is searched only once the ball is lost: there the Hare's own scores do
+                for k in a.pointed if last == SECOND else ():
+                    if k > KEPT_UP_TO:
+                        continue
+                    w, more_looks = f"b-hare{k}s-prev-keepc{last}{LOST}", []  # fmt: skip
+                    spare = {t: hare[t] for t in between}
+                    result[w] = run_keep(a.grid, b, others[x], looks, k, a.hold, a.expect_floor, True, spare, more_looks)  # fmt: skip
+                    a.watched[w] = asked_row({"asked": there + more_looks}, len(looks), crops_of_other[x]) | {"asked_by": ""}  # fmt: skip
             if x in ORDERED:
                 continue
             rows = {t: best(others[x][t], TOP) for t in looks}

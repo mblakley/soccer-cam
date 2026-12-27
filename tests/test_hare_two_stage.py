@@ -309,6 +309,13 @@ def test_every_way_with_a_few_tiles_has_every_form_and_its_own_finds():
                 assert of(f"{w}-twice") == of(f"{w}-noplayers") == of(f"{w}-twice-noplayers") == w  # fmt: skip
     assert "b-hare6-prev" not in base and "b-hare6-prev-keep" not in base
     assert of("b-hare-w1d") == "b-hare-w1a" and of("b") == ""
+    assert base["b-hare2s-prev-keepc-2nd-lost"] == "b-hare2s-prev-keepc-2nd"
+    assert base["b-hare2s-prev-keepc-4th"] == "b-hare2s-prev-keepc"
+    late = "b-hare2s-prev-keepc-4th-fill"
+    assert base[late] == of(late) == "b-hare2s-prev-keepc-4th"
+    assert two_stage_finds.filled_from("b-hare2s-prev-fill") == "b-hare-mix0"
+    assert two_stage_finds.filled_from("b-hare1s-prev-keepc-2nd-fill") == "b-hare-mix0-2nd"  # fmt: skip
+    assert two_stage_finds.filled_from(late) == "b-hare-mix0-4th"
 
 
 def test_the_hare_is_asked_only_without_a_sure_find_in_the_tile():
@@ -343,10 +350,11 @@ def test_the_hare_is_asked_only_without_a_sure_find_in_the_tile():
 
 def test_at_every_second_look_the_hare_points_and_between_them_only_the_last_place():
     looks = [0, 8, 16, 24, 1000, 1008, 1016]
-    assert two_stage_finds.every_second(looks) == [0, 16, 1000, 1016]
+    assert two_stage_finds.every_nth(looks, 2) == [0, 16, 1000, 1016]
+    assert two_stage_finds.every_nth(range(0, 80, 8), 4) == [0, 32, 64]
     ball, bag = [3000.0, 600.0, 0.6, 8.0], [6000.0, 1200.0, 0.9, 8.0]
     b = {t: [bag, ball] for t in looks} | {16: [bag]}  # the ball is not seen at 16
-    hare = {t: [[*ball[:2], 0.9, 8.0]] for t in two_stage_finds.every_second(looks)}
+    hare = {t: [[*ball[:2], 0.9, 8.0]] for t in two_stage_finds.every_nth(looks, 2)}
     frames, counts, *_ = two_stage_finds.run(GRID, b, hare, looks, [1], "nearest", 0.2)["b-hare1-prev"]  # fmt: skip
     assert frames[8] == [ball] and frames[16] == [] and frames[24] == []
     # one tile when both places are the same, none when there is no last place
@@ -387,6 +395,23 @@ def test_the_last_place_is_kept_until_a_new_find_replaces_it():
     # at 40 the bag is the surer of two finds and becomes the last place
     assert keeps[40] == [bag, ball] and keeps[48] == [bag]
     assert counts == [1, 1, 1, 1, 1, 2, 1]
+
+
+def test_the_hare_also_searches_at_a_look_between_once_detector_b_lost_the_ball():
+    ball, away = [3000.0, 600.0, 0.6, 8.0], [6000.0, 1200.0, 0.6, 8.0]
+    looks = [0, 8, 16, 24, 32, 40, 1000, 1008]
+    b = dict.fromkeys(looks, [ball]) | {t: [away] for t in (16, 24, 32, 40)}
+    b[40] = [[*away[:2], 0.19, 8.0]]
+    own = {t: [[*ball[:2], 0.9, 8.0]] for t in two_stage_finds.every_nth(looks, 2)}
+    spare = {t: [[*away[:2], 0.9, 8.0]] for t in (8, 24, 40, 1008)}
+    did: list = []
+    frames, counts, *_ = two_stage_finds.run_keep(GRID, b, own, looks, 1, "nearest", 0.2, True, spare, did)  # fmt: skip
+    # at 16 the ball is gone from both tiles, so at 24 the Hare searches; it finds it, but at 32 its own look points elsewhere
+    assert did == [24] and frames[16] == [] and frames[24] == [away]
+    assert frames[32] == [away] and frames[8] == [ball] and frames[1008] == [ball]
+    # the same without the spare finds: the ball stays lost
+    frames, *_ = two_stage_finds.run_keep(GRID, b, own, looks, 1, "nearest", 0.2, True)
+    assert frames[24] == [] and frames[32] == []
 
 
 def test_a_centred_tile_is_one_more_and_reaches_over_the_edge_of_the_grid():
@@ -436,6 +461,9 @@ def test_the_way_that_asks_comes_with_its_files_and_changes_no_other(tmp_path):
     second = {str(t): other[str(t)] if n % 2 == 0 else [] for n, t in enumerate(looks)}
     (tmp_path / "second.json").write_text(json.dumps({"frames": second, "crops_per_look": 7}))  # fmt: skip
     args += [f"--other=s-2nd={tmp_path / 'second.json'}"]
+    fourth = {str(t): other[str(t)] if n % 4 == 0 else [] for n, t in enumerate(looks)}
+    (tmp_path / "fourth.json").write_text(json.dumps({"frames": fourth, "crops_per_look": 7}))  # fmt: skip
+    args += [f"--other=s-4th={tmp_path / 'fourth.json'}"]
     args += ["--asked", "--pointed", 1, "--score-map", tmp_path / "maps.json", "--score-map-game", "g"]  # fmt: skip
     two_stage_finds.main([str(v) for v in [*args, "--out", tmp_path / "with"]])
     names = {f.name for f in (tmp_path / "without").iterdir()}
@@ -448,6 +476,7 @@ def test_the_way_that_asks_comes_with_its_files_and_changes_no_other(tmp_path):
         assert found["frames"] == {t: rows[:n] for t, rows in many.items()}
     # the pointer: with the other form the Hare points at another tile, where Detector B sees nothing
     pointers = {f"{w}.json" for w in ("b-hare1", "b-hare1-prev", "b-prev1", "b-hare1-prev-100", "b-hare1s-prev", "b-hare1s-prev-150", "b-hare1s-prev-2nd", "b-hare1s-prev-keep", "b-hare1s-prev-keepc", "b-hare1-prev-keep", "b-hare1-prev-keepc", "b-hare1-prev-2nd", "b-hare1-prev-keep-2nd", "b-hare1-prev-keepc-2nd", "b-hare1s-prev-keep-2nd", "b-hare1s-prev-keepc-2nd")}  # fmt: skip
+    pointers |= {f"{w}.json" for w in ("b-hare1s-prev-4th", "b-hare1s-prev-keep-4th", "b-hare1s-prev-keepc-4th", "b-hare1s-prev-keepc-2nd-lost", "b-hare-mix0-2nd", "b-hare-mix0-4th")}  # fmt: skip
     assert more == {"b-hare-h.json", "asked.json"} | mapped | others | pointers
     one, two = (json.loads((tmp_path / "with" / f"b-hare1-prev{x}.json").read_text())["frames"] for x in ("", "-100"))  # fmt: skip
     assert len(one["8"]) == 1 and not any(two.values())
@@ -456,7 +485,15 @@ def test_the_way_that_asks_comes_with_its_files_and_changes_no_other(tmp_path):
     with (tmp_path / "with" / "tiles.csv").open(newline="") as f:
         crops = {r["way"]: r["crops"] for r in csv.DictReader(f)}
     assert crops["b-hare1s-prev"] == "7.0" and crops["b-hare1s-prev-150"] == "5.0"
-    assert crops["b-hare1s-prev-2nd"] == "3.5"
+    assert crops["b-hare1s-prev-2nd"] == crops["b-hare-mix0-2nd"] == "3.5"
+    assert crops["b-hare1s-prev-keepc-4th"] == crops["b-hare-mix0-4th"] == "1.8"
+    # the Hare points beside the ball in this order, so Detector B finds nothing and every look between is searched too, but the one
+    # after a find
+    assert 3.5 < float(crops["b-hare1s-prev-keepc-2nd-lost"]) < 7
+    for nth in (2, 4):
+        name = {2: "b-hare-mix0-2nd", 4: "b-hare-mix0-4th"}[nth]
+        found = json.loads((tmp_path / "with" / f"{name}.json").read_text())["frames"]
+        assert found == {str(t): [ball] if n % nth == 0 else [] for n, t in enumerate(looks)}  # fmt: skip
     whole = len(crops_of((7680, 2160), 256, np.array(outline, np.float32), 200.0))
     assert float(crops["b-hare1-prev-2nd"]) == whole / 2
     for w in ("b-hare1-prev-keep", "b-hare1-prev-keepc"):

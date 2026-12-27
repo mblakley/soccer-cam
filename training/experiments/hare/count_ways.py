@@ -45,7 +45,7 @@ TESTS = [
     ).split()
 ]
 CHECKED = ("b-hare-f", "b-follow-g")
-POINTED = r"b-(?:hare|prev)(\d+)s?(?:-prev)?(?:-\d+|-keepc?)?(?:-2nd)?"  # Detector B in a few tiles only, and only its finds
+POINTED = r"b-(?:hare|prev)(\d+)s?(?:-prev)?(?:-\d+|-keepc?)?(?:-2nd(?:-lost)?|-4th)?"  # Detector B in a few tiles only, and only its finds
 
 
 def say(text: str) -> None:
@@ -90,12 +90,16 @@ def run_together(calls: list[list], logs: Path, at_once: int) -> None:
 
 def needed(only: list[str]) -> set[str]:
     """The ways to choose for ``only``: ``b`` always, and the path each is compared with."""
-    from training.experiments.hare.two_stage_finds import BASE  # noqa: PLC0415
+    from training.experiments.hare.two_stage_finds import (  # noqa: PLC0415  # fmt: skip
+        BASE,
+        FILL,
+        filled_from,
+    )
 
-    ways = {*only, "b"}
+    ways = {*only, "b"} | {filled_from(w) for w in only if w.endswith(FILL)}
     while more := {BASE[w] for w in ways if w in BASE} - ways:
         ways |= more
-    return ways | {"b-hare-mix0" for w in only if re.fullmatch(r"b-hare-mix[123]m?|.*-fill", w)}  # fmt: skip
+    return ways | {"b-hare-mix0" for w in only if re.fullmatch(r"b-hare-mix[123]m?", w)}  # fmt: skip
 
 
 def pointed(asked: list[str]) -> list:
@@ -133,10 +137,14 @@ def choosing(way: str, work: Path, a, margin) -> list:
         at = call.index("--out")
         return [*call[:at], "--between", *a.b, "--out", work / "out" / way, *call[at + 2 :]]  # fmt: skip
     if way.endswith("-fill"):  # two_stage_finds.FILL
+        from training.experiments.hare.two_stage_finds import (  # noqa: PLC0415
+            filled_from,
+        )
+
         base = way.removesuffix("-fill")
         call = choosing(base, work, a, margin)
         at = call.index("--out")
-        both = [work / "out" / w for w in (base, "b-hare-mix0")]
+        both = [work / "out" / w for w in (base, filled_from(way))]
         return [*call[:at], "--fill", *both, "--out", work / "out" / way, *call[at + 2 :]]  # fmt: skip
     finds = work / "finds"
     call = [HARE + "clip_path", "--game-dir", a.seg, "--field", a.field, "--players", *a.b]  # fmt: skip

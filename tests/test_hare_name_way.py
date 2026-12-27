@@ -1,4 +1,4 @@
-"""The candidate is named by 3 ball widths, losses and hours (training/experiments/hare/name_way.py), on made-up places and rows."""
+"""The candidate is named by the ball in the picture and hours (training/experiments/hare/name_way.py), on made-up places and rows."""
 
 import json
 
@@ -43,59 +43,97 @@ def test_half_time_ends_a_loss_and_a_look_without_a_strong_place_is_passed_over(
 
 
 def rows(*games):
-    keys = ("hours", "close", "losses")
-    return {f"g{n}": dict(zip(keys, g, strict=True)) for n, g in enumerate(games)}
+    keys = ("hours", "in the picture", "close", "losses")
+    return {f"g{n}": dict(zip(keys, g, strict=True)) | {"marks": m} for n, (m, g) in enumerate(zip((280, 504), games, strict=True))}  # fmt: skip
 
 
-def test_of_the_ways_that_qualify_the_quickest_is_named():
+def test_ninety_five_percent_is_a_count():
+    assert (name_way.needed(280), name_way.needed(504)) == (266, 479)
+
+
+def test_of_the_ways_with_the_ball_in_the_picture_the_quickest_is_named():
     ways = {
-        "long": rows((5.0, 0.99, 0), (8.0, 0.99, 0)),
-        "slow": rows((7.9, 0.95, 0), (6.0, 0.95, 0)),
-        "quick": rows((7.0, 0.85, 4), (7.5, 0.90, 4)),
-        "better": rows((7.5, 0.86, 4), (7.0, 0.90, 4)),
-        "wide": rows((3.0, 0.849, 0), (3.0, 0.99, 0)),
-        "loses": rows((3.0, 0.99, 5), (3.0, 0.99, 0)),
+        "long": rows((5.0, 280, 0.99, 0), (8.0, 504, 0.99, 0)),
+        "slow": rows((7.9, 280, 0.99, 0), (6.0, 504, 0.99, 0)),
+        "quick": rows((7.0, 266, 0.60, 40), (6.5, 479, 0.70, 40)),
+        "level": rows((6.5, 266, 0.61, 40), (7.05, 479, 0.70, 40)),
+        "not level": rows((7.06, 280, 0.99, 0), (7.0, 504, 0.99, 0)),
+        "one short": rows((3.0, 280, 0.99, 0), (3.0, 478, 0.99, 0)),
     }
     got = name_way.name(ways)
-    assert (got["named"], got["step"]) == ("better", 3)
-    assert got["order"] == ["better", "quick", "slow"]
-    assert got["fails"]["long"] == ["g1: 8.00 h"] and got["fails"]["better"] == []
-    assert got["fails"]["wide"] == ["g0: 84.9% within 3 widths"]
-    assert got["fails"]["loses"] == ["g0: 5 losses"]
+    assert (got["named"], got["step"]) == ("level", 3)
+    assert got["order"] == ["level", "quick", "not level", "slow"]
+    assert got["fails"]["long"] == ["g1: 8.00 h"] and got["fails"]["level"] == []
+    assert got["fails"]["one short"] == ["g1: 478 of 504 in the picture, 479 needed"]
 
 
-def test_if_none_qualifies_losses_go_before_widths_and_widths_before_hours():
+def test_if_none_qualifies_the_picture_goes_before_hours():
     ways = {
-        "long": rows((9.0, 0.84, 0), (5.0, 0.84, 0)),
-        "a": rows((5.0, 0.80, 6), (5.0, 0.80, 9)),
-        "b": rows((7.0, 0.60, 8), (7.0, 0.70, 8)),
-        "c": rows((7.0, 0.61, 8), (7.0, 0.61, 0)),
-        "d": rows((6.9, 0.61, 8), (6.0, 0.90, 0)),
+        "long": rows((9.0, 265, 0.9, 0), (5.0, 504, 0.9, 0)),
+        "a": rows((5.0, 264, 0.1, 9), (5.0, 460, 0.1, 9)),
+        "b": rows((7.0, 262, 0.1, 9), (7.0, 504, 0.1, 9)),
+        "c": rows((6.9, 262, 0.1, 9), (6.0, 504, 0.1, 9)),
     }
     got = name_way.name(ways)
-    assert (got["named"], got["step"]) == ("d", 4)
-    assert got["order"] == ["d", "c", "b", "a"]
+    assert (got["named"], got["step"], got["order"]) == ("c", 4, ["c", "b", "a"])
     assert name_way.name({"long": ways["long"]})["named"] is None
 
 
-def test_hours_are_compared_unrounded():
+def test_the_rule_before_goes_by_widths_and_losses():
     ways = {
-        "in": rows((7.99, 0.9, 0), (7.96, 0.9, 0)),
-        "out": rows((8.0, 0.99, 0), (5.0, 0.99, 0)),
+        "close": rows((7.99, 200, 0.85, 4), (7.5, 400, 0.90, 4)),
+        "wide": rows((3.0, 280, 0.849, 0), (3.0, 504, 0.99, 0)),
     }
-    assert name_way.name(ways)["order"] == ["in"]
+    assert name_way.name_by_widths(ways)["named"] == "close"
+    del ways["close"]
+    ways["loses"] = rows((3.0, 280, 0.99, 5), (3.0, 504, 0.99, 0))
+    got = name_way.name_by_widths(ways)
+    assert (got["named"], got["step"]) == ("wide", 4)
 
 
-def test_a_filled_way_is_never_named_but_said_to_be_second():
+def test_a_late_way_is_never_named_but_said_to_be_second():
+    named, filled = "b-hare1s-prev-keepc", "b-hare1s-prev-keepc-2nd-fill"
     ways = {
-        "a": rows((7.0, 0.7, 30), (7.0, 0.7, 30)),
-        "a-fill": rows((7.3, 0.7, 20), (7.3, 0.7, 20)),
+        named: rows((7.0, 266, 0.7, 30), (7.0, 479, 0.7, 30)),
+        filled: rows((5.3, 266, 0.7, 20), (5.3, 479, 0.7, 20)),
     }
-    got = name_way.name_both(ways)
-    assert (got["named"], got["second, with filling"]) == ("a", "a-fill")
-    assert got["order"] == ["a"] and "g0: 20 losses" in got["fails with filling"]
-    ways["a-fill"] = rows((7.3, 0.7, 31), (7.3, 0.7, 20))
-    assert name_way.name_both(ways)["second, with filling"] is None
+    got = name_way.name_all(ways)
+    assert (got["named"], got["second"]) == (named, filled)
+    assert got["order"] == [named] and got["order with the late ones"] == [filled, named]  # fmt: skip
+    ways[filled] = rows((5.3, 265, 0.7, 20), (5.3, 479, 0.7, 20))
+    got = name_way.name_all(ways)
+    assert got["second"] is None and "265 of 280" in got["fails"][filled][0]
+    late = ["b-hare2s-prev-keepc-4th", "b-hare1s-prev-keepc-2nd", "b-hare2s-prev-keepc-2nd-lost", "b-hare1s-prev-fill", "b-hare-mix0-2nd"]  # fmt: skip
+    assert all(map(name_way.late, late))
+    assert not any(map(name_way.late, [named, "b-hare2s-prev-2nd", "b-hare3s-prev-keepc-2nd", "b-hare-mix0"]))  # fmt: skip
+
+
+def test_ways_not_told_apart_have_zero_in_the_interval_on_every_game():
+    def marks(**out):
+        """100 marks a minute apart; ``out``: at how many the ball is out of the picture."""
+        return [{"at_s": str(60 * n)} | {f"{w}_in_picture": str(int(n >= k)) for w, k in out.items()} for n in range(100)]  # fmt: skip
+
+    both = {"one": marks(a=4, b=5, c=30, d=4, e=4), "two": marks(a=4, b=4, c=4, d=4, e=4)}  # fmt: skip
+    ways = {w: rows((h, 0, 0, 0), (h, 0, 0, 0)) for w, h in (("a", 7.0), ("b", 6.0), ("c", 3.0), ("d", 5.0), ("e", 8.0))}  # fmt: skip
+    got = name_way.not_told_apart("a", ways, both)
+    assert list(got) == ["d", "b"] and got["b"]["one"][0] == -1
+
+
+def test_the_edge_of_the_view_says_the_same_as_the_whole_picture():
+    np = pytest.importorskip("numpy")
+    pytest.importorskip("cv2")
+    from training.cli.cohort_measure import RenderedView
+
+    view = RenderedView([[300, 700], [2500, 420], [5200, 420], [7400, 700], [6900, 1700], [900, 1700]], 7680, 2160)  # fmt: skip
+    rng = np.random.default_rng(1)
+    camera, places = {}, {}
+    for t in range(60):
+        x, y, hfov = rng.uniform(800, 6900), rng.uniform(500, 1500), rng.uniform(25, 60)
+        camera[t] = [x, y, hfov]
+        places[t] = (x + rng.uniform(-1200, 1200), y + rng.uniform(-500, 500))
+    whole = {t: view.contains(tuple(camera[t]), xy)[0] for t, xy in places.items()}
+    assert name_way.shown(view, camera, places) == whole
+    assert 10 < sum(whole.values()) < 50
 
 
 def test_the_halves_are_counted_over_the_segments(tmp_path):
@@ -135,8 +173,8 @@ def test_a_finished_game_is_read_printed_and_written(tmp_path, monkeypatch, caps
         (work / "out" / way / "cpu-receipt.json").write_text(json.dumps(receipt))
     (work / "tiles-all.csv").write_text("way,hours_every_8\nb,30.4\nb-hare1-prev,7.4\n")
     (work / "rows" / "outline.json").write_text(json.dumps(outline))
-    head = "in_play,ball_x,ball_y,b_x,b_y,b_state,b-hare1-prev_x,b-hare1-prev_y,b-hare1-prev_state\n"  # fmt: skip
-    lines = "1,1000,900,1000,900,right,3000,900,wrong\n1,1000,900,1001,900,right,,,\n0,1,1,1,1,right,1,1,right\n"  # fmt: skip
+    head = "frame,at_s,in_play,ball_x,ball_y,b_x,b_y,b_state,b_in_picture,b-hare1-prev_x,b-hare1-prev_y,b-hare1-prev_state,b-hare1-prev_in_picture\n"  # fmt: skip
+    lines = "88,4.4,1,1000,900,1000,900,right,1,3000,900,wrong,0\n208,10.4,1,1000,900,1001,900,right,1,,,,0\n300,15,0,1,1,1,1,right,1,1,1,right,1\n"  # fmt: skip
     (work / "rows" / "marks.csv").write_text(head + lines)
     doc = {
         "segments": [{"seg": "a", "global_offset": 0}],
@@ -148,9 +186,15 @@ def test_a_finished_game_is_read_printed_and_written(tmp_path, monkeypatch, caps
         path = np.full((1600, 2), BALL)
         if folder.name == "b-hare1-prev":
             path[80:240] = np.nan
-        return {"path": path, "source": "g", "fps": 20.0}
+        camera = "off" if folder.name == "b-hare1-prev" else "on"
+        return {"path": path, "source": "g", "fps": 20.0, "camera": camera, "polygon": [], "size": (7680, 2160)}  # fmt: skip
+
+    def shown(view, camera, places):
+        return {t: not (camera == "off" and 80 <= t < 400) for t in places}
 
     monkeypatch.setattr(game_table, "load", load)
+    monkeypatch.setattr(name_way, "shown", shown)
+    monkeypatch.setattr("training.cli.cohort_measure.RenderedView", lambda *a: None)
     monkeypatch.setattr(scoreboard, "widths_at", lambda at, *_: np.full(len(at), 20.0))
     monkeypatch.setattr(two_stage_finds, "strong_places", lambda *a: STRONG)
     game = [work, work, tmp_path / "game.json"]
@@ -163,11 +207,54 @@ def test_a_finished_game_is_read_printed_and_written(tmp_path, monkeypatch, caps
     # 20 looks of 8 frames
     assert row["seconds in losses without a position"] == 8.0
     assert row["seconds in losses far off"] == 0.0 and 7.35 < row["hours"] < 7.45
+    # both marks are out of the picture, 6 s apart, and the strong place for 40 looks of 8 frames
+    assert row["in the picture"] == 0 and row["marks in a row out of the picture"] == 2
+    assert row["marks in a row out of the picture, seconds"] == 6.0
+    assert row["seconds the strong place is out of view"] == 16.0
+    assert row["longest the strong place is out of view, seconds"] == 15.6
     assert got["games"]["two"]["b"]["within 3 widths"] == 2
     assert (got["name"]["named"], got["name"]["step"]) == ("b-hare1-prev", 4)
-    assert "named by step 4: b-hare1-prev; it fails: ['one: 0.0% within" in capsys.readouterr().out  # fmt: skip
-    with pytest.raises(SystemExit, match="named twice"):
-        name_way.main([str(a) for a in ["--game", "one", *game, "--game", "one", *game]])  # fmt: skip
+    assert got["name"]["by the rule of 3 widths"] == "b-hare1-prev"
+    assert got["name"]["challenger"] is None
+    said = capsys.readouterr().out
+    assert "provisional name, by step 4: b-hare1-prev; it fails: ['one: 0 of 2 in the picture, 2 needed'" in said  # fmt: skip
+    # marks that the tables and the edge of the view put on other sides
+    monkeypatch.setattr(name_way, "shown", lambda view, camera, places: dict.fromkeys(places, True))  # fmt: skip
+    with pytest.raises(SystemExit, match="b-hare1-prev has 2 marks on the other side"):
+        name_way.main([str(a) for a in args])
+    monkeypatch.setattr(name_way, "shown", shown)
     (work / "tiles-all.csv").write_text("way,hours_every_8\nb,30.4\nb-hare1-prev,7.9\n")
     with pytest.raises(SystemExit, match="other hours for b-hare1-prev"):
         name_way.main([str(a) for a in args])
+
+
+def test_a_second_count_of_a_game_adds_its_ways_and_must_agree(monkeypatch, capsys):
+    row = {
+        "hours": 5.0, "in the picture": 1, "marks": 1, "close": 1.0, "losses": 0, "within 3 widths": 1, "longest loss, seconds": 0.0,
+        "seconds in losses without a position": 0.0, "seconds in losses far off": 0.0, "marks in a row out of the picture": 0,
+        "marks in a row out of the picture, seconds": 0.0, "seconds the strong place is out of view": 0.0,
+        "longest the strong place is out of view, seconds": 0.0,
+    }  # fmt: skip
+    counts = {
+        "first": {"b": row, "a": row},
+        "more": {"b": row, "a-fill": row | {"hours": 4.0}},
+        "other": {"b": row | {"hours": 6.0}},
+    }
+
+    def read(work, part, game_json):
+        rows = counts[work.name]
+        return rows, [{"frame": "8", "at_s": "1"} | {f"{w}_in_picture": "1" for w in rows}]  # fmt: skip
+
+    monkeypatch.setattr(name_way, "read", read)
+
+    def names(*counts):
+        name_way.main([v for g, c in counts for v in ("--game", g, c, c, "game.json")])
+        return capsys.readouterr().out
+
+    said = names(("one", "first"), ("one", "more"), ("two", "first"), ("two", "more"))
+    assert "provisional name, by step 3: b;" in said
+    assert "the first is the challenger: {'a':" in said
+    assert "second, of the late ways: a-fill" in said
+    assert "names nothing" in names(("one", "first"), ("one", "more"))
+    with pytest.raises(SystemExit, match="two counts of one differ in b"):
+        names(("one", "first"), ("one", "other"))

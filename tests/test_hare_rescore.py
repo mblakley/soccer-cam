@@ -79,7 +79,7 @@ def test_looks_left_out_do_not_reach_the_scores_of_the_others(tmp_path):
             "frames"
         ]
 
-    one, two = (call(n, r, "--every-second") for n, r in (("one", made), ("two", changed)))  # fmt: skip
+    one, two = (call(n, r, "--every-nth", "2") for n, r in (("one", made), ("two", changed)))  # fmt: skip
     assert one == two and list(one) == [str(t) for t in made]
     assert all(bool(rows) == (int(t) % 16 == 0) for t, rows in one.items())
     # with every look the scores do depend on them

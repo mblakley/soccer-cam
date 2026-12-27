@@ -192,6 +192,15 @@ def test_a_filled_way_is_made_from_two_paths():
     plain, with_it = (call(w, pointed_players_every=4) for w in (base, way))
     more = f"--fill w/out/{base} w/out/b-hare-mix0 --out w/out/{way} "
     assert with_it == plain.replace(f"--out w/out/{base} ", more)
+    # a pointer with fewer looks of the Hare is filled from the Hare alone at those looks, so that it costs no more of them
+    rare = "b-hare2s-prev-keepc-4th"
+    assert count_ways.needed([f"{rare}-fill"]) == {
+        "b", "b-hare-mix0", "b-hare-mix0-4th", "b-hare2-prev", base, "b-hare2s-prev-keepc", rare, f"{rare}-fill",
+    }  # fmt: skip
+    assert f"--fill w/out/{rare} w/out/b-hare-mix0-4th --out" in call(f"{rare}-fill", pointed_players_every=4)  # fmt: skip
+    for w in (rare, "b-hare-mix0-4th", "b-hare1s-prev-keepc-2nd-lost"):
+        assert f"--finds w/finds/{w}.json --players-every 4 --every 8" in call(w, pointed_players_every=4)  # fmt: skip
+    assert count_ways.pointed([f"{rare}-fill", "b-hare1s-prev-keepc-2nd-lost"]) == ["--pointed", 1, 2]  # fmt: skip
     # its hours are the pointer's and one more choosing
     assert t.finds_of(way) == base
     rows = [{"way": base, "looks": "100", "tiles_mean": "2.08", "crops": "300"}]
