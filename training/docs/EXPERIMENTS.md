@@ -2,6 +2,23 @@
 
 Each experiment has: hypothesis, method, result, conclusion. Failures are as valuable as successes.
 
+## 2026-12-26 — Planned: what the camera is given where the path has no position (`-line`, `-mid`), strips for the broadcast design, and a queue in a new order. Written after both games were read, before a count of any of it
+
+Mark's goal in parts: 8 hours are fixed; the ball in the picture at 95% of the marks, at most 4 times out of it for 5 s, none over 8 s; the player metrics may be looser. The way to build on is `b-hare1s-prev-keepc`, with the Hare at every look. Everything here is added after both games were read: it can be second, never the name.
+
+**The camera in a gap.** The film is made after the game, so the next find is known. The path stays as it is for every column that judges positions; only the camera is planned again.
+
+- *(a) As now.* Where the path has no place the camera leans weakly on the middle of the players and opens to 60 degrees.
+- *(b) `-line`.* A straight line in the recording's picture from the last place of the track to the next, however long the gap.
+- *(c) `-mid`.* At each look the point halfway between that line and the middle of the players, which is read between two looks for players on the straight line.
+- For both the framer is told what it is told of a hole it bridges itself: a sureness that falls to 0.3 with the time to the nearer end, so the view opens by up to 12 degrees. A gap across half-time, or without a place on both sides, stays as in (a). The framer is not changed, and the hours are those of the way itself.
+- *Rule.* A form is "better for the picture than (a)" only if on both games it has no fewer marks in the picture, and fewer stretches of 5 s or more out of the picture on which both references agree, with none over 8 s added among them. Printed: the marks in the picture, the stretches of both kinds, the longest.
+- For `b-hare1s-prev-keepc`. Not for `b-hare1s-prev-fill`: that way has no position at 2 of 280 and 1 of 504 marks, so there is next to nothing to give the camera.
+
+**Strips for the broadcast design.** The Hare's search in wide strips is run over both games tonight. Strips are accepted for that design if `b-hare1s-prev-keepc` counted on the strips' finds has, on each game, at most 2 fewer marks in the picture than on the crops' finds, and no more stretches of 5 s or more out of the picture on which both references agree, none over 8 s added. The paired differences in marks right and within 3 widths are printed beside it. Grounds: strips failed their rule of equivalence by 0.6 of a mark in one cell; the goal stated since is the picture, and strips are worth about 1.2 hours.
+
+**The order of the counts:** the stretches out of the picture with the second reference; `-noplayers`; the camera in a gap; `b-hare1s-prev-keepc-2nd-lost`; Fairport 05.28 for the name, the challenger and `b-hare1s-prev-keepc`; the strips. Dropped, not counted: the Hare at every fourth look, the rows `b-hare1s-prev-keepc-2nd` and `b-hare2s-prev-keepc-2nd` with their fillings (the first is made all the same, as the row beside `-2nd-lost`), `b-hare2s-prev-keepc-2nd-lost`, and the name without a search for players.
+
 ## 2026-12-26 — Planned: what every table prints from this evening on: the times the ball is out of the camera's picture, checked against a second reference, near and far, and "right player". Reporting only; it names nothing. Written after both games were read, before the second reference was counted
 
 Mark's goal for the film: at most 4 moments a game in which the ball is lost for 5 s, and none over 8 s. The loss that counts is the ball out of the camera's picture, not the path's distance from the reference.
