@@ -2,6 +2,31 @@
 
 Each experiment has: hypothesis, method, result, conclusion. Failures are as valuable as successes.
 
+## 2026-12-26 — Planned: a weak find must be confirmed before the path takes it up (`-wary`), and before the kept place moves to it (`-wary-kept`), on `b-hare1s-prev-keepc`. Written before a count of either
+
+**Known beforehand.** Both ways were made after the times out of the picture on these two games had been read one by one. In those times the path is mostly on something else (145 of 210 s) and less often without a place (65 s); in six of them the wrong finds score 0.14 to 0.25, in two 0.5 and more, which neither way touches. The strong path is not the truth: two disputed times are contradicted by human marks. Fairport 05.28 and the unseen game are the test. Late rows: they can be a declared second, not the name. No number is new but 0.3 and "two of the next three", which were set from no count.
+
+**`-wary`: the chooser alone.** Detector B's finds and tiles are exactly those of `b-hare1s-prev-keepc`.
+
+- *In doubt* is a find of the path under 0.3 that the path comes to by a restart, that is without a link of the chooser to the find before it, or more than 1 s after that find. The first find of the path is one too.
+- *Confirmed* is such a find if at two or more of the next three looks the path is on a find that a row of links joins to it, and at one or more of those looks one of the Hare's best 12 finds lies within 60 px of the path's place. The Hare's order is the scorer's, the one that points the tiles.
+- *How it is done:* the path is chosen, every find in doubt that is not confirmed is taken off the chooser's list, and the path is chosen again, until none is left, at most 20 times. After a find that goes, the ones linked behind it are looked at in turn as if the path came to each afresh, and go too, up to the first one that is 0.3 or more or confirmed. A price just above a miss would do nearly the same; taken off, a find cannot serve as a bridge between two others either.
+- Only the choice of finds is done again, not the camera, which is planned once and does in the new holes what it does today. The time of the repeated choosing is measured against a whole choosing and is in the hours in that proportion.
+- *What it does not reach:* the link limit is wide, 90 degrees a second, about 1,600 px from one look to the next. A weak find so near is "linked" and passes. How many such steps of more than half a tile there are is printed.
+
+**`-wary-kept`: the same, and the kept place waits too.** The kept place is moved during the search, when there is no path yet, so the words are those of the search.
+
+- The best find of a look in the tiles looked at moves the kept place at once if it is 0.3 or more, or if it lies within the kept tile, as today.
+- A weaker one outside the kept tile, or any weaker one while no place is kept, becomes the *candidate*. For up to three looks Detector B looks at a tile centred on the candidate as well as at the kept one. The best find of the floor's 0.2 or more in the candidate's tile is the candidate's next place.
+- The candidate is confirmed, and the kept place moves to its last place, as soon as it has been found at two of these looks, at one or more of them with one of the Hare's best 12 within 60 px. After three looks without that it is dropped, and a new one may begin at the next look. A find of 0.3 or more anywhere ends the wait and is the kept place. Weak finds within the kept tile go on moving the kept place meanwhile. There is one candidate at a time.
+- The extra tile is counted at every look it is used, and is in the hours. The path is then chosen as in `-wary`.
+
+**Judged**, each against `b-hare1s-prev-keepc` of the same count, on the times of 5 s or more out of the picture on which both references agree (3 on Fairport 05.30, 4 on Lakefront). A way is "better" only if on each game it has fewer of them, or as many with fewer over 8 s, and loses no more than 2 marks in the picture. Printed: these times and the disputed ones apart, those over 8 s, the longest, the marks in the picture, the longest run of marks out, the marks right with the paired difference, near and far within 3 widths, the right player, the hours unrounded.
+
+**What could go wrong is printed beside it.** For `-wary`: agreed times still out of the picture in which the wrong path has only become no path. For `-wary-kept`: marks that were in the picture before and are not after, such as a long ball the kept place did not follow.
+
+**Order:** the camera rows and `-noplayers-line`; `-wary` and `-wary-kept`; Fairport 05.28 for the name, the challenger, `b-hare1s-prev-keepc` and whichever of these is better; `-2nd-lost` only if time is left. The strips go in between when their finds are there.
+
 ## 2026-12-26 — Planned: without a search for players, with the straight line over the camera's gaps (`b-hare1s-prev-keepc-noplayers-line`). Written after both games were read, before its count and before any count of `-line`
 
 Without players the path holds, and the camera, which turns to the middle of the picture in a gap, does not (entry below). The line needs no players. So the two are put together: the same finds, tiles and hours as `b-hare1s-prev-keepc-noplayers` (about 7.1 and 7.3 h), the camera as `-line`.
