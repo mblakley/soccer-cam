@@ -163,6 +163,23 @@ class TestTeamSnapAPI(unittest.TestCase):
         self.assertEqual(games[0]["name"], "Game 1")
         self.assertTrue(games[0]["is_game"])
 
+    @patch("video_grouper.api_integrations.teamsnap.TeamSnapAPI.get_team_events")
+    def test_no_time_yet_or_canceled_does_not_match(self, mock_get_team_events):
+        """A recording made when such a game is listed is not matched to it."""
+        start = datetime(2025, 3, 8, 17, 15, 0, tzinfo=UTC)
+        listed = {**self.games[0], "is_game": True}
+        for over, matches in [
+            ({"is_tbd": False, "is_canceled": False}, True),
+            ({"is_tbd": True, "is_canceled": False}, False),
+            ({"is_tbd": False, "is_canceled": True}, False),
+        ]:
+            with self.subTest(over):
+                mock_get_team_events.return_value = [{**listed, **over}]
+                game = self.api.find_game_for_recording(
+                    start, start + timedelta(minutes=60)
+                )
+                self.assertEqual(game is not None, matches)
+
     @patch("video_grouper.api_integrations.teamsnap.TeamSnapAPI.get_games")
     def test_find_game_for_recording(self, mock_get_games):
         """Test that games are found for recording timespans."""

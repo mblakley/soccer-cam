@@ -29,6 +29,8 @@ class TeamSnapEvent(TypedDict, total=False):
     # Event type
     event_type: str  # "game", "practice", "meeting", etc.
     is_game: bool
+    is_tbd: bool  # no time yet: start_date only gives the day
+    is_canceled: bool
 
     # Location
     location_name: str
@@ -379,6 +381,9 @@ class TeamSnapAPI:
         TeamSnap's UI (is_game=False, event_type!="game") but coaches still
         want them recorded and matched to recordings.
 
+        Leaves out canceled games and games without a time yet: no recording can be
+        matched to them.
+
         Returns:
             List of game dictionaries, or empty list if request failed
         """
@@ -390,7 +395,13 @@ class TeamSnapAPI:
             name = (event.get("name") or "").lower()
             return "scrimmage" in name
 
-        games = [event for event in events if _is_game_like(event)]
+        games = [
+            event
+            for event in events
+            if _is_game_like(event)
+            and event.get("is_canceled") is not True
+            and event.get("is_tbd") is not True
+        ]
 
         # Scrimmages often have opponent_name=None but embed the opponent in
         # the name like "Scrimmage vs D'Ambrosia u15". Extract it so
