@@ -26,6 +26,8 @@ One run of at most 30 minutes, tonight, by `laptop_run.py`; a hard stop in the s
 
 **Added at 7:20 PM, before the run, on the counting side's two corrections.** A `-twice` way's second choosing works on twice the looks, so its choosing counts 3 passes' worth, not 2. It also reads the film once more for the tiles between looks: that is not timed and keeps the reckoned 0.2 h. The Hare's time a look is for 300 crops (05.30); Lakefront's 315 are charged 315/300 of it. `b` has a search for players at every look, the other ways at every 4th. A look at which the Hare does not run is charged no Hare.
 
+**The way, named by the review session before the run:** `b-hare1s-prev-keepc` with turn 1's model: the Hare at every look, one tile at its best find in the scorer's order and one centred on Detector B's kept last place, players every 4th look, one choosing pass, and the one-window crop between looks timed as its own part (charged to the ways that have windows). A second choosing pass and a Detector B tile between two looks are reckoned from the same seconds a unit: choosing per look and pass, Detector B per tile. The scorer's reordering is not run on the stretch (it needs the whole game's finds): the tile sits at the Hare's own best find here. That changes where a tile is, not how many or what each costs; the scorer's own time, about 3 s for a whole game, is under 0.001 h.
+
 If the stretch cannot cover all parts in the time, the players' search is dropped first and that is said before the run. The run stops its looks after 25 minutes; what it did by then is what it reports.
 
 ## 2026-12-26 — Result: the second round of mining ends at its check; turn 1's model stands
