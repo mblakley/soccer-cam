@@ -16,7 +16,7 @@ The product at 9f91c396, way `b-hare2s-prev`, whole Lakefront, run on the 4070; 
 1. **It passes its rule at the marks and is still much worse in long losses.** The marks alone do not see it. The product's agreed times: 11464 (7.2 s), 15272 (10.0), 18160 (6.8), 25920 (11.6), 58744 (6.4), 66224 (10.8), 77248 (13.6), 90144 (20.9).
 2. **The players are the cause.** With the product's own players and all its looks our chooser gives the product's path at every one of 11,660 looks, so the chooser and its settings are the same. With the saved players the long losses are those of the live run again. The finds account for the 328 looks that remain, and for no time over 8 s.
 3. *How the players differ:* the product's Hare step searches the whole picture once (`person_tiles` false, in the product's code). The saved players come from a search that adds four tiles across the far side. A look has 12.6 players against 46.1; in the far part (feet above y 700) 4.2 against 23.8.
-4. *What the tiled search costs:* 0.85 s a search was timed on release 0.6.1, which searches in tiles (five passes). At every 4th look that is 0.80 h a game. One pass of the five, 0.16 h, is in the timed hours already if they were timed with this step, so about 0.64 h come on top. The split into fifths is reckoned, not timed.
+4. *What the tiled search costs:* 0.85 s a search was timed on release 0.6.1, which searches in tiles (five passes). At every 4th look that is 0.80 h a game. One pass of the five, 0.16 h, is in the timed hours already: the laptop's timing ran this step with its single search. So about 0.64 h come on top. The split into fifths is reckoned, not timed.
 
 ## 2026-12-27 — Planned: the confirming choice judged once more, on the completed count. Written before it was judged
 
@@ -229,7 +229,7 @@ Rule of 02b3d41a; its last condition (no game from 4 or fewer agreed times of 5 
 | | without the far crops | 297 | 89 of 90 (98.9%) | 72 | 5, 0, 8.0 s | 7.82 | 5.1 |
 
 1. **Passes everywhere**, though the strict reading was counted, which drops more finds than such a search would lose. The mild reading was not needed. `-fill` on Fairport 05.28 is over 4 with or without the far crops.
-2. **Timed hours are from 2 minutes of video of Fairport 05.30** (300 crops a look), by the formula written down before (0882bacd). The rows without the far crops take off the share of crops dropped times 0.70 s a look, reckoned from that timing: 0.41, 0.37 and 0.36 h.
+2. *Corrected later the same day: the timing held a single search for players over the whole picture; with the tiled search, which all counted paths used, every timed figure is about 0.64 h higher* (`b-hare2s-prev` 5.8, 6.1 and 6.4 h on Fairport 05.30, Lakefront and Fairport 05.28; `-fill` 5.5, 5.8 and 6.1). **Timed hours are from 2 minutes of video of Fairport 05.30** (300 crops a look), by the formula written down before (0882bacd). The rows without the far crops take off the share of crops dropped times 0.70 s a look, reckoned from that timing: 0.41, 0.37 and 0.36 h.
 3. Reckoned and timed hours differ mostly outside the crops. For `b-hare2s-prev` on Fairport 05.30 the reckoning has 4.0 h for the crops and 4.0 h for all else; by the timing the first reading is 3.5 h and all else 1.7 h.
 4. Not tried: a real search without these crops. It would need one before it is shipped.
 
