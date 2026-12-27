@@ -65,7 +65,7 @@ Function VideoFolderPageShow
     ${NSD_CreateLabel} 0 90u 100% 10u "After a game finishes uploading, ${DISPLAYNAME} moves its videos to this folder."
     Pop $FinishedNote
 
-    ${NSD_CreateLabel} 0 114u 100% 24u "If you choose a USB drive, keep it plugged in. To change folders later, click the ${DISPLAYNAME} icon by the clock and choose Video folder."
+    ${NSD_CreateLabel} 0 114u 100% 24u "If you choose a USB drive, keep it plugged in. To change folders later, click the ${DISPLAYNAME} icon by the clock and choose Change video folder."
     Pop $0
     Call FinishedShow
     Call VideoFolderSpace
@@ -172,13 +172,13 @@ FunctionEnd
         nsExec::ExecToLog '"$INSTDIR\SoccerCamService.exe" --allow-folder-inside videos "$VideoFolder\."'
         Pop $0
         ${If} $0 != "0"
-            MessageBox MB_ICONEXCLAMATION|MB_OK "${DISPLAYNAME} can't save videos in $VideoFolder, so they'll go to ${VIDEO_FOLDER_DEFAULT} for now. To pick another folder after installing, click the ${DISPLAYNAME} icon by the clock and choose Video folder." /SD IDOK
+            MessageBox MB_ICONEXCLAMATION|MB_OK "${DISPLAYNAME} can't save videos in $VideoFolder, so they'll go to ${VIDEO_FOLDER_DEFAULT} for now. To pick another folder after installing, click the ${DISPLAYNAME} icon by the clock and choose Change video folder." /SD IDOK
         ${EndIf}
         ${If} $FinishedMoves == ${BST_CHECKED}
             nsExec::ExecToLog '"$INSTDIR\SoccerCamService.exe" --allow-folder-inside archive "$FinishedFolder\."'
             Pop $0
             ${If} $0 != "0"
-                MessageBox MB_ICONEXCLAMATION|MB_OK "${DISPLAYNAME} can't save videos in $FinishedFolder, so finished games will stay where they are for now. To pick another folder after installing, click the ${DISPLAYNAME} icon by the clock and choose Video folder." /SD IDOK
+                MessageBox MB_ICONEXCLAMATION|MB_OK "${DISPLAYNAME} can't save videos in $FinishedFolder, so finished games will stay where they are for now. To pick another folder after installing, click the ${DISPLAYNAME} icon by the clock and choose Change video folder." /SD IDOK
             ${EndIf}
         ${EndIf}
     ${EndIf}

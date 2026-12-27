@@ -803,12 +803,12 @@ jobs:
           New-Item -ItemType Directory -Force -Path $data | Out-Null
           uv run python -c "import sys, configparser; from pathlib import Path; from video_grouper.utils.config import create_default_config; p = Path(sys.argv[1]); create_default_config(p, sys.argv[2]); c = configparser.ConfigParser(); c.read(p, encoding='utf-8'); c['APP']['auto_update'] = 'false'; c.write(p.open('w', encoding='utf-8'))" (Join-Path $data "config.ini") $storage
           if ($LASTEXITCODE -ne 0) { throw "could not write the config" }
-          gh release download v0.6.1 --pattern SoccerCamSetup.exe --dir (Join-Path $env:RUNNER_TEMP "v0.6.1")
-          if ($LASTEXITCODE -ne 0) { throw "could not download v0.6.1" }
-          $proc = Start-Process -FilePath (Join-Path $env:RUNNER_TEMP "v0.6.1\SoccerCamSetup.exe") -ArgumentList "/S" -PassThru
+          gh release download v0.7.0 --pattern SoccerCamSetup.exe --dir (Join-Path $env:RUNNER_TEMP "v0.7.0")
+          if ($LASTEXITCODE -ne 0) { throw "could not download v0.7.0" }
+          $proc = Start-Process -FilePath (Join-Path $env:RUNNER_TEMP "v0.7.0\SoccerCamSetup.exe") -ArgumentList "/S" -PassThru
           $null = $proc.Handle
-          if (-not $proc.WaitForExit(600000) -or $proc.ExitCode -ne 0) { throw "v0.6.1 was not installed" }
-          $null = Wait-For "the v0.6.1 dashboard" 180 { Invoke-WebRequest "$base/config" -TimeoutSec 5 }
+          if (-not $proc.WaitForExit(600000) -or $proc.ExitCode -ne 0) { throw "v0.7.0 was not installed" }
+          $null = Wait-For "the v0.7.0 dashboard" 180 { Invoke-WebRequest "$base/config" -TimeoutSec 5 }
           $recorded = (Get-ItemProperty "HKLM:\Software\SoccerCam").WindowsUser
           $me = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
           Write-Host "recorded person: '$recorded', this account: $me"
@@ -851,7 +851,8 @@ jobs:
           Write-Host "ok: who may use the settings, the sign-ins and the folders around them is as before"
 
           # A folder in the person's own Videos, chosen in Settings.
-          Invoke-WebRequest "$base/config" -Method Post -Headers @{ Origin = $base } -Body @{ "STORAGE.path" = [Environment]::GetFolderPath("MyVideos") } -SkipHttpErrorCheck -MaximumRedirection 0 -ErrorAction SilentlyContinue -TimeoutSec 30 | Out-Null
+          $answer = Invoke-WebRequest "$base/config" -Method Post -Headers @{ Origin = $base } -Body @{ "STORAGE.path" = [Environment]::GetFolderPath("MyVideos") } -SkipHttpErrorCheck -MaximumRedirection 0 -ErrorAction SilentlyContinue -TimeoutSec 30
+          if ($answer.StatusCode -ne 303) { throw "Videos was not accepted: $($answer.StatusCode) $($answer.Content -replace '(?s)^.*(.{0,200}STORAGE\.path-problem.{0,300}).*$', '$1')" }
           $own = Join-Path ([Environment]::GetFolderPath("MyVideos")) "Soccer-Cam"
           $null = Wait-For "the new video folder" 240 { (Invoke-RestMethod "$base/api/video-folder" -TimeoutSec 5).folder -eq $own }
           New-Game $service "$own\2026.12.11-10.00.00"
