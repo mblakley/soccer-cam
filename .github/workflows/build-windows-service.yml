@@ -686,26 +686,49 @@ jobs:
           }
           throw "$what did not happen within ${seconds}s"
         }
-        # Run a program under another account, through the task scheduler.
-        $tasks = New-Object -ComObject Schedule.Service
-        $tasks.Connect()
-        function Run-As($account, $program, $arguments, $seconds) {
+        # An automatic update runs as SYSTEM, without a desktop; so does a task.
+        function Run-AsSystem($program, $arguments, $seconds) {
           $action = New-ScheduledTaskAction -Execute $program -Argument $arguments
-          $settings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries
-          Register-ScheduledTask -TaskName "soccer-cam-check" -Action $action -Settings $settings -Force | Out-Null
-          $null = $tasks.GetFolder("\").GetTask("soccer-cam-check").RunEx($null, 0, 0, $account)
+          Register-ScheduledTask -TaskName "soccer-cam-check" -Action $action -User "SYSTEM" -RunLevel Highest -Force | Out-Null
+          Start-ScheduledTask "soccer-cam-check"
           Start-Sleep -Seconds 1
-          $null = Wait-For "$program as $account" $seconds { (Get-ScheduledTask "soccer-cam-check").State -eq "Ready" }
+          $null = Wait-For "the end of $program" $seconds { (Get-ScheduledTask "soccer-cam-check").State -eq "Ready" }
           $code = (Get-ScheduledTaskInfo "soccer-cam-check").LastTaskResult
           Unregister-ScheduledTask "soccer-cam-check" -Confirm:$false
-          if ($code -ne 0) { throw "$program as $account ended with $code" }
+          if ($code -ne 0) { throw "$program as SYSTEM ended with $code" }
         }
-        function New-Game($account, $folder) {
-          Run-As $account "cmd.exe" "/c md `"$folder\clips`" && echo video> `"$folder\combined.mp4`" && echo clip> `"$folder\clips\goal.mp4`"" 60
-          $owner = (Get-Acl "$folder\combined.mp4").Owner
-          Write-Host "$folder belongs to $owner"
+        # Makes files as SYSTEM, or as the account of the process given: what the
+        # service saves. Only SYSTEM may use the token of the service's process.
+        $make = Join-Path $env:RUNNER_TEMP "make_files.py"
+        @'
+        import sys
+        from pathlib import Path
+
+        import win32api
+        import win32con
+        import win32security
+
+        pid, files = int(sys.argv[1]), sys.argv[2:]
+        if pid:
+            process = win32api.OpenProcess(win32con.PROCESS_QUERY_INFORMATION, False, pid)
+            token = win32security.OpenProcessToken(
+                process, win32security.TOKEN_DUPLICATE | win32security.TOKEN_QUERY
+            )
+            win32security.ImpersonateLoggedOnUser(token)
+        for file in files:
+            Path(file).parent.mkdir(parents=True, exist_ok=True)
+            Path(file).write_text("{}")
+        '@ | Set-Content $make -Encoding utf8
+        function New-File($account, $files) {
+          $id = 0
+          if ($account -eq $service) { $id = (Get-CimInstance Win32_Service -Filter "Name='SoccerCamService'").ProcessId }
+          $quoted = ($files | ForEach-Object { '"' + $_ + '"' }) -join " "
+          Run-AsSystem $python "`"$make`" $id $quoted" 60
+          $owner = (Get-Acl $files[0]).Owner
+          Write-Host "$($files[0]) belongs to $owner"
           if ($account -eq $service -and $owner -ne $service) { throw "not made by the service" }
         }
+        function New-Game($account, $folder) { New-File $account @("$folder\combined.mp4", "$folder\clips\goal.mp4") }
         # Tries everything a person does with a game in Explorer, and says what
         # Windows let them: "person" is this account without administrator rights.
         $try = Join-Path $env:RUNNER_TEMP "try_game.py"
@@ -791,7 +814,7 @@ jobs:
           Write-Host "recorded person: '$recorded', this account: $me"
           if ($recorded -ne $me) { throw "the installer did not record this account" }
 
-          Run-As $service "cmd.exe" "/c md `"$storage\youtube`" && echo {}> `"$token`"" 60
+          New-File $service @($token)
           $null = Wait-For "a private sign-in" 150 { -not ((icacls $token) -match "BUILTIN\\Users") }
           foreach ($n in 1..4) { New-Game $service "$storage\2026.12.0$n-10.00.00" }
           # As every version before 0.6.1 made them.
@@ -801,7 +824,7 @@ jobs:
           $private = (Join-Path $data "config.ini"), $token
           $lists = $private + @($data, $storage, (Split-Path $token), (Join-Path $storage "logs"))
           $before = $lists | ForEach-Object { (Get-Acl $_).Sddl }
-          Run-As "SYSTEM" $new "/S" 600
+          Run-AsSystem $new "/S" 600
           $null = Wait-For "the new dashboard" 180 { Invoke-WebRequest "$base/config" -TimeoutSec 5 }
           $after = $lists | ForEach-Object { (Get-Acl $_).Sddl }
           Write-Host "after the update:`n$(($private | ForEach-Object { icacls $_ }) -join "`n")"
@@ -817,7 +840,7 @@ jobs:
           $game = "$storage\2026.12.10-10.00.00"
           New-Game $service $game
           $null = Wait-For "the person's right to a new game" 150 { (icacls "$game\clips\goal.mp4") -match "\\$([regex]::Escape($env:USERNAME)):" }
-          Run-As $service "cmd.exe" "/c echo clip> `"$game\clips\later.mp4`"" 60
+          New-File $service @("$game\clips\later.mp4")
           Try-Game "sc-other" $game $look
           Try-Game "person" $game $all
 
