@@ -17,7 +17,8 @@ def test_each_part_is_charged_by_its_own_count():
 def test_crops_searches_and_kept_hours():
     each = dict.fromkeys(lr.PARTS, 0.0) | {"hare": 1.0, "players": 1.0}
     way = {"tiles_a_look": 0, "crops": 315, "searches": 13_500, "reread_h": 0.2}
-    assert lr.hours(each, way, film_s=0.0) == 13_500 * 2.05 / 3600 + 0.2
+    hours = lr.hours(each, way, film_s=0.0)
+    assert abs(hours - (13_500 * 2.05 / 3600 + 0.2)) < 1e-9
 
 
 def test_the_film_keeps_its_figure():
