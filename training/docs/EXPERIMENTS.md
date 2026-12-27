@@ -49,7 +49,7 @@ Rule of 02b3d41a; its last condition (no game from 4 or fewer agreed times of 5 
 
 1. **Passes everywhere**, though the strict reading was counted, which drops more finds than such a search would lose. The mild reading was not needed. `-fill` on Fairport 05.28 is over 4 with or without the far crops.
 2. **Timed hours are from 2 minutes of video of Fairport 05.30** (300 crops a look), by the formula written down before (0882bacd). The rows without the far crops take off the share of crops dropped times 0.70 s a look, reckoned from that timing: 0.41, 0.37 and 0.36 h.
-3. The reckoned hours are higher because they stand on the older, slower timing of a crop.
+3. Reckoned and timed hours differ mostly outside the crops. For `b-hare2s-prev` on Fairport 05.30 the reckoning has 4.0 h for the crops and 4.0 h for all else; by the timing the first reading is 3.5 h and all else 1.7 h.
 4. Not tried: a real search without these crops. It would need one before it is shipped.
 
 ## 2026-12-27 — Result: both candidates live on Fairport 05.28, which shaped neither: the choice stands. The confirming choice on `b-hare2s-prev` passes there too
