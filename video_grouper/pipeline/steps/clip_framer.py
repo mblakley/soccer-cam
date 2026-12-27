@@ -313,7 +313,7 @@ def solve_clip_framer(
         "reference_projection": reference,
     }
 
-    if settings.select_framer_hold_exits:
+    if settings.select_framer_hold_exits and "hare" in art:
         options["hold_exits"] = True
 
     if settings.select_framer_confirm_finds and "hare" in art:
