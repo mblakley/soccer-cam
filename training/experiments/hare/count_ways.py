@@ -123,7 +123,7 @@ def choosing(way: str, work: Path, a, margin) -> list:
         call[call.index("--out") + 1] = work / "out" / way
         at = call.index("--every")
         return [*call[:at], "--players-every", 0, *call[at:]]
-    # two_stage_finds.WARY, WARY_KEPT, WARY_FIELD, and the last with the Hare not at every look
+    # two_stage_finds.WARY, WARY_CHOICE, WARY_KEPT, WARY_FIELD, and the last with the Hare not at every look
     if m := re.fullmatch(r"(.+?)(-wary(?:-field)?(?:-kept)?)(-2nd-lost)?", way):
         call = choosing(m[1], work, a, margin)
         told = [text.split("=", 1)[1].split(",") for text in a.other if text.startswith("s=")]  # fmt: skip
@@ -287,7 +287,9 @@ def count(a) -> None:
             every_way += [w[:-1] + "d", w[:-1] + "d3"]
     every_way += ["b-hare-mix0d", "b-hare-mix0d3", "b-hare-mix0p", "b-hare-mix0v"]
     every_way += [
-        w for w in BASE if w.endswith(("-twice", "-noplayers", "-wary", *FROM_OTHERS))
+        w
+        for w in BASE
+        if w.endswith(("-twice", "-noplayers", "-wary", "-wary-field", *FROM_OTHERS))
     ]
     if unknown := [w for w in asked if w not in every_way]:
         raise SystemExit(f"refused: there is no way {unknown}")

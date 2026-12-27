@@ -980,6 +980,18 @@ def test_the_path_is_chosen_again_without_what_nobody_confirms(tmp_path, mock_fi
     assert again["wary"]["taken off"] == taken and again["aimed"]["looks"] > 0
     with pytest.raises(SystemExit, match="is another|other finds are taken off"):
         clip_path.main([str(a) for a in [*args, *line[2:-1], tmp_path / "no-line"]])
+    # its gaps filled from another path, here the one with the thing: the finds that path has are as they were
+    clip_path.main([str(a) for a in [*args, "--out", tmp_path / "plain"]])
+    fill = ["--wary", alone, "--fill", first, tmp_path / "plain", "--out", tmp_path / "fill"]  # fmt: skip
+    clip_path.main([str(a) for a in [*args, *fill]])
+    filled = json.loads((tmp_path / "fill" / "hare-track-evidence.json").read_text())["final"]  # fmt: skip
+    new = {t for t, p in filled.items() if p[2] == "filled"}
+    assert len(new) > 20 and all((filled[t][0] > edge[0]) == edge[1] for t in new)
+    assert {t: p for t, p in filled.items() if t not in new} == {t: p for t, p in path.items() if t not in new}  # fmt: skip
+    again = json.loads((tmp_path / "fill" / "cpu-receipt.json").read_text())
+    assert again["wary"]["taken off"] == taken and again["filled"]["looks"] == len(new)
+    with pytest.raises(SystemExit, match="other finds are taken off"):
+        clip_path.main([str(a) for a in [*args, *fill[2:-1], tmp_path / "no-fill"]])
     with pytest.raises(SystemExit, match="wary-field needs"):
         clip_path.main([str(a) for a in [*args, "--wary-field", "--out", tmp_path / "no"]])  # fmt: skip
     with pytest.raises(SystemExit, match="wary goes alone"):

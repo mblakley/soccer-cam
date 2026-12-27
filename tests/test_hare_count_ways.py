@@ -222,6 +222,19 @@ def test_a_filled_way_is_made_from_two_paths():
         with pytest.raises(SystemExit, match="needs --other"):
             call(w, pointed_players_every=4, other=[])
     assert t.finds_of(f"{one}-wary") == one
+    # a way that keeps no place has only the choosing: the finds are its own
+    for own in ("b-hare2s-prev", "b-hare3s-prev"):
+        w = f"{own}-wary-field"
+        told = call(w, pointed_players_every=4, other=["s=p,q"])
+        assert told == call(own, pointed_players_every=4, other=["s=p,q"]).replace(f"--out w/out/{own} ", f"--out w/out/{w} ").replace("--every 8 ", "--wary-field --wary p q --every 8 ")  # fmt: skip
+        assert t.finds_of(w) == own and count_ways.pointed([w]) == ["--pointed", int(w[6])]  # fmt: skip
+        assert count_ways.needed([w]) >= {"b", own, w}
+    # and the same with its gaps filled from the Hare alone: both ways are made first, the finds are the pointer's
+    own = "b-hare1s-prev-wary-field"
+    told = call(f"{own}-fill", pointed_players_every=4, other=["s=p,q"])
+    assert told == call(own, pointed_players_every=4, other=["s=p,q"]).replace(f"--out w/out/{own} ", f"--fill w/out/{own} w/out/b-hare-mix0 --out w/out/{own}-fill ")  # fmt: skip
+    assert t.finds_of(f"{own}-fill") == t.finds_of(own) == "b-hare1s-prev" and count_ways.pointed([f"{own}-fill"]) == ["--pointed", 1]  # fmt: skip
+    assert count_ways.needed([f"{own}-fill"]) == {"b", "b-hare-mix0", "b-hare1-prev", "b-hare1s-prev", own, f"{own}-fill"}  # fmt: skip
     # the last of them without players and with the line, and with the Hare's finds of the looks it made
     kept = f"{one}-wary-field-kept"
     w = f"{kept}-noplayers-line"

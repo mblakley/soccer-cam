@@ -133,7 +133,7 @@ def test_a_late_way_is_never_named_but_said_to_be_second():
     ways[filled] = rows((5.3, 265, 0.7, 20), (5.3, 479, 0.7, 20))
     got = name_way.name_all(ways)
     assert got["second"] is None and "265 of 280" in got["fails"][filled][0]
-    late = ["b-hare2s-prev-keepc-4th", "b-hare1s-prev-keepc-2nd", "b-hare2s-prev-keepc-2nd-lost", "b-hare1s-prev-fill", "b-hare-mix0-2nd", "b-hare1s-prev-keepc-noplayers", "b-hare1s-prev-keepc-line", "b-hare1s-prev-keepc-mid", "b-hare1s-prev-keepc-noplayers-line", "b-hare1s-prev-keepc-wary", "b-hare1s-prev-keepc-wary-kept", "b-hare1s-prev-keepc-wary-field-kept", "b-hare1s-prev-keepc-wary-field-kept-noplayers-line", "b-hare1s-prev-keepc-wary-field-kept-2nd-lost"]  # fmt: skip
+    late = ["b-hare2s-prev-keepc-4th", "b-hare1s-prev-keepc-2nd", "b-hare2s-prev-keepc-2nd-lost", "b-hare1s-prev-fill", "b-hare-mix0-2nd", "b-hare1s-prev-keepc-noplayers", "b-hare1s-prev-keepc-line", "b-hare1s-prev-keepc-mid", "b-hare1s-prev-keepc-noplayers-line", "b-hare1s-prev-keepc-wary", "b-hare2s-prev-wary-field", "b-hare1s-prev-keepc-wary-kept", "b-hare1s-prev-keepc-wary-field-kept", "b-hare1s-prev-keepc-wary-field-kept-noplayers-line", "b-hare1s-prev-keepc-wary-field-kept-2nd-lost"]  # fmt: skip
     assert all(map(name_way.late, late))
     assert not any(map(name_way.late, [named, "b-hare2s-prev-2nd", "b-hare3s-prev-keepc-2nd", "b-hare-mix0"]))  # fmt: skip
 

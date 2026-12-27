@@ -210,6 +210,11 @@ BASE[f"b-hare1s-prev-keepc{NO_PLAYERS}-line"] = f"b-hare1s-prev-keepc{NO_PLAYERS
 # and with -field-kept finds outside the outline must be confirmed wherever they stand
 WARY, WARY_KEPT, WARY_FIELD = "-wary", "-wary-kept", "-wary-field-kept"
 BASE |= {f"b-hare1s-prev-keepc{x}": "b-hare1s-prev-keepc" for x in (WARY, WARY_KEPT, WARY_FIELD)}  # fmt: skip
+# a way that keeps no place has only the choosing of the last one: its finds stay as they are
+WARY_CHOICE = "-wary-field"
+BASE |= {f"b-hare{k}s-prev{WARY_CHOICE}": f"b-hare{k}s-prev" for k in (1, 2, 3)}
+# and its gaps, those of the finds it did not take up among them, filled from the Hare's own path, which is chosen as ever
+BASE[f"b-hare1s-prev{WARY_CHOICE}{FILL}"] = f"b-hare1s-prev{WARY_CHOICE}"
 # the last of these without a search for players and the camera on the line, and with the Hare at every second look or once the ball is lost
 REMEDY = f"b-hare1s-prev-keepc{WARY_FIELD}"
 BASE |= {f"{REMEDY}{NO_PLAYERS}": REMEDY, f"{REMEDY}{NO_PLAYERS}-line": f"{REMEDY}{NO_PLAYERS}", f"{REMEDY}{SECOND}{LOST}": REMEDY}  # fmt: skip
@@ -377,7 +382,7 @@ def run(grid, b, hare, looks, top, hold, expect_floor):
 def finds_of(way: str) -> str:
     """The way whose finds the path of ``way`` was chosen from: its own without these endings, else its base's."""
     own = way
-    for ending in (*AIMED, FILL, NO_PLAYERS, TWICE, WARY):
+    for ending in (*AIMED, FILL, NO_PLAYERS, TWICE, WARY, WARY_CHOICE):
         own = own.removesuffix(ending)
     return own if own != way else BASE.get(way, "")
 

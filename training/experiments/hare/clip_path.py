@@ -992,8 +992,8 @@ def main(argv=None):
         raise SystemExit("refused: --aim and --of go together")
     if (a.fill or a.aim) and (a.ask or a.repair or a.check or a.strike_outside or a.between or saved or a.ball_only or a.only or a.fill and a.aim):  # fmt: skip
         raise SystemExit("refused: --fill goes alone, and so does --aim")
-    if a.wary and (a.fill or a.ask or a.repair or a.check or a.strike_outside or a.between or saved or a.only or a.no_floor or a.find_weights):  # fmt: skip
-        raise SystemExit("refused: --wary goes alone, or with --aim")
+    if a.wary and (a.ask or a.repair or a.check or a.strike_outside or a.between or saved or a.only or a.no_floor or a.find_weights):  # fmt: skip
+        raise SystemExit("refused: --wary goes alone, or with --aim or --fill")
     if a.wary_field and not a.wary:
         raise SystemExit("refused: --wary-field needs --wary")
     if a.top < 1 or a.top != TOP and (a.check or a.repair):
@@ -1222,6 +1222,8 @@ def main(argv=None):
             if p and not any(np.hypot(r[0] - p[0], r[1] - p[1]) <= 30 for r in left):
                 p[2] = "interp"
     if a.fill:
+        if doubted.get("taken off") != (receipts[0].get("wary") or {}).get("taken off"):
+            raise SystemExit(f"refused: chosen again, other finds are taken off than for {a.fill[0]}")  # fmt: skip
         # only the empty looks may be new, or this is not that path
         kept = {t: p for t, p in path.items() if int(t) not in put_in}
         if kept != {t: p for t, p in base.items() if int(t) not in put_in}:

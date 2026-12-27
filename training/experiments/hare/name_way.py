@@ -47,6 +47,7 @@ from training.experiments.hare.two_stage_finds import (
     LOST,
     NO_PLAYERS,
     WARY,
+    WARY_CHOICE,
     WARY_FIELD,
     WARY_KEPT,
 )
@@ -66,7 +67,17 @@ ADDED = {"b-hare2s-prev-keepc", "b-hare1s-prev-keepc-2nd", "b-hare2s-prev-keepc-
 def late(way: str) -> bool:
     """Whether a way was added after the rule, is filled, has no search for players, another camera or a wary chooser: it is counted, but not named."""
     return way in ADDED or way.endswith(
-        (FILL, FOURTH, LOST, NO_PLAYERS, WARY, WARY_KEPT, WARY_FIELD, *AIMED)
+        (
+            FILL,
+            FOURTH,
+            LOST,
+            NO_PLAYERS,
+            WARY,
+            WARY_CHOICE,
+            WARY_KEPT,
+            WARY_FIELD,
+            *AIMED,
+        )  # fmt: skip
     )
 
 
