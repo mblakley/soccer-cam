@@ -2,6 +2,26 @@
 
 Each experiment has: hypothesis, method, result, conclusion. Failures are as valuable as successes.
 
+## 2026-12-27 — Result: a live run of `b-hare1s-prev-keepc` on Fairport 05.28 beside its replay from saved finds: the same at the marks, further from the strong path between them
+
+The search ran live on the recording (54b34397, a laptop with an RTX 4070, 12,423 looks, 2.0 tiles a look), its path was chosen on the MacBook at 6d70f8b as the replay's was (f11f9e4). The players are the saved ones in both, so this tests the search for the ball and not the one for players. No rule was written for it. The 90 marks were counted first; the rest of the table was added after they showed no difference while the two paths lay apart at many looks.
+
+| | replay | live | live minus replay |
+|---|---|---|---|
+| in the picture | 89 of 90 | 89 of 90 | 0 |
+| right | 85 | 84 | -1 (-3.4 to 0) |
+| within 3 widths | 75 | 76 | +1 (0 to +3.5) |
+| times of 5 s or more out of the picture, both references agree | 7, 1, 10.8 s | 7, 3, 28.1 s | |
+| disputed | 10, 8, 20.5 s | 9, 5, 17.3 s | |
+| out of the picture in all | 316 s | 318 s | +2 s |
+| within 60 px of the strong path, of 11,761 looks in play | 7,619 (64.8%) | 6,913 (58.8%) | -706 |
+| stretches of 5 s or more away from the strong path | 62, 587 s | 71, 639 s | +9, +52 s |
+
+1. The replay stands for the live run in marks and in how many times the camera leaves the ball. It does not in how long they last: 3 agreed times over 8 s against 1. One of them, at 30120, is 20.5 s and disputed in the replay.
+2. Where both have a place (9,792 looks) they are within 60 px of each other at 7,616 (77.8%).
+3. The two did not get the same finds. The live run keeps up to 12 finds a look from its tiles, down to 0.05; the saved search kept 12 a frame of the whole field. Finds of 0.05 or more: 81,214 live, 23,974 in the replay; of 0.1 or more 29,785 and 23,151; of 0.2 or more 12,267 and 12,266.
+4. So nearly all of the extra finds are weaker than 0.1. That they are what draws the path away is likely and not tested.
+
 ## 2026-12-27 — Planned: both layouts of wide strips are counted, 384/64 and 512/128. Written while 384/64 was running, before a number of it was read
 
 The Hare's search in wide strips exists in two layouts, with 384 px high strips over 64 px and with 512 px over 128 px. Both are counted on Fairport 05.30 and Lakefront, so the second does not depend on how the first comes out: if both pass, the choice is between the faster and the safer one, and the laptop's own timing decides.
