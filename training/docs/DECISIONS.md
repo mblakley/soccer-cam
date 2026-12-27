@@ -2,6 +2,20 @@
 
 Append-only. Never delete entries — if a decision is reversed, add a new entry explaining why.
 
+## 2026-12-27 — The way to freeze: `b-hare2s-prev`, with `b-hare1s-prev-fill` as the declared second. Provisional until Fairport 05.28
+
+**Choice (the lead of the ball-tracking work, 7:47 AM).** Primary `b-hare2s-prev`; declared second `b-hare1s-prev-fill`. The confirming choice (`-wary-field`) and the chooser's mend (`--fixed-by-strength`) are left out. Written down before Fairport 05.28 was counted with `-fill` or read live, and before the laptop's timing.
+
+**It is a judgement on live runs, not the outcome of the naming rule:** no way made before the games were read meets that rule on a fair replay (EXPERIMENTS, 2026-12-27).
+
+**Why.** The two cannot be told apart on these marks. Live on Fairport 05.30 and Lakefront: in the picture 269 of 280 and 492 of 504 against 266 and 496; times of 5 s or more out of the picture on which both references agree 1 and 3 against 0 and 3. `b-hare2s-prev` was made before the games were read and has 3 marks to spare on Fairport 05.30, where `-fill` has none. `-fill` looks at one tile fewer and is right more often, but is a late way.
+
+**The switch rule, fixed before the timing.** By timed laptop hours put into the committed formula, the second decode included: if `b-hare2s-prev` is over 8 h and `b-hare1s-prev-fill` under, `-fill` becomes the way to ship. If both are over, the next steps are, in this order, the Hare without the crops wholly beyond the outline (rule 02b3d41a), then the challenger `b-hare2s-prev-2nd`.
+
+**What would change it, by the tables of Fairport 05.28.** `-fill` more than 2 marks in the picture below `b-hare2s-prev`, or with more agreed times over 8 s: then there is no declared second. `b-hare2s-prev` live under 86 of 90 in the picture: then the choice is open again. Otherwise it stands.
+
+**Not a way:** positions made finer from one window of the Hare at the frames between two looks (`+window`) serve the players' figures only, after path and camera are fixed. They are reported as an extra pair of rows, within 3 ball widths near and far, with and without, for the primary and the second.
+
 ## 2026-12-25 — Machine-made training positions near the camera are allowed, chosen from all recordings
 
 **Choice (Mark).** "Yes to machine-made training positions near the camera, although we should have plenty to choose from across all videos".
