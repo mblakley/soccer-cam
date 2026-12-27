@@ -7,7 +7,9 @@ anything if less than the job needs is free. It then waits for a quiet processor
 
 It works on what is staged in its own folder (B.onnx, person.onnx, hare\, game\ with game.json, ball_labels.jsonl and
 the clips): a short pass first, which stops everything if the models are not on the wanted chip, then the timing run,
-30 minutes at most for both. Once a pass has started, the staged clips and models are deleted at the end; a stop before that keeps them,
+30 minutes at most for both, and after them, within the same 30 minutes, a two-minute speed check of the Hare's model
+alone (fp32 on the chip and on the processor, fp16 on the chip, int8 on the processor; its fp16\ and int8\ are staged
+beside hare\), whose lines go into result.txt too. Once a pass has started, the staged clips and models are deleted at the end; a stop before that keeps them,
 writes result-not-run-<time>.txt and can be run again. What is left: result.txt, whose last line
 says "done" or "stopped because ...", and the folder result\ with the timings (progress.jsonl keeps one line for every
 50 looks, so a run that was cut short still has them).
@@ -25,13 +27,27 @@ param(
     [double]$NeedGB = 5.5,
     [int]$QuietSeconds = 60,
     [int]$WaitQuietMinutes = 10,
+    [int]$SpeedSeconds = 20,
     [switch]$AnyChip
 )
 $ErrorActionPreference = 'Stop'
 $began = Get-Date
 $said = "$Folder\result.txt"
 $result = "$Folder\result"
-$staged = @('B.onnx', 'person.onnx', 'hare\hare.onnx', 'hare\manifest.json', 'game\game.json', 'game\ball_labels.jsonl')
+$staged = @('B.onnx', 'person.onnx', 'hare\hare.onnx', 'hare\manifest.json', 'fp16\hare.onnx', 'int8\hare.onnx', 'game\game.json', 'game\ball_labels.jsonl')
+
+function Speed {
+    $left = [int]($LimitMinutes * 60000 - ((Get-Date) - $began).TotalMilliseconds)
+    if ($left -lt (4 * $SpeedSeconds + 60) * 1000) { Say 'the speed check is left out: too little of the half hour is left'; return }
+    Say "speed check of the Hare's model alone, about two minutes"
+    $a = "-m training.experiments.hare.laptop_speed --fp32 `"$Folder\hare\hare.onnx`" --fp16 `"$Folder\fp16\hare.onnx`" --int8 `"$Folder\int8\hare.onnx`" --seconds $SpeedSeconds --out `"$result\speed.json`""
+    $p = Start-Process $Python -ArgumentList $a -WorkingDirectory $Repo -PassThru -NoNewWindow -RedirectStandardOutput "$result\speed.log" -RedirectStandardError "$result\speed.err"
+    $null = $p.Handle
+    $p.PriorityClass = 'BelowNormal'
+    if (-not $p.WaitForExit($left)) { & taskkill /T /F /PID $p.Id | Out-Null; $p.WaitForExit(); Say "the speed check was stopped: the $LimitMinutes minutes were up" }
+    elseif ($p.ExitCode -ne 0) { Say "the speed check ended with code $($p.ExitCode): $((Get-Content "$result\speed.err" -Tail 3) -join ' | ')" }
+    foreach ($line in Get-Content "$result\speed.log" -ErrorAction SilentlyContinue) { if ($line -match 'crops a second') { Say $line } }
+}
 
 function Say($text) {
     $line = "$((Get-Date).ToString('HH:mm:ss'))  $text"
@@ -121,6 +137,7 @@ try {
     if (-not $script:why) {
         Say 'timing run: leave the computer alone; this takes up to half an hour'
         Pass 'run' 19200 $LoopSeconds $ChooseSeconds
+        Speed
     }
 } catch {
     $script:why = "$_"
