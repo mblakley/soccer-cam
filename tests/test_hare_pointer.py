@@ -290,3 +290,119 @@ def test_reading_ahead_keeps_cached_results_and_the_default_binding(tmp_path):
     assert ball_detect._detector_sha256(step()) == ball_detect._detector_sha256(
         step(hare_read_ahead=False, hare_on_processor=True)
     )
+
+
+class _FailsAt:
+    """A stand-in chip container: the real decode, failing after ``at`` frames."""
+
+    def __init__(self, path, at):
+        self._c = av.open(str(path))
+        self.streams, self._at = self._c.streams, at
+
+    def decode(self, video=0):
+        for i, frame in enumerate(self._c.decode(video=video)):
+            if i == self._at:
+                raise av.FFmpegError(-5, "device lost")
+            yield frame
+
+    def close(self):
+        self._c.close()
+
+
+def test_a_chip_failure_in_the_second_reading_reads_the_same_pictures(
+    tmp_path, monkeypatch
+):
+    path = tmp_path / "in.mp4"
+    with av.open(str(path), "w") as box:
+        stream = box.add_stream("h264", rate=Fraction(20))
+        stream.width, stream.height, stream.pix_fmt = 64, 48, "yuv420p"
+        for i in range(30):
+            picture = np.full((48, 64, 3), i * 8, np.uint8)
+            box.mux(stream.encode(av.VideoFrame.from_ndarray(picture, format="bgr24")))
+        box.mux(stream.encode())
+    (tmp_path / "hare.onnx").write_bytes(b"model")
+    (tmp_path / "scorer.json").write_text("{}")
+    openings = []
+
+    def open_chip():
+        openings.append(1)
+        return _FailsAt(path, 13) if len(openings) == 2 else av.open(str(path))
+
+    def to_bgr(frame):
+        return frame.to_ndarray(format="bgr24")
+
+    readings = []
+
+    def run(frames, *_):
+        for _reading in range(2):
+            reading = frames(lambda i: i % 8 == 0)
+            got = []
+            while True:
+                try:
+                    got.append(next(reading))
+                except StopIteration as end:
+                    readings.append((got, end.value))
+                    break
+        raise RuntimeError("read")
+
+    class Closing:
+        def __init__(self, *_):
+            pass
+
+        def close(self):
+            pass
+
+    monkeypatch.setattr(ball_detect, "is_box_query_model", lambda session: True)
+    monkeypatch.setattr(ball_detect, "read_manifest", lambda folder: ({}, "h"))
+    monkeypatch.setattr(ball_detect, "open_model", lambda *_: None)
+    monkeypatch.setattr(ball_detect, "HareSearch", Closing)
+    monkeypatch.setattr(ball_detect, "DetrBoxDetector", Closing)
+    monkeypatch.setattr(ball_detect.hare_pointer, "run", run)
+    monkeypatch.setattr(
+        ball_detect, "chip_decoder", lambda open_video: ("test", to_bgr, open_chip)
+    )
+    cfg = ball_detect.BallDetectStepConfig(
+        hare_model_path=str(tmp_path), person_model_path=str(tmp_path / "hare.onnx")
+    )
+    with pytest.raises(RuntimeError, match="read"):
+        ball_detect._run_hare_pointer(
+            str(path), "", None, SQUARE, cfg, None, False, None, None
+        )
+    (first, count), (second, again) = readings
+    assert len(openings) == 2 and count == again == 30
+    assert [i for i, _ in first] == [i for i, _ in second] == [0, 8, 16, 24]
+    assert all(
+        np.array_equal(a, b) for (_, a), (_, b) in zip(first, second, strict=True)
+    )
+
+
+@pytest.mark.parametrize("reading", ["first", "second"])
+def test_a_failing_model_closes_the_reading_at_once(reading):
+    closed, held = [], []
+
+    def frames(wanted):
+        def one():
+            try:
+                for i in range(40):
+                    if wanted(i):
+                        yield i, np.zeros((2, 2, 3), np.uint8)
+                return 40
+            finally:
+                closed.append(1)
+
+        held.append(one())  # still referred to, as a traceback would
+        return held[-1]
+
+    def fail(*_):
+        raise RuntimeError("model")
+
+    search = _Search()
+    search.search = fail
+    detector = _Detector()
+    detector.detect_tiles = fail
+    with pytest.raises(RuntimeError, match="model"):
+        if reading == "first":
+            hare_pointer.search_and_players(frames, search, lambda bgr: [])
+        else:
+            hare_pointer.detect_tiles(frames, detector, {0: []}, 1)
+    assert closed == [1]

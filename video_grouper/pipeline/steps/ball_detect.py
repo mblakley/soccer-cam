@@ -137,9 +137,10 @@ class BallDetectStepConfig(BaseModel):
     hare_model_path: str | None = None
     hare_way: Literal["b-hare2s-prev", "b-hare1s-prev-fill"] = "b-hare2s-prev"
     # Only for the Hare way: decode on a thread of its own, a few frames ahead
-    # of the models (same pictures, so cached results stay good; off, since it
-    # gained nothing on a laptop), and run the Hare model itself on the processor.
-    hare_read_ahead: bool = False
+    # of the models (same pictures, so cached results stay good), which also
+    # carries on with the processor if the chip fails midway; and run the Hare
+    # model itself on the processor.
+    hare_read_ahead: bool = True
     hare_on_processor: bool = False
     # Some archived acquisitions used only the full-frame person pass.
     person_tiles: bool = True
