@@ -105,6 +105,12 @@ def decoded(game_dir: Path, segments: list, first: int, last: int, needed: set, 
 
 def run(a) -> dict:
     began = time.perf_counter()
+    from video_grouper.inference.runtime_select import (  # noqa: PLC0415
+        select_onnx_runtime,
+    )
+
+    # as the installed service does, before anything imports ONNX Runtime
+    select_onnx_runtime()
     from training.experiments.hare.field_score import (  # noqa: PLC0415
         crops_of,
         load_model,
