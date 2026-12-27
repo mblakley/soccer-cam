@@ -2,6 +2,15 @@
 
 Each experiment has: hypothesis, method, result, conclusion. Failures are as valuable as successes.
 
+## 2026-12-27 — Planned: the remedy on the ways without a centred tile, `b-hare2s-prev` and `b-hare3s-prev`. Written before it was built
+
+The replay of a centred tile was found to read too good (863d07d1), so the results of `-wary-field-kept` on `b-hare1s-prev-keepc` are withdrawn until measured again. This is that measurement, on ways whose tiles are all of the grid the saved search looked at.
+
+- *The rows:* `b-hare2s-prev-wary-field` and `b-hare3s-prev-wary-field`. "Kept" cannot exist here: these ways keep no place, Detector B's best find of a look only gives the tile for the next one. What is left is the choosing: a weak find (under 0.3) after a restart or a break over 1 s, and every find outside the outline under 0.5, must be confirmed as in 9f3c8378, with the same numbers. The finds are those of the way itself, so nothing changes in a live search.
+- *Games:* Fairport 05.30, Lakefront, Fairport 05.28. The remedy's numbers were shaped on the first two. Beside each row the way itself, and on 05.30 the moments by a person's places (18557694).
+- *Better than the way itself* if, on Fairport 05.30 and Lakefront, it has fewer times of 5 s or more out of the picture on which both references agree on at least one game and more on neither, none over 8 s added, and at most 2 fewer marks in the picture on each; and on 05.28 no more such times, none over 8 s added, and at most 1 mark fewer. By a person's places: no more confirmed times.
+- *For the naming rule* they are late rows: a declared second at most.
+
 ## 2026-12-27 — Planned: a mend in the chooser: a strong find is deleted as a fixed thing only among strong ones. Written before it was built
 
 Before it chooses, the chooser deletes what stays at one spot: finds within 8.6 px that come back for 60 s or more, in a tenth of the looks or more, with no gap over 45 s, from a score of 0.05 on. A live search looks at a kept place at every look, so weak finds there make a "fixed thing" in which a ball lying still is deleted with them.
