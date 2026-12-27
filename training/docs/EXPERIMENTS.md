@@ -10,6 +10,17 @@ The condition was found and first counted on another MacBook, on the same saved 
 
 **To be confirmed here:** one run on the three games with the line written anew must give exactly those rows.
 
+## 2026-12-27 — Rule, changed before the count: our camera beside the reference product's own camera
+
+The rule below was written when that product's camera was thought not to be at hand. It is: its camera's centre was saved for every frame of the segments it processed on all three games, without a width. Its camera now takes the first place; the row "the reference's finds" (its ball finder driving our camera) becomes the second. The paths of that second row are made, none of their numbers has been read. The rest of the rule below stands, with this in its place:
+
+1. *Its picture.* The centre is its own, the size is **assumed**: the width our framer asks for when a sure ball is at that place (45 m of field at that depth, 36 to 66 degrees; 36 where the outline gives no size), without widening. Because the assumption decides the count, it is given again with the picture 1.25 and 1.5 times as wide. And once more with **ours** cut to the same assumed size at our own centre, so that neither has a wider picture.
+2. *Without any assumed size:* the distance from each camera's centre to the mark, median and 90th percentile, near and far. Sideways alone comes first: our camera keeps the ball above the middle of the picture on purpose, so the distance up and down is not a fault of ours or a merit of its.
+3. *Frames.* Its places are matched by the segment's name and the frame inside it. A frame without a saved centre, or before its centre first moves from the middle of the recording, is left out for both cameras; how many marks that costs is said. Frames outside the halves are never counted.
+4. *A check that is no count:* the shift in frames, from 40 before to 40 after, at which its centre lies nearest to its own surest finds. It is reported and not applied.
+5. *Verdict a game:* ours against its own camera at the assumed size, by the marks in the picture that were not picked by our ways: better if the 95% interval over passages leaves out 0, else "not told apart". If the verdict turns with the 1.25 times wider picture, that is said in the same line.
+6. *Where the two cameras differ* is counted against its own camera. Its "own ball" there is its centre. Marks inside the stretches and the side figure likewise.
+
 ## 2026-12-27 — Rule, before the count: our camera beside one driven by the reference model's finds
 
 **Question.** Where does our camera differ from one that follows the reference model's ball, and which of the two has the ball? Three whole games, MacBook. Written before any path was chosen from the reference's finds in this work.
