@@ -542,9 +542,10 @@ def filling(places: dict[int, tuple]):
         continuity_recovery.recover_track = was
 
 
-def across(frames, times, xy, sure, hold_s: float) -> tuple:
+def across(frames, times, xy, sure, hold_s: float, hold=False) -> tuple:
     """A track with a straight line over every hole between two places, however long, and as sure there as the framer is of a hole it
-    bridges itself. A hole with a longer step between looks in it, as at half-time, stays one. Also which looks were given a place."""
+    bridges itself. A hole with a longer step between looks in it, as at half-time, stays one; with ``hold`` its looks up to that
+    step stay at the last place and those after it stand at the next one. Also which looks were given a place."""
     xy, sure = np.array(xy, float), np.array(sure, float)
     given = np.zeros(len(xy), bool)
     frames, times = np.asarray(frames), np.asarray(times, float)
@@ -557,6 +558,13 @@ def across(frames, times, xy, sure, hold_s: float) -> tuple:
         xy[k] = xy[a] + (since / (times[b] - times[a]))[:, None] * (xy[b] - xy[a])
         sure[k] = np.maximum(0.3, 1.0 - np.minimum(since, left) / hold_s)
         given[k] = True
+    if hold and len(have):
+        breaks = np.flatnonzero(np.diff(frames) > step) + 1
+        for part in np.split(np.arange(len(xy)), breaks):
+            here = np.intersect1d(part, have)
+            for k in part[~np.isin(part, have) & ~given[part]] if len(here) else []:
+                xy[k], sure[k] = xy[here[0] if k < here[0] else here[-1]], 0.3
+                given[k] = True
     return xy, sure, given
 
 
@@ -565,7 +573,8 @@ def aiming(how: str, people: dict, size, path: dict):
     """What the camera is given in a hole of the ball's track: ``line``, the straight line between the places on both sides, or ``mid``,
     halfway between that and the middle of the players, which is taken on a straight line between the looks with players. A hole is
     where the finished ``path`` is on no find and the framer has no place, or holds the camera at an earlier one; a hole it goes
-    over in a straight line itself is none. Gives the looks that got a place."""
+    over in a straight line itself is none. At the ends of a half the camera does as the framer has it, but without a single player
+    in ``people``, whom it would turn to, it stays at the last place. Gives the looks that got a place."""
     from video_grouper.inference import continuity_recovery  # noqa: PLC0415
     from video_grouper.inference.experiment_framer import (  # noqa: PLC0415
         players_center,
@@ -577,10 +586,13 @@ def aiming(how: str, people: dict, size, path: dict):
 
     def put_in(frames, times, active, positions, *more, **options):
         xy, sure, events = was(frames, times, active, positions, *more, **options)
-        cfg, xy = options["track_cfg"], np.array(xy, float)
+        cfg, was_xy, was_sure = options["track_cfg"], np.array(xy, float), sure
+        xy = was_xy.copy()
         found = np.array([path.get(str(int(t)), ("", "", ""))[2] == "chosen" for t in frames])  # fmt: skip
         xy[~found & ~(xy == positions).all(1)] = np.nan  # held, or lost
-        xy, sure, given = across(frames, times, xy, sure, cfg.interp_max_s)
+        xy, sure, given = across(
+            frames, times, xy, sure, cfg.interp_max_s, not any(people.values())
+        )
         if how == "mid" and given.any():
             boxes = [np.asarray(people.get(str(int(t))) or [], float).reshape(-1, 4) / [*size, *size] for t in frames]  # fmt: skip
             middle = players_center(boxes, *size, options["polygon"] if cfg.play_zone_cost > 0 else None)  # fmt: skip
@@ -590,8 +602,7 @@ def aiming(how: str, people: dict, size, path: dict):
             there = np.stack([np.interp(frames, np.asarray(frames)[known], middle[known, i]) for i in (0, 1)], 1)  # fmt: skip
             xy[given] = (xy[given] + there[given]) / 2
         looks[:] = np.asarray(frames)[given].tolist()
-        sure = np.where(np.isfinite(xy).all(1), sure, 0.0)
-        return xy, sure, events
+        return np.where(given[:, None], xy, was_xy), np.where(given, sure, was_sure), events  # fmt: skip
 
     continuity_recovery.recover_track = put_in
     try:

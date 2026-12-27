@@ -692,6 +692,21 @@ def test_without_a_camera_the_ball_takes_the_same_path(tmp_path, mock_file_syste
     steps = np.diff([line[t][:2] for t in new], axis=0)  # one straight line, evenly
     assert len(steps) > 5 and np.allclose(steps, steps[0], atol=1e-6)
     assert len({json.dumps(frames) for _, frames, _ in seen_to.values()}) == 3
+    # a hole at the end: with players the camera does as before, without a single one it stays at the last place
+    ends = {t: [] if int(t) >= 1040 else rows for t, rows in finds.items()}
+    for crowd in (people, dict.fromkeys(people, [])):
+        tracks = []
+        for how in ("now", "line"):
+            out = tmp_path / f"end-{how}-{any(crowd.values())}"
+            out.mkdir()
+            aim = clip_path.aiming(how, crowd, SIZE, tracks[0]) if tracks else nullcontext([])  # fmt: skip
+            with aim as given:
+                tracks.append(clip_path.choose(clip, field, ends, crowd, out, crowd="beside"))  # fmt: skip
+        if any(crowd.values()):
+            assert tracks[0] == tracks[1] and not given
+        else:
+            held = [tracks[1][str(t)][:2] for t in range(1160, 1200, 4)]
+            assert given and all(xy == held[0] for xy in held)
     # the camera finds its way without a single player, and so does the ball
     out = tmp_path / "nobody"
     out.mkdir()
@@ -806,6 +821,15 @@ def test_a_hole_of_any_length_gets_a_straight_line_but_not_half_time():
     assert how_sure.round(2).tolist() == [0, 1, 0.6, 0.3, 0.6, 1, 0, 1, 0]
     assert given.tolist() == [2 <= n <= 4 for n in range(9)]
     assert np.isnan(got[[0, 6, 8]]).all()
+    # held at the ends of each half: 40 is followed by half-time, 1000 comes before a find
+    x[5], sure[5] = nan, 0.0
+    xy = [[v, 2 * v] for v in x]
+    frames[4], x[4] = 32, 130
+    xy[4], sure[4] = [130, 260], 1.0
+    got, how_sure, given = clip_path.across(frames, [t / 20 for t in frames], xy, sure, 1.0, True)  # fmt: skip
+    assert got[:, 0].tolist() == [100, 100, 110, 120, 130, 130, 200, 200, 200]
+    assert how_sure.round(2).tolist() == [0.3, 1, 0.6, 0.6, 1, 0.3, 0.3, 1, 0.3]
+    assert given.tolist() == [True, False, True, True, False, True, True, False, True]
 
 
 def test_the_camera_alone_is_planned_anew_and_the_path_stays(tmp_path, mock_file_system, monkeypatch):  # fmt: skip

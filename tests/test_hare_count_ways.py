@@ -210,6 +210,13 @@ def test_a_filled_way_is_made_from_two_paths():
         more = f"--aim {how} --of w/out/{one} --out w/out/{w} "
         assert call(w, pointed_players_every=4) == call(one, pointed_players_every=4).replace(f"--out w/out/{one} ", more)  # fmt: skip
         assert t.finds_of(w) == one
+    none = f"{one}-noplayers"
+    w = f"{none}-line"
+    assert count_ways.pointed([w]) == ["--pointed", 1] and t.finds_of(w) == one
+    assert count_ways.needed([w]) == {"b", "b-hare1-prev", "b-hare1s-prev", one, none, w}  # fmt: skip
+    more = f"--aim line --of w/out/{none} --out w/out/{w} "
+    assert call(w, pointed_players_every=4) == call(none, pointed_players_every=4).replace(f"--out w/out/{none} ", more)  # fmt: skip
+    assert "--players-every 0 " in call(w, pointed_players_every=4)
     # its hours are the pointer's and one more choosing
     assert t.finds_of(way) == base
     rows = [{"way": base, "looks": "100", "tiles_mean": "2.08", "crops": "300"}]

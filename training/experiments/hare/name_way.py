@@ -40,7 +40,13 @@ import math
 from pathlib import Path
 
 from training.experiments.hare.strong_path import apart
-from training.experiments.hare.two_stage_finds import FILL, FOURTH, LOST, NO_PLAYERS
+from training.experiments.hare.two_stage_finds import (
+    AIMED,
+    FILL,
+    FOURTH,
+    LOST,
+    NO_PLAYERS,
+)
 
 LOSS_LOOKS = 13  # 5 s at every 8th frame
 TOO_LONG_H, CLOSE, LOSSES = 8.0, 0.85, 4
@@ -55,8 +61,8 @@ ADDED = {"b-hare2s-prev-keepc", "b-hare1s-prev-keepc-2nd", "b-hare2s-prev-keepc-
 
 
 def late(way: str) -> bool:
-    """Whether a way was added after the rule, is filled, or has no search for players: it is counted, but not named."""
-    return way in ADDED or way.endswith((FILL, FOURTH, LOST, NO_PLAYERS))
+    """Whether a way was added after the rule, is filled, has no search for players or another camera: it is counted, but not named."""
+    return way in ADDED or way.endswith((FILL, FOURTH, LOST, NO_PLAYERS, *AIMED))
 
 
 def needed(marks: int) -> int:
