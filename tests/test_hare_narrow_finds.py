@@ -55,6 +55,17 @@ def test_a_search_around_candidates_is_refused():
         nf.narrow(wide() | {"candidates": 5}, OUTLINE, SIZE, 100)
 
 
+def test_the_finds_of_wide_strips_pass_only_as_such_and_unchanged():
+    doc = {"margin": 200.0, "crops_per_look": 5, "frames": {"0": [[1.0, 1.0, 0.5, 8.0]]}}  # fmt: skip
+    ring = [[0, 0], [7000, 0], [7000, 2000], [0, 2000]]
+    assert nf.narrow(doc, ring, (7680, 2160), 200, strips=True) is doc
+    with pytest.raises(SystemExit, match="crops a look"):
+        nf.narrow(doc, ring, (7680, 2160), 200)
+    for other, margin in ((doc, 100), (doc | {"crops_per_look": 300}, 200)):
+        with pytest.raises(SystemExit, match="--strips is for"):
+            nf.narrow(other, ring, (7680, 2160), margin, strips=True)
+
+
 def test_the_crops_must_be_those_of_the_named_model():
     with pytest.raises(SystemExit, match="this model's take"):
         nf.narrow(wide(), OUTLINE, SIZE, 100, ball_px=10.0)

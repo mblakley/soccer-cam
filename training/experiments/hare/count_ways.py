@@ -187,7 +187,7 @@ def setting(a, commit: str) -> dict:
     files |= {"strong": [a.strong / "path.json"], "map": [a.score_map] if a.score_map else []}  # fmt: skip
     files |= {f"other {x}": part.split(",") for x, part in (text.split("=", 1) for text in a.other)}  # fmt: skip
     doc = {k: [hashlib.sha256(Path(f).read_bytes()).hexdigest() for f in v] for k, v in files.items()}  # fmt: skip
-    options = ("hare_margin", "players_every", "pointed_players_every", "crowd", "score_map_game")  # fmt: skip
+    options = ("hare_margin", "players_every", "pointed_players_every", "crowd", "score_map_game", "strips")  # fmt: skip
     return doc | {k: getattr(a, k) for k in options} | {"commit": commit}
 
 
@@ -248,7 +248,7 @@ def count(a) -> None:
     (work / "out").mkdir(parents=True, exist_ok=True)
     run("pytest", "-q", "-p", "no:cacheprovider", "--basetemp", work / "pytest", *TESTS)
     if not (work / "hare").exists():
-        run(HARE + "narrow_finds", "--field", a.field, "--margin", margin, "--out", work / "hare", "--finds", *a.hare)  # fmt: skip
+        run(HARE + "narrow_finds", "--field", a.field, "--margin", margin, "--out", work / "hare", *(["--strips"] if a.strips else []), "--finds", *a.hare)  # fmt: skip
     a.hare = [work / "hare" / f.name for f in a.hare]
     # a broken search is refused here, before a path is chosen from it
     for finder, finds, every in (("hare", a.hare, 8), ("b", a.b, 4)):
@@ -407,6 +407,7 @@ def main(argv=None):
     for name in ("--b", "--hare"):
         c.add_argument(name, type=Path, nargs="+", required=True)
     c.add_argument("--only", required=True)
+    c.add_argument("--strips", action="store_true", help="the Hare's finds come from a few wide strips a look: the hours of this count do not hold")  # fmt: skip
     c.add_argument("--hare-margin", type=float, default=100)
     c.add_argument("--players-every", type=int, default=1)
     c.add_argument("--pointed-players-every", type=int, default=1, help="the same for b-hareK, b-hareK-prev and b-prevK")  # fmt: skip

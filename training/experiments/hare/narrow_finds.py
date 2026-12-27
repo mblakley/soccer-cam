@@ -20,12 +20,16 @@ from training.experiments.hare.watch import CROP
 MADE_WITH = 100.0  # margin of files that do not name one
 
 
-def narrow(doc: dict, polygon, size, margin: float, ball_px=None) -> dict:
+def narrow(doc: dict, polygon, size, margin: float, ball_px=None, strips=False) -> dict:  # fmt: skip
     made = float(doc.get("margin", MADE_WITH))
     if margin > made:
         raise SystemExit(f"refused: the finds were kept up to {made:g} px, not {margin:g}")  # fmt: skip
     if doc.get("candidates") or doc.get("whole_field_share", 1.0) != 1.0:
         raise SystemExit("refused: not a search of the whole field at every look")
+    if strips:  # what fewer of them would take is not reckoned
+        if margin != made or not 0 < doc["crops_per_look"] < 20:
+            raise SystemExit(f"refused: --strips is for finds of a few wide strips, kept up to the same {margin:g} px")  # fmt: skip
+        return doc
     outline = np.asarray(polygon, np.float32)
     crops = len(crops_of(size, CROP, outline, made, ball_px))
     if doc["crops_per_look"] != crops:
@@ -44,13 +48,14 @@ def main(argv=None):
     ap.add_argument("--size", type=int, nargs=2, default=(7680, 2160))
     ap.add_argument("--margin", type=float, required=True)
     ap.add_argument("--ball-px", type=float, help="px a model's crops are sized to the ball for (sized10: 10); none for crops of one size")  # fmt: skip
+    ap.add_argument("--strips", action="store_true", help="the search took a few wide strips a look instead of crops: only checked, not narrowed")  # fmt: skip
     ap.add_argument("--out", type=Path, required=True)
     a = ap.parse_args(argv)
     polygon = json.loads(a.field.read_bytes())["polygon"]
     docs = {}
     for f in a.finds:
         doc = json.loads(f.read_bytes())
-        docs[f.name] = narrow(doc, polygon, a.size, a.margin, a.ball_px)
+        docs[f.name] = narrow(doc, polygon, a.size, a.margin, a.ball_px, a.strips)  # fmt: skip
         had, kept = (sum(map(len, d["frames"].values())) for d in (doc, docs[f.name]))
         print(f"{f.name}: {had} finds up to {float(doc.get('margin', MADE_WITH)):g} px, {kept} up to {a.margin:g} px, {docs[f.name]['crops_per_look']} crops a look")  # fmt: skip
     if len(docs) != len(a.finds):
