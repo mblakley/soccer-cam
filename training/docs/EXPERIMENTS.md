@@ -2,6 +2,47 @@
 
 Each experiment has: hypothesis, method, result, conclusion. Failures are as valuable as successes.
 
+## 2026-12-27 — Result: both candidates live on Lakefront and Fairport 05.30: the replay was fair. The confirming choice passes on `b-hare2s-prev` only, on two of three games
+
+MacBook, fd8486ba, live finds from 20d57b4c (Lakefront, 05.30 `b-hare2s-prev`) and from the day before (05.30 `b-hare1s-prev`). The live search takes the Hare's saved finds in the scorer's order and runs Detector B on its own tiles. `b-hare1s-prev-fill` is a late way, made after both games had been read; it is made here from the live finds. No rule was set for this reading. Times are those of 5 s or more out of the picture: how many, over 8 s, the longest.
+
+| way | game, marks | in the picture | right | within 3 widths | both agree | disputed | near the strong path |
+|---|---|---|---|---|---|---|---|
+| `b-hare1s-prev-fill` (late), replay | Lakefront, 504 | 495 (98.2%) | 468 | 369 | 2, 2, 8.8 s | 6, 3, 19.7 s | 73.9% |
+| **live** | | 496 (98.4%) | 471 | 370 | 3, 2, 10.4 s | 5, 3, 19.7 s | 74.1% |
+| replay | Fairport 05.30, 280 | 268 (95.7%) | 235 | 194 | 0, 0, 0 s | 10, 6, 23.1 s | 66.0% |
+| **live** | | 266 (95.0%) | 238 | 196 | 0, 0, 0 s | 10, 6, 23.1 s | 66.7% |
+| `b-hare2s-prev`, replay | Lakefront, 504 | 491 (97.4%) | 451 | 365 | 4, 3, 10.0 s | 9, 4, 19.7 s | 75.2% |
+| **live** | | 492 (97.6%) | 457 | 369 | 3, 1, 9.6 s | 6, 4, 19.3 s | 75.4% |
+| replay | Fairport 05.30, 280 | 269 (96.1%) | 227 | 194 | 1, 1, 8.5 s | 9, 2, 23.1 s | 66.8% |
+| **live** | | 269 (96.1%) | 225 | 193 | 1, 1, 8.9 s | 7, 2, 23.1 s | 67.5% |
+| `b-hare1s-prev`, replay | Lakefront, 504 | 488 (96.8%) | 438 | 355 | 4, 1, 8.4 s | 6, 4, 19.7 s | 70.6% |
+| **live** | | 493 (97.8%) | 443 | 358 | 4, 0, 8.0 s | 6, 4, 19.7 s | 71.0% |
+| replay | Fairport 05.30, 280 | 263 (93.9%) | 215 | 188 | 1, 1, 8.9 s | 8, 4, 22.7 s | 60.8% |
+| **live** | | 263 (93.9%) | 217 | 188 | 1, 1, 8.9 s | 8, 4, 22.7 s | 62.0% |
+
+By a person's places on Fairport 05.30 (12 of 20 moments, 100 places), live: confirmed times of 5 s or more, of them over 8 s: `b-hare1s-prev-fill` 2 and 1 (14 places in a row), `b-hare2s-prev` 3 and 0 (9 in a row, 8 s or more), `b-hare1s-prev` 2 and 1. Ten moments of each way are not answered yet.
+
+1. *Fair.* Live minus replay in the picture: +1, -2, +1, 0, +5 and 0 marks; no interval lies wholly under zero. At 98% of the looks of Lakefront the live search and the replay have the same tiles. They part first at look 8832, at the same tiles, over a find of 0.32 at the edge of one. No marked ball that the replay finds is missed live, and 12 and 11 more are found, for the replay gives a find in the overlap of two tiles to one of them only.
+2. *Both candidates have the ball in the picture at 95% of the marks on both games, live.* `b-hare1s-prev-fill` has it with nothing to spare on Fairport 05.30 (266 of 280, 266 needed).
+3. *Neither meets the goal in times.* At most 4 are allowed and none over 8 s. The number holds where the references agree; the 8 s do not: `-fill` 2 on Lakefront and 1 by a person's places on 05.30, `b-hare2s-prev` 1 on each.
+4. *Where they differ:* `-fill` follows the ball itself more often (right 471 and 238 against 457 and 225, and as often as Detector B alone, 460 and 237), `b-hare2s-prev` has fewer disputed times over 8 s on 05.30 (2 against 6). Hours, reckoned: 7.795 and 8.045 for `-fill`, 7.959 and 8.214 for `b-hare2s-prev`.
+
+**The confirming choice (`-wary-field`), replays, by the rule of 0b6fea7f; all rows are late ways.** Fairport 05.28 is still to be counted.
+
+| way | 05.30: in the picture | both agree | disputed | confirmed by a person, over 8 s | Lakefront: in the picture | both agree | disputed | by the rule |
+|---|---|---|---|---|---|---|---|---|
+| `b-hare2s-prev` | 269 of 280 | 1, 1, 8.5 s | 9, 2, 23.1 s | 2, 0 | 491 of 504 | 4, 3, 10.0 s | 9, 4, 19.7 s | |
+| with it | 270 | 1, 1, 9.7 s | 6, 3, 15.4 s | 1, 0 | 492 | 3, 2, 9.6 s | 9, 4, 19.3 s | passes on these two |
+| `b-hare3s-prev` | 272 | 1, 1, 8.5 s | 8, 1, 20.7 s | 1, 0 | 497 | 3, 2, 12.4 s | 7, 4, 19.3 s | |
+| with it | 270 | 1, 1, 8.5 s | 6, 3, 8.9 s | 2, 0 | 494 | 4, 3, 16.4 s | 8, 4, 20.5 s | fails: one time more on Lakefront |
+| `b-hare1s-prev-fill` | 268 | 0, 0, 0 s | 10, 6, 23.1 s | 2, 1 | 495 | 2, 2, 8.8 s | 6, 3, 19.7 s | |
+| with it | 263 | 0, 0, 0 s | 12, 6, 23.1 s | 2, 1 | 495 | 2, 2, 8.8 s | 8, 5, 19.7 s | fails: 5 marks fewer on 05.30, no time fewer |
+| `b-hare1s-prev` | 263 | 1, 1, 8.9 s | 8, 4, 22.7 s | 2, 1 | 488 | 4, 1, 8.4 s | 6, 4, 19.7 s | |
+| with it | 266 | 2, 2, 22.3 s | 3, 2, 14.6 s | 1, 1 | 488 | 5, 2, 16.4 s | 7, 5, 20.5 s | fails: one time more on each |
+
+One way of four passes, by one time. That it halves the confirmed long losses, as was written on the replays with a centred tile, is not found again.
+
 ## 2026-12-27 — Planned: the Hare without the crops that lie wholly beyond the outline, on `b-hare1s-prev-fill` and `b-hare2s-prev`. Written before a path was counted
 
 The Hare searches every crop whose centre is near enough to the outline widened by 200 px. Some of these crops do not come within 100 px of the outline with any part: 47 of 300 on Fairport 05.30, 44 of 315 on Lakefront, 47 of 344 on Fairport 05.28, counted twice independently. Without them a look takes 14 to 16% fewer crops.
