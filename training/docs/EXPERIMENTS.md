@@ -30,6 +30,53 @@ Each experiment has: hypothesis, method, result, conclusion. Failures are as val
 
 **4. Hours from the timing, "timed on 2 minutes of video"**, beside the reckoned ones: 13,500 looks x (0.922 s first reading x this game's crops a look / the timed clip's + 0.169 s x tiles a look + 0.06 s second decode + 0.054 s for each choosing of a path) / 3600. `b-hare2s-prev` chooses one path, `-fill` two.
 
+## 2026-12-27 — Result: the loss measure as Mark made it clear: `b-hare2s-prev` has one agreed time over 8 s left on three games. The confirming choice stays out
+
+**The measure was changed by Mark after counts were read.** Rules 0882bacd, 2b9909fc and eeaf161e, each committed before its count. MacBook, count at b83572bd. Times of 5 s or more out of the picture on which both references agree: how many, over 8 s, the longest. The clock stops at three places, by a reader who did not know the ways: L1 (Lakefront), F1 (Fairport 05.30) and G4 (Fairport 05.28). `-fill` and the `-wary` rows are late ways. Nobody has left a time of the live candidates unread.
+
+| game | way | before | **now** | IF Mark answers yes to the open question (a visible game ball off the field and out of play also stops the clock); for no verdict | disputed, now |
+|---|---|---|---|---|---|
+| Fairport 05.30 | `b-hare2s-prev`, live | 1, 1, 8.9 s | **0** | 0 | 7, 2, 23.1 s |
+| | `b-hare1s-prev-fill`, live | 0 | **0** | 0 | 9, 6, 23.1 s (was 10) |
+| | `b-hare2s-prev`, replay | 1, 1, 8.5 s | **0** | 0 | 9, 2, 23.1 s |
+| | with the confirming choice, replay | 1, 1, 9.7 s | **0** | 0 | 6, 3, 15.4 s |
+| | with the confirming choice, live | 1, 1, 9.3 s | **0** | 0 | 5, 2, 15.8 s |
+| Lakefront | `b-hare2s-prev`, live | 3, 1, 9.6 s | **2, 1, 9.6 s** | 1, 0, 8.0 s | 6, 4, 19.3 s |
+| | `b-hare1s-prev-fill`, live | 3, 2, 10.4 s | **3, 2, 10.4 s** | 2, 2, 10.4 s | 5, 3, 19.7 s |
+| | `b-hare2s-prev`, replay | 4, 3, 10.0 s | **3, 2, 9.6 s** | 2, 1, 8.4 s | 9, 4, 19.7 s |
+| | with the confirming choice, replay | 3, 2, 9.6 s | **3, 2, 9.6 s** | 2, 1, 8.4 s | 9, 4, 19.3 s |
+| | with the confirming choice, live | 2, 1, 9.6 s | **2, 1, 9.6 s** | 1, 0, 8.0 s | 8, 4, 19.3 s |
+| Fairport 05.28 | `b-hare2s-prev`, live | 1, 0, 6.0 s | **1, 0, 6.0 s** | 1, 0, 6.0 s | 11, 7, 20.5 s |
+| | `b-hare1s-prev-fill`, live | 5, 0, 6.4 s | **4, 0, 6.4 s** | 3, 0, 6.4 s | 16, 8, 17.3 s |
+| | `b-hare2s-prev`, replay | 3, 0, 8.0 s | **3, 0, 8.0 s** | 3, 0, 8.0 s | 10, 5, 17.7 s |
+| | with the confirming choice, replay | 2, 0, 7.2 s | **2, 0, 7.2 s** | 2, 0, 7.2 s | 7, 5, 17.3 s |
+| | with the confirming choice, live | 1, 0, 8.0 s | **1, 0, 8.0 s** | 1, 0, 8.0 s | 7, 5, 17.3 s |
+
+G4's ball is not seen again in what was read; the clock runs again from the end of the reading.
+
+1. **Agreed times only:** both candidates are within 4 a game on all three games. "None over 8 s" fails on Lakefront alone: once for `b-hare2s-prev` (L3, 9.6 s, a goal kick is waited for), twice for `-fill` (L2, 10.4 s; L4, 8.8 s). With a yes to the open question `b-hare2s-prev` meets both lines on all three games, `-fill` does not.
+2. **The disputed times are not settled,** and hold more and longer ones: `b-hare2s-prev` live has 2, 4 and 7 over 8 s. The goal is therefore not shown to be met.
+3. **The confirming choice does not come into the freeze.** Its rule asks that it takes away a counted time over 8 s on some game; it takes away none, in replay or live. The one it took away before, L1, is a ball that was out of sight. It adds none and loses no mark in the picture (replay 270, 492 and 90 against 269, 491 and 90; live 270, 493 and 90 against 269, 492 and 90), but live it is right at 6, 6 and 1 fewer marks (Fairport 05.30, Lakefront, Fairport 05.28).
+4. **At the restart** (no gate), whether the ball is in the picture when it is visible again, and within 2 s: L1, `b-hare2s-prev` no / yes, `-fill` yes / yes; F1, no / no for both; G4, not known. At F1 the camera is not ready for the throw-in.
+
+What play was doing, by the reader's words:
+
+| place | seen in | play |
+|---|---|---|
+| L1 | `b-hare2s-prev` | throw-in; clock stopped; reference not on the game ball for part of it |
+| L2 | `-fill` | free kick waited for |
+| L3 | both | goal kick waited for |
+| L4 | both | open play |
+| F1 | `b-hare2s-prev` | throw-in; clock stopped |
+| G1 | `-fill` | cannot tell; open play as a guess |
+| G4 | `-fill` | ball out over the touchline; clock stopped |
+| G5 | `b-hare2s-prev` | a long ball, then play stops; the ball cannot be told after that |
+| G6 | `-fill` | kick-off waited for |
+| G7 | `-fill` | after a goal; reference not on the game ball (the top of a corner flag) |
+| G8 | `-fill` | open play, as a guess |
+
+At G2, a place of `b-hare1s-prev` alone, the reference is on a spare ball for part of the time.
+
 ## 2026-12-27 — Result: the Hare can leave out the crops wholly beyond the outline: both candidates pass on all three games, for about 0.4 h a game
 
 Rule of 02b3d41a; its last condition (no game from 4 or fewer agreed times of 5 s or more to over 4) was added after that rule was committed and before a count was read. MacBook, 59eb88f, beside the same ways with every crop. All rows are replays and late ones. Times out of the picture as before Mark's clarification: how many of 5 s or more on which both references agree, over 8 s, the longest.
