@@ -1,5 +1,6 @@
 """The hours of 90 minutes from seconds a part."""
 
+import json
 import subprocess
 import sys
 
@@ -51,3 +52,12 @@ runpy.run_module("training.experiments.hare.laptop_run", run_name="__main__")
 """
     done = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, check=True)  # fmt: skip
     assert done.stdout.strip() == "in time"
+
+
+def test_the_running_record_keeps_every_line(tmp_path):
+    record = tmp_path / "progress.jsonl"
+    lr.note(record, looks=50, **lr.memory())
+    lr.note(record, looks=100, **lr.memory())
+    rows = [json.loads(line) for line in record.read_text().splitlines()]
+    assert [r["looks"] for r in rows] == [50, 100]
+    assert rows[-1]["peak_gb"] >= rows[-1]["rss_gb"] > 0

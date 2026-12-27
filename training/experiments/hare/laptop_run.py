@@ -15,6 +15,7 @@ import argparse
 import json
 import subprocess
 import sys
+import tempfile
 import time
 from pathlib import Path
 
@@ -34,6 +35,7 @@ from training.experiments.hare import two_stage_finds as two  # noqa: E402
 EVERY, PLAYERS_EVERY, BATCH, MARGIN, FLOOR = 8, 4, 8, 200, 0.05
 FRAMES, LOOKS = 108_000, 13_500  # 90 minutes at 20 frames a second
 CROPS = 300  # of a look over the whole field on the timed game
+NOTE_EVERY = 50  # looks between lines of the running record
 PARTS = ("decode", "hare", "tiles", "players", "window", "choose")
 MODELS = ("hare", "tiles", "players", "window")
 
@@ -76,6 +78,20 @@ class Clock:
 
     def each(self) -> dict:
         return {p: self.seconds[p] / self.units[p] if self.units[p] else None for p in PARTS}  # fmt: skip
+
+
+def memory(process=None) -> dict:
+    """GB this process holds now and at its most, and GB free on the computer: memory a graphics chip shares with the
+    computer (as an integrated chip does) may show only in the last."""
+    info = (process or psutil.Process()).memory_info()
+    return {"rss_gb": round(info.rss / 2**30, 3), "peak_gb": round(getattr(info, "peak_wset", info.rss) / 2**30, 3),
+            "free_gb": round(psutil.virtual_memory().available / 2**30, 3)}  # fmt: skip
+
+
+def note(path: Path, **row) -> None:
+    """One line of what has been timed so far, so that a run that is stopped at any point leaves it behind."""
+    with path.open("a", encoding="utf-8") as f:
+        f.write(json.dumps(row) + "\n")
 
 
 def decoded(game_dir: Path, segments: list, first: int, last: int, needed: set, clock: Clock):  # fmt: skip
@@ -126,8 +142,12 @@ def run(a) -> dict:
     from video_grouper.inference.detr_detector import DetrBoxDetector  # noqa: PLC0415
     from video_grouper.inference.phase_detector import persons  # noqa: PLC0415
 
+    progress = a.out / "progress.jsonl"
+    note(progress, mark="imports", **memory())
     detector_session = create_session(a.b_model)
+    note(progress, mark="detector", **memory())
     person_session = create_session(a.person_model)
+    note(progress, mark="persons", **memory())
     chip = detector_session.get_providers()[0]
     if chip != "DmlExecutionProvider" and not a.any_chip:
         raise SystemExit(f"refused: {chip} is not what a customer without NVIDIA has")
@@ -143,11 +163,15 @@ def run(a) -> dict:
     segments = sorted(gj["segments"], key=lambda s: int(s["global_offset"]))
     size = int(segments[0]["w"]), int(segments[0]["h"])
     polygon = np.asarray(gj["field_polygon"], np.float32)
-    model = HareModel(a.hare, session, 64)
+    note(progress, mark="hare", **memory())
+    shifts = json.loads((a.hare / "manifest.json").read_bytes())["input"]["offsets"]
+    # only as much history as the model looks back over: a longer one compresses 8K frames that nothing reads
+    kept = a.frames_kept or max(shifts) - min(shifts)
+    model = HareModel(a.hare, session, kept)
     # a session of its own for the single window: one that changes its batch size sets the chip up again every time
-    single = HareModel(a.hare, load_model(a)[0], 64)
+    single = HareModel(a.hare, load_model(a)[0], kept)
     single.frames = model.frames
-    shifts = model.spec["offsets"]
+    note(progress, mark="hare window", kept=kept, **memory())
     grid = crops_of(size, model.spec["crop"], polygon, MARGIN)
     tiles = two.Grid(two.field_band_rect(gj["field_polygon"], *size))
     detector = DetrBoxDetector(detector_session, DetectorConfig(polygon, *size, stride=1))  # fmt: skip
@@ -202,12 +226,15 @@ def run(a) -> dict:
             tick = time.perf_counter()
             single(u, place[u])
             clock.add("window", tick)
+        if t in look_set and len(finds) % NOTE_EVERY == 0:
+            note(progress, looks=len(finds), loop_s=round(time.perf_counter() - start, 3), seconds=clock.seconds, units=clock.units, first_runs_s=clock.first, tiles_a_look=sum(map(len, asked.values())) / len(finds), **memory())  # fmt: skip
         if time.perf_counter() - start > a.loop_s:
             stopped = "the time was up"
         elif psutil.virtual_memory().available / 2**30 < a.stop_gb:
             stopped = "the free memory ran low"
         if stopped:
             break
+    note(progress, mark="looks done", looks=len(finds), loop_s=round(time.perf_counter() - start, 3), seconds=clock.seconds, units=clock.units, **memory())  # fmt: skip
     detector.close()
     done = sorted(finds)
     if len(done) < 2:
@@ -222,6 +249,8 @@ def run(a) -> dict:
         "seconds": clock.seconds, "units": clock.units, "overhead_s": loaded,
     }  # fmt: skip
     result["choose"] = choose(a, done, clock)
+    note(progress, mark="chosen", choose=result["choose"], **memory())
+    result["memory"], result["frames_kept"] = memory(), kept
     result["seconds"], result["units"] = clock.seconds, clock.units
     result["first_runs_s"] = clock.first
     result["each"] = clock.each() | {"overhead": loaded + sum(clock.first.values())}
@@ -234,14 +263,27 @@ def choose(a, done: list, clock: Clock) -> dict:
     command = [sys.executable, "-m", "training.experiments.hare.clip_path", "--game-dir", str(a.game_dir), "--field", str(a.out / "field.json"),
                "--players", str(a.out / "players.json"), "--finds", str(a.out / "finds.json"), "--every", str(EVERY), "--players-every", str(PLAYERS_EVERY),
                "--crowd", "beside", "--framing", "wide45", "--only", f"{done[0]}:{done[-1] + 1}", "--out", str(a.out / "path")]  # fmt: skip
-    got = subprocess.run(command, capture_output=True, text=True, timeout=a.choose_s)
-    if got.returncode:
-        return {"failed": got.stderr[-2000:]}
+    peak, began = 0.0, time.perf_counter()
+    with tempfile.TemporaryFile("w+") as said:
+        child = subprocess.Popen(command, stdout=subprocess.DEVNULL, stderr=said, text=True)  # fmt: skip
+        while child.poll() is None:
+            try:
+                peak = max(peak, memory(psutil.Process(child.pid))["peak_gb"])
+            except psutil.Error:
+                pass
+            if time.perf_counter() - began > a.choose_s:
+                child.kill()
+                child.wait()
+            else:
+                time.sleep(0.2)
+        said.seek(0)
+        if child.returncode:
+            return {"failed": said.read()[-2000:], "peak_gb": peak}
     receipt = json.loads((a.out / "path" / "cpu-receipt.json").read_bytes())
     passes = receipt["choosings"] or 1
     clock.seconds["choose"] += receipt["choose_seconds"]
     clock.units["choose"] += passes * len(done)
-    return {"seconds": receipt["choose_seconds"], "passes": passes}
+    return {"seconds": receipt["choose_seconds"], "passes": passes, "peak_gb": peak}
 
 
 def main(argv=None):
@@ -261,6 +303,7 @@ def main(argv=None):
     ap.add_argument("--stop-gb", type=float, default=4)
     ap.add_argument("--threads", type=int, default=8)
     ap.add_argument("--any-chip", action="store_true")
+    ap.add_argument("--frames-kept", type=int, help="frames of history, if not what the model needs")  # fmt: skip
     a = ap.parse_args(argv)
     a.out.mkdir(parents=True, exist_ok=False)
     result = run(a)
