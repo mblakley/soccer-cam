@@ -29,6 +29,7 @@ can find the selector that ships inside the same model version.
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import json
 import logging
 import threading
@@ -52,6 +53,7 @@ from video_grouper.inference.ball_detector import (
     DetectorConfig,
     DetectorFrame,
     NativeFrameObserver,
+    decoded_frames,
     detect_video_candidates,
 )
 from video_grouper.inference.box_query_checkpoint import (
@@ -127,6 +129,11 @@ class BallDetectStepConfig(BaseModel):
     # unless select_framer_doubt_far_balls says otherwise.
     hare_model_path: str | None = None
     hare_way: Literal["b-hare2s-prev", "b-hare1s-prev-fill"] = "b-hare2s-prev"
+    # Only for the Hare way: decode on a thread of its own, a few frames ahead
+    # of the models (same pictures, so cached results stay good), and run the
+    # Hare model itself on the processor.
+    hare_read_ahead: bool = True
+    hare_on_processor: bool = False
     # Some archived acquisitions used only the full-frame person pass.
     person_tiles: bool = True
     observation_profile: Literal["production", "legacy_reference"] = "production"
@@ -214,6 +221,7 @@ _RUN_ONLY_SETTINGS = frozenset(
         "device",
         "cuda_graph",
         "resume_box_query",
+        "hare_read_ahead",
     }
 )
 
@@ -225,7 +233,8 @@ def _detector_sha256(cfg: BallDetectStepConfig) -> str:
         if settings[option] is None:
             del settings[option]
     if cfg.hare_model_path is None:
-        del settings["hare_model_path"], settings["hare_way"]
+        for option in ("hare_model_path", "hare_way", "hare_on_processor"):
+            del settings[option]
     if cfg.observation_profile == "production":
         del settings["observation_profile"]
     if cfg.detect_frame_phase == 0:
@@ -717,7 +726,9 @@ def _run_hare_pointer(
     folder = Path(cast(str, cfg.hare_model_path))
     spec, hare_sha256 = read_manifest(folder)
     scorer = (folder / "scorer.json").read_bytes()
-    hare_session = open_model(folder / "hare.onnx", use_gpu)
+    hare_session = open_model(
+        folder / "hare.onnx", use_gpu and not cfg.hare_on_processor
+    )
     person_session = open_model(person_path, use_gpu)
 
     hardware = cfg.hardware_decode and hardware_decode_available()
@@ -733,17 +744,37 @@ def _run_hare_pointer(
     began = time.monotonic()
     readings: list[int] = []  # frames of each finished reading
 
+    def pictures(wanted):
+        """One item for every frame of one reading: its pixels if wanted, else None."""
+        if not cfg.hare_read_ahead:
+            index = 0
+            with open_render_source(video_path, hardware) as box:
+                for packet in box.demux(box.streams.video[0]):
+                    for frame in native_frames(packet, video_path):
+                        yield (
+                            frame.to_ndarray(format="bgr24") if wanted(index) else None
+                        )
+                        index += 1
+            return
+        # The same opener and conversion, on the decode thread.
+        with contextlib.closing(
+            decoded_frames(
+                lambda: open_render_source(video_path, hardware), wanted, fps
+            )
+        ) as reader:
+            for frame in reader:
+                yield frame.bgr
+
     def frames(wanted):
         count = 0
-        with open_render_source(video_path, hardware) as box:
-            for packet in box.demux(box.streams.video[0]):
-                for frame in native_frames(packet, video_path):
-                    if wanted(count):
-                        yield count, frame.to_ndarray(format="bgr24")
-                    count += 1
-                    if on_position is not None and count % 200 == 0:
-                        done = len(readings) * expected + count
-                        on_position(done, max(2 * expected, done), 0)
+        with contextlib.closing(pictures(wanted)) as reading:
+            for bgr in reading:
+                if bgr is not None:
+                    yield count, bgr
+                count += 1
+                if on_position is not None and count % 200 == 0:
+                    done = len(readings) * expected + count
+                    on_position(done, max(2 * expected, done), 0)
         readings.append(count)
         return count
 

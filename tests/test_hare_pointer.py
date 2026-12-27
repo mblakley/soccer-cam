@@ -1,8 +1,10 @@
 """The Hare pointer: tile choice, the second scoring, and the two readings."""
 
 import json
+from fractions import Fraction
 from hashlib import sha256
 
+import av
 import numpy as np
 import pytest
 
@@ -10,6 +12,8 @@ from video_grouper.inference import hare_pointer, hare_search
 from video_grouper.inference.hare_scorer import edge_px, rescore
 from video_grouper.pipeline.steps import ball_detect
 from video_grouper.pipeline.steps.clip_framer import empty_places
+
+REAL_AV_OPEN = av.open  # before conftest mocks it
 
 SQUARE = np.array([[0, 0], [2000, 0], [2000, 1000], [0, 1000]], np.float32)
 ORIGINS = [(0, 0), (496, 0), (992, 0)]
@@ -213,3 +217,76 @@ def test_the_cache_binding_holds_the_hare_files(tmp_path):
         info | {"hare_sha256": ball_detect._hare_digests(tmp_path)}
     )
     assert before != after
+
+
+def test_reading_ahead_gives_the_same_frames(tmp_path, monkeypatch):
+    monkeypatch.setattr(av, "open", REAL_AV_OPEN)
+    path = tmp_path / "video.mp4"
+    with av.open(str(path), "w") as box:
+        stream = box.add_stream("h264", rate=Fraction(20))
+        stream.width, stream.height, stream.pix_fmt = 64, 48, "yuv420p"
+        for i in range(30):
+            picture = np.full((48, 64, 3), i * 8, np.uint8)
+            box.mux(stream.encode(av.VideoFrame.from_ndarray(picture, format="bgr24")))
+        box.mux(stream.encode())
+    (tmp_path / "hare.onnx").write_bytes(b"model")
+    (tmp_path / "scorer.json").write_text("{}")
+
+    read = {}
+
+    def run(frames, *_):
+        reading = frames(lambda i: i % 8 in (0, 3))
+        got = []
+        while True:
+            try:
+                got.append(next(reading))
+            except StopIteration as end:
+                read["frames"] = got, end.value
+                raise RuntimeError("read") from None
+
+    class Closing:
+        def __init__(self, *_):
+            pass
+
+        def close(self):
+            pass
+
+    monkeypatch.setattr(ball_detect, "is_box_query_model", lambda session: True)
+    monkeypatch.setattr(ball_detect, "read_manifest", lambda folder: ({}, "h"))
+    monkeypatch.setattr(ball_detect, "open_model", lambda *_: None)
+    monkeypatch.setattr(ball_detect, "HareSearch", Closing)
+    monkeypatch.setattr(ball_detect, "DetrBoxDetector", Closing)
+    monkeypatch.setattr(ball_detect.hare_pointer, "run", run)
+    got = {}
+    for ahead in (False, True):
+        cfg = ball_detect.BallDetectStepConfig(
+            hare_model_path=str(tmp_path),
+            person_model_path=str(tmp_path / "hare.onnx"),
+            hardware_decode=False,
+            hare_read_ahead=ahead,
+        )
+        with pytest.raises(RuntimeError, match="read"):
+            ball_detect._run_hare_pointer(
+                str(path), "", None, SQUARE, cfg, None, False, None, None
+            )
+        got[ahead] = read.pop("frames")
+    plain, count = got[False]
+    ahead, ahead_count = got[True]
+    assert count == ahead_count == 30
+    assert (
+        [i for i, _ in plain] == [i for i, _ in ahead] == [0, 3, 8, 11, 16, 19, 24, 27]
+    )
+    assert all(
+        np.array_equal(a, b) for (_, a), (_, b) in zip(plain, ahead, strict=True)
+    )
+
+
+def test_reading_ahead_keeps_cached_results_and_the_default_binding(tmp_path):
+    step = ball_detect.BallDetectStepConfig
+    on, off = (
+        step(hare_model_path=str(tmp_path), hare_read_ahead=v) for v in (True, False)
+    )
+    assert ball_detect._detector_sha256(on) == ball_detect._detector_sha256(off)
+    assert ball_detect._detector_sha256(step()) == ball_detect._detector_sha256(
+        step(hare_read_ahead=False, hare_on_processor=True)
+    )
