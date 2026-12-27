@@ -2,6 +2,28 @@
 
 Each experiment has: hypothesis, method, result, conclusion. Failures are as valuable as successes.
 
+## 2026-12-27 — Result, first of three games: the fixed product on Fairport 05.30 passes its gate; with the confirming choice it is 4 marks from the live row, not 2
+
+Rule 0423ebb0. The product's finds, tiled players (42.5 a look) and Hare finds come from its run on the 1060; **every path was chosen on the MacBook**, product cc09695d, counts at 032cb9ce. Losses by the measure since 1:20 PM: agreed, Mark's and the reader's, 5 s or more, over 8 s, longest. The confirming choice is a late way.
+
+| Fairport 05.30, 280 marks | in the picture | right | within 3 widths | losses |
+|---|---|---|---|---|
+| live `b-hare2s-prev` | 269 (96.1%) | 225 | 193 | 3, 1, 14.2 s |
+| product, off | 265 (94.6%) | 222 | 193 | 3, 0, 7.1 s |
+| live, confirming | 270 (96.4%) | 219 | 192 | 2, 0, 7.5 s |
+| product, confirming | 266 (95.0%) | 215 | 190 | 3, 0, 7.5 s |
+
+| condition | verdict |
+|---|---|
+| gate, off: within 10 marks in the picture and right | passes (4 and 3 fewer) |
+| gate, off: no more agreed times over 8 s, at most one more of 5 s or more | passes (none and none) |
+| confirming: within 2 marks in the picture of the live row (270) | **fails: 266, 4 fewer** |
+| confirming: the same verdict at counted losses, none over 8 s | passes |
+
+1. *The four marks are one long kick.* The product has the ball out of the picture at all 5 marks from 15104 to 15144 (2 s), with the confirming choice and without it, and has one that the live path misses. The confirming choice itself does the same in both: one mark more in the picture (269 to 270, 265 to 266) and 6 and 7 fewer right.
+2. *The chooser is the same:* ours on the product's finds gives the product's path at all 10,239 places. So the difference comes from the product's own finds, players and Hare finds.
+3. *Not read by anybody:* 65000, 8.1 s, disputed, out of the product's picture without the confirming choice; with it that time is gone.
+
 ## 2026-12-27 — Rule: a hold is kept only where the ball comes back (`--aim exit-back`)
 
 **A late way, chosen after the failure of the hold below had been read; all three games are development evidence for it.** It is the failed rule with one condition more and no new number: a hold is kept only if the ball is next found, three looks in a row, at most 150 px from the place held. Coming back there is the sign that the ball had been out. It needs the looks after the hold, so it is for a recording that is chosen as a whole, not for a live picture.
