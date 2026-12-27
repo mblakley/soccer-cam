@@ -2,6 +2,15 @@
 
 Each experiment has: hypothesis, method, result, conclusion. Failures are as valuable as successes.
 
+## 2026-12-27 — Planned: both layouts of wide strips are counted, 384/64 and 512/128. Written while 384/64 was running, before a number of it was read
+
+The Hare's search in wide strips exists in two layouts, with 384 px high strips over 64 px and with 512 px over 128 px. Both are counted on Fairport 05.30 and Lakefront, so the second does not depend on how the first comes out: if both pass, the choice is between the faster and the safer one, and the laptop's own timing decides.
+
+- *Rule:* the one of 5c157b24, unchanged, for each layout: `b-hare1s-prev-keepc` on the strips' finds has, on each game, at most 2 fewer marks in the picture than on the crops' finds, and no more times of 5 s or more out of the picture on which both references agree, none over 8 s added. The paired differences in right and within 3 widths stand beside it.
+- `-wary-field-kept` is counted on the same finds in the same count, and read by the same rule against itself on the crops' finds, only where the layout passes.
+- *Hours:* the count's own formula does not hold for strips. They are reckoned from the crops' hours with the layout's measured ratio on a GTX 1060's computer, on the processor (about 1.4 times as fast for 384/64, 1.1 times for 512/128), and named as such. Neither ratio is known for the laptop's graphics chip.
+- Rows on strips are late ones: a declared second at most, never the name.
+
 ## 2026-12-27 — Result: the remedy in fewer hours: neither without a search for players nor with the Hare at every second look is it as good
 
 By the rule of c729e8dc. MacBook, one count of all rows at c366f8a. `-wary-field-kept` came out as at f11f9e4 in every column but the hours, whose measured part (the repeated choosing) moves them by 0.004 h: 7.998 there and 8.002 here on Fairport 05.30, so that way lies on the line of 8 hours and not on one side of it. Late rows, made after both games were read. "Times" are times of 5 s or more out of the picture: how many, over 8 s, the longest.
