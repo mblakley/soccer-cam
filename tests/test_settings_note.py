@@ -45,15 +45,18 @@ def box(kind: bytes, body: bytes) -> bytes:
     return struct.pack(">I", 8 + len(body)) + kind + body
 
 
-def packet(checksum: bool = True, **attributes) -> bytes:
+def packet(
+    checksum: bool = True, changes: tuple[str, ...] = (CHANGE,), start="", **attributes
+) -> bytes:
     cam = "".join(f' cam:{k}="{v}"' for k, v in (ATTRIBUTES | attributes).items())
+    rows = "".join(f"<rdf:li>{change}</rdf:li>" for change in changes)
     core = f"""<?xpacket begin="\ufeff" id="W5M0MpCehiHzreSzNTczkc9d"?>
 <x:xmpmeta xmlns:x="adobe:ns:meta/">
 <rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#">
 <rdf:Description rdf:about="" xmlns:xmp="http://ns.adobe.com/xap/1.0/"
  xmlns:cam="https://github.com/mblakley/soccer-cam/ns/camera-settings/1.0/"
- xmp:CreatorTool="v3"{cam}>
-<cam:changes><rdf:Seq><rdf:li>{CHANGE}</rdf:li></rdf:Seq></cam:changes>
+ xmp:CreateDate="{start}" xmp:CreatorTool="v3"{cam}>
+<cam:changes><rdf:Seq>{rows}</rdf:Seq></cam:changes>
 </rdf:Description></rdf:RDF>
 </x:xmpmeta>
 """.encode()

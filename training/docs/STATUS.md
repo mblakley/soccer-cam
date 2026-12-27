@@ -1,5 +1,12 @@
 # Current Status
 
+## 2026-12-26 — The camera's settings stay in the game video
+
+- When recordings carry the camera's settings (XMP), the joined and the trimmed game and Soccer-Cam's own
+  ball-following film carry them too, as one note for the whole game (`utils/settings_note.py`). Without them the
+  files are as before. See DECISIONS, same date.
+- Tested with made-up files only. Not yet run with a camera that writes them.
+
 ## 2026-12-26 — Long and cleared balls can be kept in the film
 
 - New pipeline setting `select_framer_doubt_far_balls`, off by default (`anywhere`). With `beside_the_field`

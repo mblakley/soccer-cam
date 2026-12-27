@@ -7,6 +7,7 @@ from video_grouper.pipeline.steps.stitch_correct import (
     StitchCorrectStep,
     StitchCorrectStepConfig,
 )
+from video_grouper.utils import settings_note
 from video_grouper.utils.ffmpeg_utils import combine_videos, trim_video
 from video_grouper.utils.recording_timeline import read_media_spans
 
@@ -46,7 +47,11 @@ async def test_trim_reports_the_muxed_keyframe_and_keeps_separate_source_spans(
 
     combined = str(tmp_path / "combined.mp4")
     trimmed = str(tmp_path / "trimmed.mp4")
-    assert await combine_videos([str(path) for path in segments], combined)
+    note = settings_note._Note({"exposure_mode": "Auto"})
+    settings_note._append(segments[0], settings_note._packet(note))
+    assert await combine_videos(
+        [str(path) for path in segments], combined, settings_note=True
+    )
     assert await trim_video(combined, trimmed, "00:00:03", "00:00:07")
     first, second = read_media_spans(trimmed)
     assert (first["file_name"], second["file_name"]) == ("first.mp4", "next.mp4")
@@ -82,6 +87,8 @@ async def test_trim_reports_the_muxed_keyframe_and_keeps_separate_source_spans(
     step = RenderStep(RenderStepConfig(render_output_width=64, render_output_height=64))
     assert await step.run(manifest, context)
     assert read_media_spans(tracked) == [first, second]
+    for path in (combined, trimmed, stitched, tracked):
+        assert settings_note._read(path) == note
     with av.open(tracked) as clip:
         tracked_positions = [float(f.pts * f.time_base) for f in clip.decode(video=0)]
     assert tracked_positions == pytest.approx(positions)

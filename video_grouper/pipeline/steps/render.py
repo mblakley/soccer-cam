@@ -1132,7 +1132,9 @@ class RenderStep(PipelineStep[RenderStepConfig]):
             read_media_spans,
             save_media_spans,
         )
+        from video_grouper.utils.settings_note import copy_note
 
+        await asyncio.to_thread(copy_note, str(in_path), str(out_path))
         save_media_spans(str(out_path), read_media_spans(str(in_path)))
         logger.info("render: wrote broadcast-style output to %s", out_path)
         return True
