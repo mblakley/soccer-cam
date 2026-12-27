@@ -2,6 +2,26 @@
 
 Each experiment has: hypothesis, method, result, conclusion. Failures are as valuable as successes.
 
+## 2026-12-26 — Result: another place for the camera in the gaps brings marks into the picture, not fewer long times out of it (`-line`, `-mid`, `-noplayers-line`): none is better by the rule
+
+By the rules of b18b2b1d and fd113443. MacBook, counts at 84797a9 (Fairport 05.30, `-line` and `-mid`) and dc14252 (all others), table by bbdcc63d. The paths are those of `b-hare1s-prev-keepc`, or of `-noplayers`: only the camera differs. All are late rows, made after both games were read. "Times" are times of 5 s or more out of the picture: how many, over 8 s, the longest.
+
+| way | Fairport 05.30: in the picture | both references agree | disputed | Lakefront: in the picture | both references agree | disputed | hours |
+|---|---|---|---|---|---|---|---|
+| `b-hare1s-prev-keepc` (as now) | 268 of 280 | 3, 1, 9.3 s | 8, 2, 23.1 s | 498 of 504 | 4, 2, 17.6 s | 6, 4, 19.3 s | 7.897 / 8.103 |
+| `-line` | 273 of 280 | 4, 1, 9.3 s | 9, 2, 23.1 s | 500 of 504 | 4, 2, 16.4 s | 7, 4, 19.3 s | 7.897 / 8.103 |
+| `-mid` | 272 of 280 | 4, 1, 9.3 s | 9, 2, 23.1 s | 500 of 504 | 4, 2, 16.0 s | 6, 4, 19.3 s | 7.897 / 8.103 |
+| `-noplayers` | 266 of 280 | 7, 2, 9.3 s | 12, 5, 23.1 s | 488 of 504 | 6, 4, 21.3 s | 10, 6, 20.9 s | 7.100 / 7.306 |
+| `-noplayers-line` | 272 of 280 | 9, 2, 9.7 s | 11, 5, 23.1 s | 486 of 504 | 6, 4, 21.3 s | 11, 7, 20.9 s | 7.100 / 7.306 |
+
+**Verdict:** `-line` and `-mid` have no fewer marks in the picture on either game, but not fewer agreed times on either (4 against 3, 4 against 4). `-noplayers-line` has 12 fewer marks in the picture than `b-hare1s-prev-keepc` on Lakefront and two to three times the agreed times on Fairport 05.30. None is better.
+
+1. Marks in the picture, paired: `-line` +5 (+1.1 to +10.3; 5 gained, none lost) and +2 (-1.8 to +6.0); `-mid` +4 (+1.0 to +7.6) and +2 (0 to +4.6); `-noplayers-line` against `-noplayers` +6 (+0.9 to +13.8) and -2 (-9.6 to +3.4).
+2. The long times stay because the path in them is on a wrong thing, not in a gap: `-line` gives the camera a place at 406 and 546 looks (210 and 230 of them held before) and changes none of the longest ones but 17.6 to 16.4 s.
+3. By a person's places (Fairport 05.30, first part, 10 of 20 moments open) all five rows have the same 4 confirmed moments, 1 over 8 s, the longest 10 s or more. `-line` and `-mid` have 2 agreed or disputed times outside the list, `-noplayers` 6 and `-noplayers-line` 8: those nobody has looked at.
+4. Longest run of marks out: 2 (1.4 s) and 1 for `-line` and `-mid`; 2 (1.4 s) and 6 (8.0 s) for `-noplayers-line`, against 5 (1.6 s) on Lakefront without the line.
+5. Right, within 3 widths, near and far and the right player are those of the way itself: 187 of 280 within 3 widths (near 62 of 70, far 125 of 210), right player 34 of 38 and 47 of 73; Lakefront 368 of 504 (86 of 98, 282 of 406), 63 of 66 and 94 of 127. `-noplayers`: 190 of 280 (63 and 127), 35 of 38 and 44 of 73; 368 of 504 (87 and 281), 61 of 66 and 95 of 127.
+
 ## 2026-12-26 — Planned: a find outside the field's outline must be confirmed wherever it stands (`-wary-field-kept`), on `b-hare1s-prev-keepc`. Written before a count of it, and before `-wary` and `-wary-kept` were counted
 
 **Known beforehand.** The two new things in this row, 0.5 and the outline as the border, were read from the marks of these two games after their times out of the picture had been seen. Detector B's finds at the frames of marks in play, and how many of them are the marked ball:
