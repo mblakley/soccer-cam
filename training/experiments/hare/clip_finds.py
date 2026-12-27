@@ -153,6 +153,7 @@ def main(argv=None):
     todo = todo[: a.first]
     polygon = np.asarray(outline, np.float32)
     start, busy, frames = time.time(), 0.0, {str(t): [] for t in todo}
+    times: list[float] = []  # seconds of each look
     people = read_rows(a.players)[1] if a.players else {}
     watch, crops, whole, waited, before = None, 0, 0, 0, None
     lone = 0  # crops searched as the only window of a candidate
@@ -202,6 +203,7 @@ def main(argv=None):
         done = finished_looks(part, {"commit": code, "onnx": onnx, "source": digest} | asked)  # fmt: skip
         for t, (finds, seconds) in done.items():
             frames[str(t)], busy = finds, busy + seconds
+            times.append(seconds)
         todo, looked = [t for t in todo if t not in done], len(done)
         if done:
             print(f"goes on after {looked} looks that were made before", flush=True)
@@ -237,6 +239,7 @@ def main(argv=None):
                 best[str(t)] = first["at"].tolist()
             seconds += time.time() - tick
         busy, looked, made = busy + seconds, looked + 1, made + 1
+        times.append(seconds)
         unsaved.append(json.dumps([t, finds, seconds], allow_nan=False) + "\n")
         if looked % 50 == 0:
             if not a.watch:
@@ -271,6 +274,7 @@ def main(argv=None):
         "looks_made_before": looked - made if not a.watch else 0,
         "batch": a.batch,
         "seconds_per_look": busy / looked,
+        "median_seconds_per_look": float(np.median(times)) if times else None,
         "seconds_per_look_by_part": {
             k: v / max(made, 1) for k, v in getattr(a, "parts", {}).items()
         },

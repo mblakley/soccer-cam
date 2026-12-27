@@ -2,6 +2,14 @@
 
 Each experiment has: hypothesis, method, result, conclusion. Failures are as valuable as successes.
 
+## 2026-12-27 — Rule, fixed before the count: the 8-bit Hare on an x86 processor, whole game Lakefront 06.07
+
+Turn 1's int8 file (8e0d7f5a) searches the whole of Lakefront 06.07 on the 1060's processor (crops, every 8th frame,
+margin 200, 8 crops at once, 4 threads), for comparison with the saved fp32 search of the same settings. int8 passes if
+the ball is in the picture at no more than 2 marks under fp32 on the same way; Fairport 05.30 follows only if it
+passes. Also read: median seconds a look for int8 and for fp32 on that machine with the same threads, on the same 300
+looks, nothing else of ours running.
+
 ## 2026-12-27 — Rule, fixed before the count: a floor of 0.1 on the live run's finds, Lakefront and Fairport 05.30
 
 The favourite way run live on Lakefront 06.07 is behind its replay at the marks (423 right against 458 of 504, 344
