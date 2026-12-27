@@ -2,6 +2,24 @@
 
 Each experiment has: hypothesis, method, result, conclusion. Failures are as valuable as successes.
 
+## 2026-12-27 — Result: the mend in the chooser is kept by its rule, and helps one passage of Lakefront, on which it was made
+
+By the rule of 863d07d1. MacBook, chooser 465042e8 (`--fixed-by-strength`), live finds of `b-hare1s-prev-keepc` from 54b34397. Times are those of 5 s or more out of the picture: how many, over 8 s, the longest. "Changed": places of the path that are other than without the mend.
+
+| live run | in the picture | right | within 3 widths | both agree | disputed | near the strong path | looks changed |
+|---|---|---|---|---|---|---|---|
+| Lakefront, 504 marks, as it is | 476 (94.4%) | 423 | 344 | 5, 4, 17.6 s | 6, 4, 19.7 s | 70.5% | |
+| with the mend | 476 (94.4%) | 430 | 351 | 5, 4, 17.6 s | 6, 4, 19.7 s | 70.7% | 121, in 20 places |
+| Fairport 05.30, 280 marks, as it is | 264 (94.3%) | 231 | 196 | 3, 2, 9.7 s | 6, 3, 14.6 s | 63.4% | |
+| with the mend | 265 (94.6%) | 231 | 197 | 3, 2, 9.7 s | 6, 3, 14.6 s | 63.4% | 22, in 2 places |
+| Fairport 05.28, 90 marks, as it is | 89 (98.9%) | 84 | 76 | 7, 3, 28.1 s | 9, 5, 17.3 s | 58.8% | |
+| with the mend | 89 (98.9%) | 84 | 76 | 7, 3, 28.1 s | 9, 5, 17.3 s | 59.0% | 278, in 37 places |
+
+1. *Kept by the rule:* Lakefront +7 in right (at least 4 asked), no game worse in marks or times.
+2. *Little evidence.* The interval by passages is 0 to +25.4: the marks come from too few passages to say more. The other two games show that it does no harm, not that it helps. It mends nothing in the picture's times, which are the goal.
+3. *Not shown for ways without a centred tile.* The step deletes a ball at rest because a kept place is looked at again and again; ways that keep none may not need the mend. It has not been counted on them.
+4. *The live run beside its replay is now read on all three games* (d5776548). On Fairport 05.30: replay 268 in the picture, 224 right, 187 within 3 widths, near the strong path 68.1%; live 264, 231, 196, 63.4%; without finds under 0.1 264, 230, 197, 62.8%. So live is within its interval of the replay at the marks there (picture -4, -12.1 to +5.5), and under the 266 the naming rule asks. The cut at 0.1 restores the replay on no game.
+
 ## 2026-12-27 — Result: the ways whose replay is fair, on three games, and the naming rule on them alone: no way meets it
 
 The table was changed after the count, because the replay of the centred tile was found unfair (863d07d1). This is no fresh choice by a rule set beforehand: the rule is the third form (0ab174ca), read again on fewer rows whose numbers were known. Nothing was counted anew except the live rows. MacBook; `mined`'s finds; Fairport 05.30 and Lakefront at 0b2c4e8 (`-fill` at 322a621), Fairport 05.28 at f11f9e4; live finds from 54b34397, paths at 6d70f8b. Times are those of 5 s or more out of the picture: how many, over 8 s, the longest. The hours of the live rows are reckoned like all others, not timed.
