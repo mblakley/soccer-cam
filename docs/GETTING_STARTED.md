@@ -65,7 +65,7 @@ There is nothing to change in your router or in the camera's network settings.
 
 At a game: power the camera off, carry it to the field, set it up, and power it on. It records, with or without a network at the field.
 
-On stock firmware the always-on schedule records at home too; the oldest footage is overwritten when the card is full. If you pause it at home (the tray's **Pause Recording** on Windows), switch it back on before every game and check in the Reolink app or on the camera's web page that recording is on before you leave. [Custom firmware](CUSTOM_FIRMWARE.md) made with the recommended builder does this by itself: off on your home network, on anywhere else.
+On stock firmware the always-on schedule records at home too; the oldest footage is overwritten when the card is full. If you pause it at home (the tray's **Pause Recording** on Windows), switch it back on before every game, while the camera is still plugged in at home. While recording is paused, the tray icon has a red pause sign and its menu says Resume Recording. [Custom firmware](CUSTOM_FIRMWARE.md) made with the recommended builder does this by itself: off on your home network, on anywhere else.
 
 **Dahua / EmpireTech:** setup finds the camera, checks its login and saves it, and soccer-cam finds it again if its address changes. Soccer-Cam turns the camera's sound on. It does not change this camera's other settings yet, so in the camera's web page (the address setup shows, e.g. `http://192.168.1.50`) turn on recording at power-on and pick the highest bit rate and frame rate.
 
@@ -319,7 +319,7 @@ Soccer-cam has two components that run on your Windows PC:
   - **Open video folder** -- see, rename or delete your games in File Explorer
   - **Change video folder...** -- choose where videos are saved
   - **Restart Service** -- restart the background service
-  - **Pause Recording** -- pause or resume recording (Reolink cameras only)
+  - **Pause Recording** -- pause or resume recording (Reolink cameras only). While it is paused, the tray icon has a red pause sign
   - **Install Update** -- shown when an update is ready to install
   - **Exit** -- close the tray app. The service keeps running, but AutoCam videos wait until you open it again
 

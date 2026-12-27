@@ -25,6 +25,7 @@ from video_grouper.cameras.reolink_setup import (
     configure_sound,
     configure_time,
     local_time_rules,
+    read_recording,
     set_recording,
 )
 from video_grouper.utils.config import CameraConfig
@@ -642,6 +643,36 @@ async def test_tray_recording_toggle_on_stock_firmware_writes_the_schedule(
     assert ok is True and message == "Recording resumed"
     assert "SetRecV20" in fake.set_cmds()
     assert fake.logouts == 1
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("switch", "manifest", "down", "state"),
+    [
+        (1, "", False, "on"),
+        (0, "", False, "paused"),
+        (0, "variant=soccercam\nnetstate=v3\n", False, "automatic"),
+        (0, "variant=comprehensive\n", False, "paused"),
+        (1, "", True, "unknown"),
+    ],
+)
+async def test_the_tray_reads_whether_the_camera_records(
+    tmp_path, switch, manifest, down, state
+):
+    fake = FakeReolink()
+    fake.rec["enable"] = switch
+    fake.down = down
+
+    def handle(request):
+        if manifest and "cmd" not in request.url.params:
+            return _resp(text=manifest)
+        return fake.handle(request)
+
+    cam, _ = _camera(fake, tmp_path)
+    cam._client = httpx.AsyncClient(transport=httpx.MockTransport(handle))
+    assert await read_recording(cam) == state
+    assert fake.set_cmds() == []
+    assert fake.logins == fake.logouts
 
 
 def test_the_legacy_time_zone_offset_is_the_standard_one(monkeypatch):

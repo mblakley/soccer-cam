@@ -23,6 +23,7 @@ from PyQt6.QtGui import QAction, QIcon
 from PyQt6.QtWidgets import QApplication, QMenu, QSystemTrayIcon
 
 from video_grouper.task_processors.register_tasks import register_tray_tasks
+from video_grouper.tray import recording
 from video_grouper.tray.first_page import open_when_ready
 from video_grouper.tray.service_control import restart_service
 from video_grouper.tray.video_folder import VideoFolderPoller
@@ -262,6 +263,8 @@ class SystemTrayIcon(QSystemTrayIcon):
     video_folder_signal = Signal(str)
     # The recordings that wait for their game details.
     waiting_games_signal = Signal(list)
+    # What was asked of the camera, its recording state, and what to tell the user.
+    recording_signal = Signal(object, str, str)
 
     def __init__(self, config_path=None):
         super().__init__()
@@ -488,6 +491,7 @@ class SystemTrayIcon(QSystemTrayIcon):
     async def initialize(self):
         """Initialize the tray app asynchronously."""
         logger.info("Initializing SystemTrayIcon...")
+        self.look_at_recording()
         await self._start_processors()
         logger.info("SystemTrayIcon initialization complete")
 
@@ -527,7 +531,12 @@ class SystemTrayIcon(QSystemTrayIcon):
             self.setIcon(
                 self.style().standardIcon(self.style().StandardPixmap.SP_ComputerIcon)
             )
-        self.setToolTip(f"Soccer-Cam v{self.full_version}")
+        self._icon = self.icon()
+        self._folder_problem = ""
+        # "on", "paused" ... as the camera last said; None before its first answer.
+        self._recording: str | None = None
+        self._recording_job: object | None = None
+        self._show_tooltip()
 
         # Create context menu. Plan target: ≤ 4 items. The dashboard is
         # the entry point for everything else (config editor, setup
@@ -556,9 +565,10 @@ class SystemTrayIcon(QSystemTrayIcon):
         self.recording_action = QAction("Pause Recording", self)
         self.recording_action.triggered.connect(self.toggle_recording)
         menu.addAction(self.recording_action)
-        self._recording_enabled = True
+        self._show_recording()
         self._show_recording_action()
-        menu.aboutToShow.connect(self._show_recording_action)
+        # The person may have switched it in the camera's own app.
+        menu.aboutToShow.connect(self.look_at_recording)
 
         menu.addSeparator()
 
@@ -590,6 +600,7 @@ class SystemTrayIcon(QSystemTrayIcon):
         self.service_restarted_signal.connect(self.on_service_restarted)
         self.video_folder_signal.connect(self.on_video_folder_problem)
         self.waiting_games_signal.connect(self.on_waiting_games)
+        self.recording_signal.connect(self.on_recording)
         self.messageClicked.connect(self._message_clicked)
 
     def start_update_checker(self):
@@ -629,7 +640,8 @@ class SystemTrayIcon(QSystemTrayIcon):
 
     def on_video_folder_problem(self, problem: str) -> None:
         """A game would be lost: say so at once. Clicking it opens Settings."""
-        self.setToolTip(problem or f"Soccer-Cam v{self.full_version}")
+        self._folder_problem = problem
+        self._show_tooltip()
         if problem:
             self.showMessage(
                 "Soccer-Cam can't save games",
@@ -637,6 +649,12 @@ class SystemTrayIcon(QSystemTrayIcon):
                 QSystemTrayIcon.MessageIcon.Critical,
             )
             self._message_action = self.open_video_folder
+
+    def _show_tooltip(self) -> None:
+        paused = recording.TOOLTIP if self._recording == "paused" else ""
+        self.setToolTip(
+            self._folder_problem or paused or f"Soccer-Cam v{self.full_version}"
+        )
 
     def on_waiting_games(self, names: list[str]) -> None:
         title, text, page = waiting_message(names)
@@ -702,44 +720,75 @@ class SystemTrayIcon(QSystemTrayIcon):
             logger.debug("Could not read the cameras for the menu: %s", e)
             return
         self.recording_action.setVisible(camera is not None)
+        if camera is None:
+            self._recording = self._recording_job = None
+            self._show_recording()
 
-    def toggle_recording(self):
-        """Toggle camera recording on/off via the Reolink API."""
-        import asyncio
+    def _show_recording(self) -> None:
+        """The menu item, and a pause where it is seen without opening the menu."""
+        self.recording_action.setText(recording.LABELS[self._recording])
+        self.recording_action.setEnabled(self._recording in ("on", "paused"))
+        paused = self._recording == "paused"
+        self.setIcon(recording.paused_icon(self._icon) if paused else self._icon)
+        self._show_tooltip()
 
-        from video_grouper.cameras.reolink import ReolinkCamera
-        from video_grouper.utils.config import load_config
+    def look_at_recording(self) -> None:
+        """Show what the camera says now."""
+        self._show_recording_action()
+        if self.recording_action.isVisible() and self._recording_job is None:
+            self._ask_camera(None)
 
-        try:
-            config = load_config(self.config_path)
-            cam_config = self._reolink_camera(config)
-            if cam_config is None:
-                self.showMessage("Recording", "No Reolink camera configured")
-                return
+    def toggle_recording(self) -> None:
+        """Pause or resume recording: what the menu item said."""
+        self.recording_action.setEnabled(False)
+        self._ask_camera(self._recording == "paused")
 
-            from video_grouper.cameras.reolink_setup import set_recording
+    def _ask_camera(self, enable: bool | None) -> None:
+        """Switch the camera's recording, or only read it (None), on a thread: the
+        camera can take seconds, and the tray's own event loop is running here."""
+        # A click replaces a reading that still goes on; its answer is then ignored.
+        job = self._recording_job = object()
 
-            cam = ReolinkCamera(cam_config, config.storage.path)
-            loop = asyncio.new_event_loop()
-            # Pause/resume flips the camera's master recording switch -- unless
-            # the camera's own firmware switches recording, then it is refused.
-            # set_recording logs out of the camera whatever the outcome.
-            enable = not self._recording_enabled
-            success, message = loop.run_until_complete(set_recording(cam, enable))
-            loop.close()
-            if success:
-                self._recording_enabled = enable
-                self.recording_action.setText(
-                    "Pause Recording" if enable else "Resume Recording"
+        def work():
+            state = "unknown" if enable is None else ""
+            message = ""
+            try:
+                config = load_config(self.config_path)
+                camera = self._reolink_camera(config)
+                if camera is None:
+                    raise ValueError("No Reolink camera configured")
+                state, message = asyncio.run(
+                    recording.ask_camera(camera, config.storage.path, enable)
                 )
-            self.showMessage("Recording", message)
-        except Exception as e:
-            logger.error(f"Error toggling recording: {e}")
+            except Exception as e:
+                logger.error("Error asking the camera about recording: %s", e)
+                if enable is not None:
+                    message = f"Error: {e}"
+            self.recording_signal.emit(job, state, message)
+
+        threading.Thread(target=work, name="camera-recording", daemon=True).start()
+
+    def on_recording(self, job: object, state: str, message: str) -> None:
+        """``state`` is empty when a click changed nothing."""
+        if job is not self._recording_job:
+            return
+        self._recording_job = None
+        was_paused = self._recording == "paused"
+        # A camera that is off stays paused; the menu alone says it doesn't answer.
+        out_of_reach = state == "unknown" and was_paused
+        if state and not out_of_reach:
+            self._recording = state
+        self._show_recording()
+        if out_of_reach:
+            self.recording_action.setText(recording.LABELS["unknown"])
+            self.recording_action.setEnabled(False)
+        if message:
+            icon = QSystemTrayIcon.MessageIcon
             self.showMessage(
-                "Recording",
-                f"Error: {str(e)}",
-                QSystemTrayIcon.MessageIcon.Critical,
+                "Recording", message, icon.Information if state else icon.Critical
             )
+        elif state == "paused" and not was_paused:
+            self.showMessage(*recording.PAUSED, QSystemTrayIcon.MessageIcon.Warning)
 
     def restart_service(self):
         """Restart the service on a thread: stopping it can take a minute."""
