@@ -14,7 +14,7 @@ MacBook, one count at f11f9e4, table at f11f9e4. The game confirms and names not
 | `b-hare1s-prev-keepc-wary-field-kept` | 89 | 6, 0, 7.6 s | 10, 5, 16.5 s | 82 | 73 | 59 | 14 | 16, 4 | 8.581 |
 | `b` | 89 | 3, 1, 8.8 s | 6, 3, 12.0 s | 87 | 78 | 62 | 16 | 19, 4 | 42.089 |
 
-**Verdict by the rule of the remedy rows** (9f3c8378), here on a game that shaped nothing of it: fewer agreed times (6 against 7), none over 8 s (1 before), no mark lost from the picture: better, by little. It is the only row under 42 h without an agreed time over 8 s. The goal, at most 4 times and none over 8 s, is missed: 6 agreed ones, and 5 disputed ones over 8 s.
+**Verdict by the rule of the remedy rows** (9f3c8378), here on a game that shaped nothing of it: fewer agreed times (6 against 7), none over 8 s (1 before), no mark lost from the picture: better, by little. Of the five it is the only one without an agreed time over 8 s; of the base ways counted along with them `b-hare2s-prev` (3, 0, 8.0 s; 8.6 h) and `b-hare3s-prev` (1, 0, 6.0 s; 9.1 h) have none either and fewer agreed times, at more hours. The goal, at most 4 times and none over 8 s, is missed: 6 agreed ones, and 5 disputed ones over 8 s.
 
 1. The remedy costs positions: right -3 (-8.4 to 0; none gained, 3 lost), within 3 widths -2 (-6.8 to 0). The same direction as on Lakefront (-7).
 2. The name is under 8 h and has 5 agreed times over 8 s, the most of the five. The challenger is behind the name in right by 9 (-16.2 to -3.4) and within 3 widths by 15 (-23.0 to -7.5): at every mark it is in the picture, its position is not.
