@@ -30,6 +30,10 @@ After the rule above was written, the commit under test changed: the Hare step o
 
 `hare_skip_far_crops` (commit f6e89218 of `feat/hare-pointer`), way `b-hare2s-prev`, whole games on the 4070: Lakefront 06.07, then Fairport 05.30, then 05.28. Per game, against the same build with the setting off (Lakefront: the 9f91c396 check now running, shown equal to the newer build over 2,000 frames; Fairport: the two runs on the 1060): no more than 2 marks lower in the picture, no agreed time over 8 s added, no game taken from 4 or fewer agreed times of 5 s or more to over 4, and the first reading faster in the "seconds" block. The crops a look left out must be 47, 44 and 47 (05.30, Lakefront, 05.28), or the difference is explained. If all three games pass, the setting is on in the frozen build; if one fails or a game is not done by 10 PM, it stays off.
 
+## 2026-12-27 — Planned: the product's window between two looks over two whole games. Fixed before the run (no pass mark)
+
+`feat/hare-window` (commit 6a0a7b39) by `product_window.py` on the 1060, over Fairport 05.30 and 05.28 on the paths that the two `b-hare2s-prev` runs of `feat/hare-pointer` 9efbd84c chose, so only the positions between looks differ. The squirrel counts marks within 3 widths, near and far, with and without them; the seconds are reported. With the setting off, the detect step of 6a0a7b39 must write the same finds as 9efbd84c over the first 2,000 frames of Lakefront.
+
 ## 2026-12-26 — Planned: one timing run on the laptop (i7-1270P, Iris Xe). Fixed before the run
 
 One run of at most 30 minutes, tonight, by `laptop_run.py`; a hard stop in the script ends it at 30 minutes. It is applied once, to every way alike.
