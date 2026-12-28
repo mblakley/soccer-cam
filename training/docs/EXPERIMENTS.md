@@ -2,6 +2,29 @@
 
 Each experiment has: hypothesis, method, result, conclusion. Failures are as valuable as successes.
 
+## 2026-12-27 — Planned: at which stage the product loses the ball, mark by mark, on all four games. Written before it was counted
+
+Asked for by the ball-tracker lead. It judges no way, chooses nothing and searches nothing: it reads the plain product's runs, their paths and Detector B's rows on every tile, as they are. It is read after the reader's part of the unseen game is counted. The unseen game is a development game from then on.
+
+For every mark in play (176, 504, 280, 90), always with 3 ball widths as the distance:
+
+| step | question | read from |
+|---|---|---|
+| 1 | has the slow way, Detector B on every tile, a find on the ball? | its rows, every 4th frame |
+| 2 | does a tile of the fast way hold the mark's place? | the run's tiles, 560 px |
+| 3 | has the fast way a find on the ball? | the run's finds |
+| 4 | is the path on the ball? is the ball in the picture? | the frozen path and camera |
+| 5 | has the path no position at all? | the path |
+
+- *The stage at which a mark is lost* is the first that fails: **pointer** (no tile there), **detector** (a tile there, no find), **chooser, no position** or **chooser, elsewhere** (a find there, the path not on it). A mark on which the path lies is not lost, whatever the stages say; how often it is there without a tile or a find is given apart.
+- *Marks between two looks:* the ball moves up to 4 m between a look and the mark, so a find at a look cannot be compared as it is. Such a mark has a find if one of either neighbouring look is within 3 widths of it, or if the straight line between a find at each of the two passes within 3 widths at the mark's frame, which is how the path fills in. A tile holds it if one of either look does. These marks are given apart too, because this is looser than at a look.
+- *Finds* are all saved ones, whatever their score, on both ways; the floors differ if the files do, and that is said.
+- *Pointer against detector:* marks lost at "detector" are split by whether the slow way has the ball there; if it has, the detector can find that ball, only not in that tile.
+- *The reverse:* marks where the fast way has a find on the ball and the slow way has none.
+- *Episodes:* marks at most 2 s apart in a chain are one. An episode counts at every stage at which one of its marks is lost, so the stages can add up to more than the episodes that lose something.
+- *Per game,* near and far apart. Lakefront's product run saved no tiles: there the tiles are those of the live research run of the same way with the same weights, and the product's finds outside them at the marks are counted and said.
+- *What it can say:* on which stage the marks lie that the unseen game loses beyond the others. A stage's share is of marks a person chose, not of time.
+
 ## 2026-12-27 — Result: the frozen product on the unseen game, Lakefront Sullivan 06.06, misses five of its six lines
 
 Counted once, by rule 8d8458f8, which was committed while the game's folder was empty. Run: product 7120a0eb, `b-hare2s-prev`, RTX 4070 laptop, 97,040 frames, 12,130 looks. **Every path was chosen on the MacBook** with the product's chooser at 7120a0eb; counts at 7c775d64.
