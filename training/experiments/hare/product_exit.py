@@ -58,6 +58,9 @@ def main(argv=None):
     commit = subprocess.check_output([*git, "rev-parse", "HEAD"], text=True).strip()
     if subprocess.check_output([*git, "status", "--porcelain"], text=True).strip():
         raise SystemExit("refused: the product checkout is not clean")
+    # before the product's path: it has a training folder of its own
+    from training.experiments.hare.product_step import one_video  # noqa: PLC0415
+
     sys.path.insert(0, str(a.product))
     sys.dont_write_bytecode = True
     from video_grouper.inference.runtime_select import (
@@ -68,7 +71,6 @@ def main(argv=None):
     import cv2  # noqa: PLC0415
     import numpy as np  # noqa: PLC0415
 
-    from training.experiments.hare.product_step import one_video  # noqa: PLC0415
     from video_grouper.inference import hare_pointer  # noqa: PLC0415
     from video_grouper.inference.model_runtime import open_model  # noqa: PLC0415
     from video_grouper.pipeline.steps import ball_detect  # noqa: PLC0415
