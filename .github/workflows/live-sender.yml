@@ -1,0 +1,50 @@
+name: Live sender
+
+# Checks and builds the experimental Android app in mobile/live-sender. It is not part of a
+# Soccer-Cam release: nothing here is published. What needs a phone or a camera is checked by
+# hand, see mobile/live-sender/README.md.
+
+on:
+  push:
+    branches: [main]
+    paths: ["mobile/live-sender/**", ".github/workflows/live-sender.yml"]
+  pull_request:
+    branches: [main]
+    paths: ["mobile/live-sender/**", ".github/workflows/live-sender.yml"]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: live-sender-${{ github.event.pull_request.number || github.sha }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    name: live sender (checks + app build)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Set up Java 17
+        uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Install ffmpeg
+        run: sudo apt-get update -q && sudo apt-get install -y -q ffmpeg
+
+      - name: Checks that need no phone
+        run: ./mobile/live-sender/test.sh
+
+      - name: Install the Android build tools
+        run: |
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-35" "build-tools;35.0.0" > /dev/null || true
+          test -f "$ANDROID_HOME/platforms/android-35/android.jar"
+          test -x "$ANDROID_HOME/build-tools/35.0.0/aapt2"
+
+      - name: Build the test app
+        # The smaller clip: the full-size one only matters on a phone.
+        run: CLIP=4096x1152 ./mobile/live-sender/build.sh

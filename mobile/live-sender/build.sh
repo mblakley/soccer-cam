@@ -27,5 +27,11 @@ javac -nowarn -source 17 -target 17 -XDstringConcat=inline -cp "$jar" -d build/c
 "$tools/d8$bat" --min-api 26 --lib "$jar" --output build/dex $(find build/classes -name '*.class')
 (cd build/dex && jar uf ../base.apk classes.dex)
 "$tools/zipalign" -f 4 build/base.apk build/live-sender-debug.apk
-"$tools/apksigner$bat" sign --ks "$HOME/.android/debug.keystore" --ks-pass pass:android build/live-sender-debug.apk
+key="$HOME/.android/debug.keystore"
+if [ ! -f "$key" ]; then
+  mkdir -p "$HOME/.android"
+  keytool -genkeypair -keystore "$key" -storepass android -keypass android -alias androiddebugkey -dname "CN=Android Debug" \
+    -keyalg RSA -keysize 2048 -validity 10000
+fi
+"$tools/apksigner$bat" sign --ks "$key" --ks-pass pass:android build/live-sender-debug.apk
 echo "built build/live-sender-debug.apk"

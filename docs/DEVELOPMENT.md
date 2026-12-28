@@ -46,6 +46,9 @@ The unit suite has to pass on Windows (the service and tray ship there) and on
 Linux (the Docker image). A failure on one OS does not cancel the other. Run the
 hardware and live-server tests separately.
 
+`live-sender.yml` checks and builds the experimental Android app in `mobile/live-sender`, only when
+something in it changes.
+
 `build-windows-service.yml` builds the installer from
 `video_grouper/installer/SoccerCam.spec` on every PR and push to `main`. Right
 after the PyInstaller step, the job **smoke-tests the built service**: it
