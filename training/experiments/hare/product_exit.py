@@ -3,6 +3,7 @@
 ``--saved`` is a folder ``product_step.py`` wrote for the same game: its players and Hare finds stand for the first
 reading, so only the second is run, by ``--product``'s own decoder and detector. The saved finds are the 12 best of
 each look; they are scored again and each look's tiles compared with the tiles the saved run read (``tiles.json``).
+A run without that file is checked by its finds alone: ``other_finds_nothing_added``.
 
 Usage: python product_exit.py --product CHECKOUT --saved DIR --game-dir DIR --b-model B.onnx --person-model P.onnx
            --hare DIR --stage DIR --out DIR
@@ -79,7 +80,8 @@ def main(argv=None):
         raise SystemExit(f"refused: the product came from {ball_detect.__file__}")
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(message)s", stream=sys.stdout)  # fmt: skip
     saved = json.loads((a.saved / "candidates.json").read_bytes())
-    read = json.loads((a.saved / "tiles.json").read_bytes())
+    told_tiles = a.saved / "tiles.json"
+    read = json.loads(told_tiles.read_bytes()) if told_tiles.exists() else None
     way = saved["hare"]["way"]
     if way != "b-hare2s-prev":
         raise SystemExit(f"refused: the saved run is {way}")
@@ -103,7 +105,8 @@ def main(argv=None):
     finds = {int(t): rows for t, rows in saved["hare_finds_frames"].items()}
     old = {int(t): rows for t, rows in saved["frames"].items()}
     looks = sorted(finds)
-    if [str(t) for t in looks] != read["looks"]:
+    names = [str(t) for t in looks]
+    if read and names != read["looks"]:
         raise SystemExit("refused: the saved tiles are of other looks")
     calls: dict[str, list] = {}
     told: dict = {}
@@ -121,6 +124,9 @@ def main(argv=None):
 
         pointed, differ, before = {}, 0, []
         for n, t in enumerate(looks):
+            if not read:
+                pointed[t] = {tuple(o) for o in hare_pointer.tiles_of_look(origins, scored[t], [], k)}  # fmt: skip
+                continue
             was = {tuple(o) for o in read["calls"][str(n)]}
             mine = hare_pointer.tiles_of_look(origins, scored[t], before, k)
             points = hare_pointer.tiles_of_look(origins, scored[t], [], k)
@@ -130,7 +136,7 @@ def main(argv=None):
                 drop = tile_of(*prev[0][:2]) if prev and prev[0][2] >= FLOOR else None
                 points = [o for o in was if o != drop]
             pointed[t], before = {tuple(o) for o in points}, old[t]
-        rows_of, previous, count = {}, [], {"asked": 0, "added": 0, "same_tiles_other_finds": 0, "tiles": 0}  # fmt: skip
+        rows_of, previous, count = {}, [], {"asked": 0, "added": 0, "same_tiles_other_finds": 0, "other_finds_nothing_added": 0, "tiles": 0}  # fmt: skip
         keep = ExitTile(near, tile_of, fps)
         decoded = 0
 
@@ -147,9 +153,10 @@ def main(argv=None):
                 if prev and prev[0][2] >= FLOOR:
                     want_tiles.add(tile_of(*prev[0][:2]))
                 extra = keep.before(i)
+                added = extra is not None and extra not in want_tiles
                 if extra is not None:
                     count["asked"] += 1
-                    count["added"] += extra not in want_tiles
+                    count["added"] += added
                     want_tiles.add(extra)
                 tiles = [o for o in origins if tuple(o) in want_tiles]
                 calls[str(n)] = [[int(x), int(y)] for x, y in tiles]
@@ -157,11 +164,15 @@ def main(argv=None):
                 keep.after(i, previous)
                 rows_of[i] = hare_pointer.best(previous, hare_pointer.TOP)
                 count["tiles"] += len(tiles)
-                if {tuple(o) for o in read["calls"][str(n)]} == want_tiles and [list(map(float, r)) for r in rows_of[i]] != old[i]:  # fmt: skip
+                # the saved rows may hold x, y, score only
+                mine = [list(map(float, r))[: len(old[i][0]) if old[i] else 4] for r in rows_of[i]]  # fmt: skip
+                other = mine != old[i]
+                count["other_finds_nothing_added"] += other and not added
+                if other and read and {tuple(o) for o in read["calls"][str(n)]} == want_tiles:  # fmt: skip
                     count["same_tiles_other_finds"] += 1
         if len(rows_of) != len(looks) or decoded != saved["n_frames"]:
             raise ValueError(f"{len(rows_of)} looks and {decoded} frames, not the saved run's")  # fmt: skip
-        told.update(count, scoring_differed=differ, looks=len(looks))
+        told.update(count, scoring_differed=differ if read else None, looks=len(looks))
         return {"frames": rows_of, "people": {int(t): boxes for t, boxes in saved["people"].items()},
                 "tiles_a_look": count["tiles"] / len(looks), "decoded": decoded, "scored_s": time.monotonic(),
                 "hare_finds": finds}  # fmt: skip
@@ -171,7 +182,7 @@ def main(argv=None):
     session = open_model(a.b_model, True)
     began = time.time()
     ball_detect._run_hare_pointer(str(video), str(a.out / "candidates.json"), session, polygon, cfg, None, True, lambda _: None, None)  # fmt: skip
-    (a.out / "tiles.json").write_text(json.dumps({"calls": calls, "looks": read["looks"]}))  # fmt: skip
+    (a.out / "tiles.json").write_text(json.dumps({"calls": calls, "looks": names}))  # fmt: skip
     art = json.loads((a.out / "candidates.json").read_bytes())
     receipt = told | {"product": commit, "rule": "exit-tile", "saved": str(a.saved), "tiles_a_look": art["hare"]["tiles_a_look"],
                       "saved_tiles_a_look": saved["hare"]["tiles_a_look"], "seconds": round(time.time() - began, 1)}  # fmt: skip
