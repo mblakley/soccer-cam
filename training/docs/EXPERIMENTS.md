@@ -2,6 +2,31 @@
 
 Each experiment has: hypothesis, method, result, conclusion. Failures are as valuable as successes.
 
+## 2026-12-28 — Result: keeping the exit tile FAILS; it removes no loss over 8 s and adds two
+
+Rule 948fc7ef and 33e4fc8b, part A; both were committed before a count was read. A late way on judged games: development evidence only. Plain product 7120a0eb as frozen against the same product with the exit tile kept (runner ba712267); every path chosen by the product's chooser on the MacBook, counts 7c775d64. Before the count the script was run on the plain runs' own finds and gave no difference on Lakefront and Fairport 05.28.
+
+| | Lakefront 06.07 | Fairport 05.28 | Fairport 05.30, apart, no part in the verdict |
+|---|---|---|---|
+| in the picture, plain / exit | 489 / 489 of 504 | 90 / 90 of 90 | 265 / 264 of 280 |
+| marks newly missed / newly in | 1 / 1 | 0 / 0 | 2 / 1 |
+| right, plain / exit | 457 / 454 | 83 / 83 | 222 / 229 |
+| within 3 widths, plain / exit | 371 / 369 | 74 / 74 | 193 / 192 |
+| counted losses over 8 s, plain / exit | 0 / 0 | **2 / 4** | 0 / 0 |
+| removed / added | 0 / 0 | **0 / 2** (6208, 9.6 s; 103544, 8.4 s) | 0 / 0 |
+| agreed losses of 5 s or more, plain / exit | 2 / 1 | **2 / 4** | 0 / 1 |
+| disputed over 8 s, plain / exit | 4 / 3 | 6 / 6 | 2 / 4 (63776, 9.7 s, only here and not read) |
+| tiles a look, plain / exit | 2.17 / 2.23 (+0.06) | 2.22 / 2.35 (+0.13) | 2.08 / 2.24 (+0.16) |
+| looks the rule asked for the tile / added it | 985 / 619 of 11,970 | 2,620 / 1,628 of 14,203 | 2,345 / 1,505 of 10,345 |
+| looks with other finds than the plain run | 1,010 | 1,665 | 10,196 |
+
+**Verdict: fails.** No loss over 8 s is removed on either game, two are added on Fairport 05.28, and that game has more agreed losses of 5 s or more. The marks and the tiles a look keep their limits.
+
+1. Lakefront had no counted loss over 8 s to remove. The gain could only come from Fairport 05.28, and both of its losses (80024, 8.8 s; 101328, 10.0 s by the reader) stay as they were.
+2. The marks do not see the harm: on 05.28 all 90 stay in the picture. Only the loss count does.
+3. Fairport 05.30 stands apart: the run had other finds on the same tiles at 8,520 looks. The build and the graphics card both differ from the plain run's, and which of them matters is not known. Its numbers say nothing about the exit tile alone.
+4. On Lakefront one agreed loss (58744, 6.4 s) and one disputed time (58280, 10.8 s) go away. Neither counts for the rule.
+
 ## 2026-12-28 — Planned: how the exit-tile runs and the closer reading of the unseen game are counted
 
 Written before a count of the exit-tile runs or a row of the closer reading was seen.
