@@ -10710,3 +10710,22 @@ and `anchors_from_measurement` raises unconditionally; the UI has no adopt contr
 necessary but insufficient - a fix must discriminate a **ghost** from a **step**, which is new work
 with its own acceptance bar. Shards: `F:/archive/duo3_stitch/harvest/report_shards_dense/` (78
 `.npz`). Full write-up: `reolink-duo3-tweaks/docs/STITCH_CALIBRATION.md` section 15.5.
+
+## EXP-HARE-EXIT-TILE: the exit tile is kept (rule fixed 2026-12-27, before any run)
+
+A LATE way; all three judged games are development evidence for it.
+
+**Rule.** The Hare way `b-hare2s-prev` as frozen, plus one thing. If the detector's last find of 0.2 or more lay
+within 150 px of the field outline (inside or outside), and the following look had no detector find of 0.2 or more
+in the tiles read, that find's grid tile goes on being read at every look beside the others, until the detector has
+a find of 0.2 or more in any tile it reads, or 60 s have passed since the last find. Nothing else changes.
+
+**Runs.** The three judged games, whole, shipped scorer (a8367f79...). The saved first reading of today's product
+runs is used (tiled players, the Hare's finds); only the second reading is run. The saved file keeps each look's 12
+best Hare finds, so the second scoring is done again on those and checked look by look against the tiles the saved
+run read; the looks that differ are counted and reported, as are looks where the same tiles gave other finds.
+Reported per game: tiles a look, looks the rule asked for the tile, looks it added a tile.
+
+**Count (against the plain product on the same game).** At least one counted loss over 8 s removed on some game and
+none added; per game no more than 2 marks newly missed and no fewer in the picture net; no more agreed times of 5 s
+or more; tiles a look no more than 0.2 higher on any game.
