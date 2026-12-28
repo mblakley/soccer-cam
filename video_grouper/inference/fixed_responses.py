@@ -62,7 +62,8 @@ def fixed_response_rows(
         band = x_band(center[0], reach)
         return band[np.linalg.norm(points[band] - center, axis=1) < reach]
 
-    for key in cell_keys[np.argsort(-cell_frames)]:
+    # stable: equal cells are taken in their own order on every machine
+    for key in cell_keys[np.argsort(-cell_frames, kind="stable")]:
         first = np.searchsorted(sorted_keys, key)
         stop = np.searchsorted(sorted_keys, key, side="right")
         seed = points[by_cell[first:stop]]

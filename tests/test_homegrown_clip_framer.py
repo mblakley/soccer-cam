@@ -215,3 +215,71 @@ def test_which_far_balls_are_doubted_reaches_the_ball_path(
         art, str(field), tmp_path / "trajectory.json", ClipFramerSettings(**settings)
     )
     assert asked["track"].play_only_beside is only_beside
+
+
+@pytest.mark.parametrize(
+    ("settings", "asked_for"),
+    [({}, None), ({"select_framer_hold_exits": True}, True)],
+)
+def test_holding_where_the_ball_left_is_asked_only_when_set(
+    tmp_path, monkeypatch, settings, asked_for
+):
+    art = {"src_w": 7680, "src_h": 2160, "fps": 20.0, "n_frames": 9}
+    art["observation_profile"] = "production"
+    art["hare"] = {"way": "b-hare2s-prev"}
+    art["frames"] = {str(i): [[1822, 438, 0.329, 8]] for i in (0, 4, 8)}
+    art["people"] = {str(i): [[90, 110, 110, 220]] for i in (0, 4, 8)}
+    field = tmp_path / "field_polygon.json"
+    field.write_text(json.dumps({"polygon": [[100, 150]] * 10}), encoding="utf-8")
+    asked = {}
+
+    def plan(obs, near, start, end, **kwargs):
+        asked.update(kwargs)
+        track = {"frames": [0, 4], "ball_xy": [[1822, 438], [1780, 451]]}
+        return [[2769.0, 754.0, 40.0]] * (end - start), {"fps": 20}, track
+
+    monkeypatch.setattr(experiment_framer, "plan_clip", plan)
+    solve_clip_framer(
+        art, str(field), tmp_path / "trajectory.json", ClipFramerSettings(**settings)
+    )
+    assert asked.get("hold_exits") is asked_for
+
+
+def test_holding_moves_the_camera_and_leaves_the_balls_track_alone(tmp_path):
+    outline = [
+        [185, 1199], [2534, 1378], [3726, 1360], [5362, 1319], [7452, 1235],
+        [5805, 454], [4427, 245], [3714, 203], [3253, 227], [2318, 322],
+    ]  # fmt: skip
+    field = tmp_path / "field_polygon.json"
+    field.write_text(json.dumps({"polygon": outline}), encoding="utf-8")
+    # a ball runs to the near left corner, is out of sight for 8 s, and runs back
+    places = {t: 1900 - 8 * t for t in range(0, 201, 8)}
+    places |= {t: 300 + 8 * (t - 360) for t in range(360, 561, 8)}
+    art = {"src_w": 7680, "src_h": 2160, "fps": 20.0, "n_frames": 561}
+    art["observation_profile"] = "production"
+    art["hare"] = {"way": "b-hare2s-prev"}
+    art["frames"] = {
+        str(t): [[places[t], 1200, 0.9, 20]] if t in places else []
+        for t in range(0, 561, 8)
+    }
+    art["people"] = {
+        t: [[3800, 700, 3840, 800], [4000, 700, 4040, 800]] for t in art["frames"]
+    }
+    out = {}
+    for hold in (False, True):
+        folder = tmp_path / str(hold)
+        folder.mkdir()
+        path = solve_clip_framer(
+            art,
+            str(field),
+            folder / "trajectory.json",
+            ClipFramerSettings(select_framer_hold_exits=hold),
+        )
+        out[hold] = (
+            (folder / "clip-framer-track.json").read_bytes(),
+            (folder / "trajectory.json").read_bytes(),
+            json.loads(path.read_bytes())["frames"],
+        )
+    assert out[False][0] == out[True][0]
+    assert out[False][1] == out[True][1]
+    assert out[False][2] != out[True][2]

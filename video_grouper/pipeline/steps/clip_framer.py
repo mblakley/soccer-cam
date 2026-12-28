@@ -54,6 +54,11 @@ class ClipFramerSettings(BaseModel):
     # A ball far from all players is doubted: "anywhere", or only when it is "beside_the_field". The second keeps
     # long and cleared balls that the first gives up.
     select_framer_doubt_far_balls: Literal["anywhere", "beside_the_field"] = "anywhere"
+    # For the Hare pointer only: a weak find the track comes to afresh, or one outside the field without a strong
+    # score, is taken up only if it is confirmed; until then the last place is kept.
+    select_framer_confirm_finds: bool = False
+    # Where the chosen track leaves the field and is found again at the same place, the camera stays there.
+    select_framer_hold_exits: bool = False
 
 
 def view_for_recording(view: str, width: int) -> dict:
@@ -205,6 +210,46 @@ def _read_context(art: dict, field: dict, settings: ClipFramerSettings, obs: dic
     return cached | {"frames": frames, "times": times}, context["near"], digest
 
 
+# A hole of the track no longer than this is bridged by a straight line between its finds.
+FILL_BRIDGE_S = 1.0
+
+
+def _bridged(track: dict, finds: dict, offset: int, length: int, fps: float):
+    """``(length, 2)``: the places of ``track`` that are on a find, and the straight lines over short holes."""
+    seen = []
+    for frame, xy in zip(track["frames"], track["ball_xy"], strict=True):
+        if xy is None:
+            continue
+        rows = finds[str(int(frame) - offset)]
+        # the framer moves a find a little when it smooths; a bridged look has none near it
+        if any(np.hypot(r[0] - xy[0], r[1] - xy[1]) <= 30 for r in rows):
+            seen.append((int(frame), np.asarray(xy, float)))
+    path = np.full((length, 2), np.nan)
+    limit = round(FILL_BRIDGE_S * fps)
+    for i, (t, xy) in enumerate(seen):
+        path[t] = xy
+        if i and t - seen[i - 1][0] <= limit:
+            s, before = seen[i - 1]
+            share = np.linspace(0, 1, t - s + 1)[:, None]
+            path[s : t + 1] = (1 - share) * before + share * xy
+    return path
+
+
+def empty_places(
+    track: dict, finds: dict, other: dict, other_finds: dict, offset: int, fps: float
+) -> dict[int, tuple[float, float]]:
+    """Where the ``other`` track is at the looks at which ``track`` has no place."""
+    looks = [int(frame) for frame in track["frames"]]
+    length = max(looks) + 1
+    mine = _bridged(track, finds, offset, length, fps)
+    theirs = _bridged(other, other_finds, offset, length, fps)
+    return {
+        t: (float(theirs[t][0]), float(theirs[t][1]))
+        for t in looks
+        if np.isnan(mine[t][0]) and not np.isnan(theirs[t][0])
+    }
+
+
 def solve_clip_framer(
     art: dict, field_path: str, trajectory_path: Path, settings: ClipFramerSettings
 ) -> Path:
@@ -222,9 +267,14 @@ def solve_clip_framer(
     view = WIDER_VIEW
     if not reference:  # that profile repeats an older result exactly
         view = view_for_recording(settings.select_framer_view, obs["width"])
-    only_beside = (
-        not reference and settings.select_framer_doubt_far_balls == "beside_the_field"
-    )
+    doubt = settings.select_framer_doubt_far_balls
+    # The Hare pointer's finds were counted with the second form; it holds for them unless another is asked for.
+    if (
+        "hare" in art
+        and "select_framer_doubt_far_balls" not in settings.model_fields_set
+    ):
+        doubt = "beside_the_field"
+    only_beside = not reference and doubt == "beside_the_field"
     track_cfg, path_cfg = config_from_overrides(
         {
             "track": {
@@ -253,19 +303,42 @@ def solve_clip_framer(
         }
     )
     offset = settings.select_framer_global_offset
-    commands, diagnostics, track = plan_clip(
-        obs,
-        near,
-        start + offset,
-        end + offset,
-        hybrid=bool(near),
-        track_cfg=track_cfg,
-        path_cfg=path_cfg,
-        field_size=field_size_for_clip(field, settings.select_framer_field_format),
-        near_canvas=NearCanvas.from_artifact(art, (obs["width"], obs["height"])),
-        recover_camera_track=not reference,
-        reference_projection=reference,
-    )
+    options = {
+        "hybrid": bool(near),
+        "track_cfg": track_cfg,
+        "path_cfg": path_cfg,
+        "field_size": field_size_for_clip(field, settings.select_framer_field_format),
+        "near_canvas": NearCanvas.from_artifact(art, (obs["width"], obs["height"])),
+        "recover_camera_track": not reference,
+        "reference_projection": reference,
+    }
+
+    if settings.select_framer_hold_exits and "hare" in art:
+        options["hold_exits"] = True
+
+    if settings.select_framer_confirm_finds and "hare" in art:
+        if "hare_finds_frames" not in art:
+            raise ValueError(
+                "clip framer: confirming finds needs the Hare's own finds in the candidates"
+            )
+        options["confirm"] = {
+            int(frame) + offset: rows
+            for frame, rows in art["hare_finds_frames"].items()
+        }
+
+    def plan(seen: dict, **more):
+        return plan_clip(seen, near, start + offset, end + offset, **options, **more)
+
+    commands, diagnostics, track = plan(obs)
+    # The Hare pointer's "-fill" way: where the chosen track has no place, the track chosen from the small
+    # model's own finds stands in, and the camera is planned from both.
+    if alone := art.get("hare_alone_frames"):
+        alone_obs = _observations(art | {"frames": alone}, field, settings)[0]
+        other = plan(alone_obs)[2]
+        places = empty_places(track, art["frames"], other, alone, offset, fps)
+        if places:
+            commands, diagnostics, track = plan(obs, put_in=places)
+        diagnostics["filled_looks"] = len(places)
     if len(commands) != end - start:
         raise ValueError(
             "clip framer: solver did not cover the requested camera window"
