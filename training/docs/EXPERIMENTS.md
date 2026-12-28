@@ -2,6 +2,10 @@
 
 Each experiment has: hypothesis, method, result, conclusion. Failures are as valuable as successes.
 
+## 2026-12-28 — Stopped: the closer reading of the unseen game; "at most 4 losses" stays not proven
+
+Rule 33e4fc8b, part B. The reading stopped in its first place, because the machine with the recordings could not be reached, and was then dropped. Of the 18 open times only seven frames of the first (5280 to 5360) were read again; the first pass had positions at all seven, within 2 px. Nothing was judged anew: the plain product has 4 confirmed losses of 5 s or more, at most 22, and the line stays **not proven**. The order and the frames of the 18 times stand in the rule, should the reading be taken up again.
+
 ## 2026-12-28 — Result: keeping the exit tile FAILS; it removes no loss over 8 s and adds two
 
 Rule 948fc7ef and 33e4fc8b, part A; both were committed before a count was read. A late way on judged games: development evidence only. Plain product 7120a0eb as frozen against the same product with the exit tile kept (runner ba712267); every path chosen by the product's chooser on the MacBook, counts 7c775d64. Before the count the script was run on the plain runs' own finds and gave no difference on Lakefront and Fairport 05.28.
