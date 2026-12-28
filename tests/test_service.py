@@ -43,6 +43,9 @@ for _name, _module in _real.items():
         sys.modules[_name] = _module
 
 
+CONFIG = Path("config.ini")
+
+
 class TestSoccerCamService:
     def test_initialization(self):
         """Test basic initialization of the service."""
@@ -155,14 +158,14 @@ class TestMissingStorageDrive:
         mock_win32event.WaitForSingleObject.return_value = mock_win32event.WAIT_TIMEOUT
         logger = MagicMock()
         service = SoccerCamService(args=())
-        assert service._wait_for_storage(Path("S:/Soccer-Cam"), logger) == Path(
+        assert service._wait_for_storage(Path("S:/Soccer-Cam"), logger, CONFIG) == Path(
             "S:/Soccer-Cam"
         )
         assert not answers
         logger.error.assert_called_once()  # not once per look
 
     def test_a_folder_chosen_meanwhile_is_used(self, monkeypatch):
-        """The tray saves it in the settings while the service waits."""
+        """The waiting page saves it in the settings meanwhile."""
         from video_grouper.utils import service_access
 
         monkeypatch.setattr(
@@ -174,7 +177,7 @@ class TestMissingStorageDrive:
         answers = [None, Path("D:/Games")]  # None: the settings are being written
         service = SoccerCamService(args=())
         used = service._wait_for_storage(
-            Path("S:/x"), MagicMock(), None, lambda: answers.pop(0)
+            Path("S:/x"), MagicMock(), CONFIG, None, lambda: answers.pop(0)
         )
         assert used == Path("D:/Games")
 
@@ -213,7 +216,9 @@ class TestMissingStorageDrive:
         monkeypatch.setattr(mock_win32event.WaitForSingleObject, "side_effect", wait)
         service = SoccerCamService(args=())
         web = TTTConfig(auth_server_port=port)
-        assert service._wait_for_storage(Path("S:/Soccer-Cam"), MagicMock(), web)
+        assert service._wait_for_storage(
+            Path("S:/Soccer-Cam"), MagicMock(), CONFIG, web
+        )
         ((code, page),) = seen
         assert code == 503 and "S:" in page
         with socket.socket() as again:
@@ -233,7 +238,7 @@ class TestMissingStorageDrive:
         )
         mock_win32event.WaitForSingleObject.return_value = mock_win32event.WAIT_TIMEOUT
         service = SoccerCamService(args=())
-        assert service._wait_for_storage(Path("S:/x"), MagicMock(), TTTConfig())
+        assert service._wait_for_storage(Path("S:/x"), MagicMock(), CONFIG, TTTConfig())
 
 
 class TestUpdaterService:

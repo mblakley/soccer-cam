@@ -10,7 +10,8 @@ Two Google consents, both started by a button (never automatically):
    provisioning run (:mod:`video_grouper.utils.youtube_quota_project`) and
    never written anywhere.
 
-``/auth/youtube/quota`` shows progress and polls ``/auth/youtube/quota/status``.
+``/auth/youtube/quota`` shows progress, polls ``/auth/youtube/quota/status`` and
+moves on by itself once the project is ready and the account has a channel.
 The result is ``<storage>/youtube/quota_project.json``; uploads refuse to run
 with a publisher token until it exists (fail closed).
 
@@ -79,12 +80,18 @@ def _callback_uri(request: Request, path: str) -> str:
     return f"{proto}://{host}{path}"
 
 
-def _error(message: str, status: int = 400) -> HTMLResponse:
+def _error(
+    message: str,
+    status: int = 400,
+    retry: str | None = None,
+    title: str = "Couldn't connect YouTube",
+) -> HTMLResponse:
+    again = f'<a class="btn" href="{retry}">Try again</a> ' if retry else ""
     return HTMLResponse(
         _chrome.notice_page(
             "YouTube",
-            "Couldn't connect YouTube",
-            f"<p>{message}</p><p><a href='/'>Back to status</a></p>",
+            title,
+            f"<p>{message}</p><p>{again}<a href='/'>Back to status</a></p>",
             tone="bad",
         ),
         status_code=status,
@@ -152,10 +159,39 @@ def _account_email(creds) -> str | None:
 
 _YOUTUBE_SCOPE = "https://www.googleapis.com/auth/youtube"
 
-_CLOUD_SCOPES = (
-    "https://www.googleapis.com/auth/cloudplatformprojects",
-    "https://www.googleapis.com/auth/service.management",
-)
+# The Cloud permissions, with the words Google shows next to each box.
+_CLOUD_SCOPES = {
+    "https://www.googleapis.com/auth/cloudplatformprojects": (
+        "Manage your Cloud Platform projects"
+    ),
+    "https://www.googleapis.com/auth/service.management": (
+        "Manage your Google API service configuration"
+    ),
+}
+
+
+def _fetch_token(flow, code: str) -> None:
+    """Exchange the code, also when a permission was left unchecked.
+
+    oauthlib raises when Google grants other scopes than were asked for. The
+    callbacks look at what was granted and say what is missing.
+    """
+    try:
+        flow.fetch_token(code=code)
+    except Warning as exc:
+        token = getattr(exc, "token", None)
+        if token is None:
+            raise
+        flow.oauth2session.token = token
+
+
+def _refused(error: str, retry: str | None) -> HTMLResponse:
+    """Google came back without a code: "Cancel", or an error of its own."""
+    if error == "access_denied":
+        return _error(
+            "Soccer-Cam didn't get access, so setup isn't finished.", retry=retry
+        )
+    return _error(f"Google reported: {html.escape(error)}", retry=retry)
 
 
 def _granted_scopes(flow) -> set[str]:
@@ -196,9 +232,15 @@ AGREE_HTML = (
     'rel="noopener">Team Tech Tools Privacy Policy</a>.</p>'
 )
 
+# Google shows every permission as a box, and leaves it empty.
+CHECK_BOXES_HTML = (
+    "<p>On Google&rsquo;s page, check every permission box before you click "
+    "<strong>Continue</strong>.</p>"
+)
+
 LAST_STEP_HTML = (
-    "<p>One last step: your own free upload allowance. Uploads wait until this is "
-    "done.</p>"
+    "<p>One last step: set up your free upload allowance. Uploads won&rsquo;t "
+    "start until this is done.</p>"
 )
 FREE_PROJECT_HTML = (
     '<p class="muted">Uploads use your free Google project <code>{}</code>.</p>'
@@ -222,6 +264,10 @@ _STATUS_JS = """(function() {
           done.hidden = false;
           retry.hidden = ready;
           box.className = ready ? 'ok' : 'warn';
+          // Without a channel the message says what is still to do, so it stays.
+          if (ready && s.has_channel !== false) {
+            window.location.replace(document.getElementById('quota-next').href);
+          }
           return;
         }
         setTimeout(tick, 2000);
@@ -263,9 +309,8 @@ def build_router(storage_path: str) -> APIRouter:
 
     def _unavailable() -> HTMLResponse:
         return _error(
-            "This build doesn't include the Team Tech Tools YouTube client. "
-            'Use the <a href="/setup/youtube">bring-your-own Google Cloud '
-            "client</a> instead.",
+            "This build doesn't include Soccer-Cam's built-in Google sign-in. "
+            'Use <a href="/setup/youtube">your own Google Cloud client</a> instead.',
             status=404,
         )
 
@@ -299,15 +344,18 @@ def build_router(storage_path: str) -> APIRouter:
         code: str | None = None, state: str | None = None, error: str | None = None
     ) -> Response:
         entry = _states.pop(state or "", None)
+        retry = (
+            f"/auth/youtube/connect?return_to={entry['return_to']}" if entry else None
+        )
         if error:
-            return _error(f"Google reported: {html.escape(error)}")
+            return _refused(error, retry)
         if not entry or entry["kind"] != "connect" or not code:
             return _error(
                 "This sign-in attempt expired. Start again from the dashboard."
             )
         flow = _yu.make_publisher_flow(entry["callback"], PUBLISHER_SCOPES)
         try:
-            flow.fetch_token(code=code)
+            _fetch_token(flow, code)
         except Exception as exc:  # noqa: BLE001
             logger.error("YOUTUBE_CONNECT: token exchange failed: %s", exc)
             return _error(f"Token exchange failed: {html.escape(str(exc))}")
@@ -315,11 +363,9 @@ def build_router(storage_path: str) -> APIRouter:
         granted = _granted_scopes(flow)
         if _YOUTUBE_SCOPE not in granted:
             return _error(
-                "Google didn't grant the YouTube permission Soccer-Cam needs "
-                "to upload. On Google's screen, tick <strong>every</strong> box "
-                "(or <em>Select all</em>). "
-                f"<a href='/auth/youtube/connect?return_to={entry['return_to']}'>"
-                "Try again</a>"
+                "Soccer-Cam can't upload yet. Try again and check <strong>Manage "
+                "your YouTube account</strong> on Google's page.",
+                retry=retry,
             )
         email = _id_token_email(creds)
         yt_dir = entry["storage"] / "youtube"
@@ -395,13 +441,18 @@ def build_router(storage_path: str) -> APIRouter:
         from google.auth.transport.requests import AuthorizedSession
 
         entry = _states.pop(state or "", None)
+        retry = (
+            f"/auth/youtube/quota/start?return_to={entry['return_to']}"
+            if entry
+            else None
+        )
         if error:
-            return _error(f"Google reported: {html.escape(error)}")
+            return _refused(error, retry)
         if not entry or entry["kind"] != "quota" or not code:
             return _error("This attempt expired. Start again from the dashboard.")
         flow = _yu.make_publisher_flow(entry["callback"], SETUP_SCOPES)
         try:
-            flow.fetch_token(code=code)
+            _fetch_token(flow, code)
         except Exception as exc:  # noqa: BLE001
             logger.error("YOUTUBE_QUOTA: token exchange failed: %s", exc)
             return _error(f"Token exchange failed: {html.escape(str(exc))}")
@@ -412,13 +463,13 @@ def build_router(storage_path: str) -> APIRouter:
         granted = _granted_scopes(flow)
         missing = [s for s in _CLOUD_SCOPES if s not in granted]
         if missing:
+            boxes = " and ".join(
+                f"<strong>{_CLOUD_SCOPES[s]}</strong>" for s in missing
+            )
             return _error(
-                "Google didn't grant both permissions soccer-cam needs. On "
-                "Google's screen, tick <strong>both</strong> boxes (or "
-                '<em>Select all</em>): "Manage your Cloud Platform projects" '
-                'and "Manage your Google API service configuration". '
-                f"<a href='/auth/youtube/quota/start?return_to={entry['return_to']}'>"
-                "Try again</a>"
+                f"Try again and check {boxes} on Google's page.",
+                retry=retry,
+                title="Your upload allowance isn't set up yet",
             )
         email = _id_token_email(setup_creds)
         if not email or email != entry["email"]:
@@ -469,6 +520,7 @@ def build_router(storage_path: str) -> APIRouter:
                     "phase": "ready",
                     "done": True,
                     "project_id": conn["quota_project"],
+                    "has_channel": not conn["no_channel"],
                     "message": f"Using project {conn['quota_project']}.",
                 }
             )
@@ -481,7 +533,7 @@ def build_router(storage_path: str) -> APIRouter:
         prov = _job["provisioner"]
         if not conn["connected"]:
             body = (
-                f"<p>Connect a YouTube account first.</p>{AGREE_HTML}"
+                f"<p>Connect a YouTube account first.</p>{AGREE_HTML}{CHECK_BOXES_HTML}"
                 f'<p><a class="btn" href="/auth/youtube/connect?return_to={back}">'
                 "Connect YouTube</a></p>"
             )
@@ -489,12 +541,15 @@ def build_router(storage_path: str) -> APIRouter:
         elif prov is not None and (
             not prov.status["done"] or not conn["quota_project"]
         ):
+            # The wizard has nothing left to ask on its YouTube step then.
+            onward = f"{back}?ready=1" if back == "/setup/youtube" else back
             body = (
                 '<p id="quota-status" class="muted" role="status">Starting&hellip;</p>'
                 '<p id="quota-terms" hidden>'
                 f'<a class="btn" href="{TERMS_URL}" target="_blank" rel="noopener">'
                 "Open Google Cloud to accept the Terms</a></p>"
-                f'<p id="quota-done" hidden><a class="btn" href="{back}">Continue</a>'
+                f'<p id="quota-done" hidden><a class="btn" id="quota-next" href="{onward}">'
+                "Continue</a>"
                 ' <span id="quota-retry" hidden><a class="btn btn-ghost" '
                 f'href="/auth/youtube/quota/start?return_to={back}">'
                 "Try again</a></span></p>"
@@ -512,13 +567,13 @@ def build_router(storage_path: str) -> APIRouter:
         else:
             body = (
                 f"{LAST_STEP_HTML}"
-                "<p>Soccer-Cam makes a free Google project in <em>your</em> account "
-                "for it.</p>"
+                "<p>Soccer-Cam creates a free Google project in <em>your</em> account "
+                "for this.</p>"
                 "<p class='muted'>Google will ask once to let soccer-cam manage "
                 "your Cloud projects. Soccer-cam uses that only for this step and "
                 "never saves it; you can remove it any time under Third-party "
                 "access in your Google Account. A brand-new account may also be "
-                "asked to accept Google Cloud's Terms of Service.</p>"
+                f"asked to accept Google Cloud's Terms of Service.</p>{CHECK_BOXES_HTML}"
                 f'<p><a class="btn" href="/auth/youtube/quota/start?return_to={back}">'
                 "Set up my allowance</a> "
                 f'<a class="btn btn-ghost" href="{back}">Not now</a></p>'

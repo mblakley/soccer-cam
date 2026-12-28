@@ -15,6 +15,7 @@ import av
 import numpy as np
 import pytest
 
+from tests import intel_stand_in
 from training.cli import clip_render_motion
 from video_grouper.pipeline.steps.motion_analysis import (
     MotionAnalysisConfig,
@@ -192,6 +193,26 @@ def test_parallel_analysis_matches_serial_track(tmp_path):
     assert parallel.model_dump_json() == serial.model_dump_json()
 
 
+@pytest.mark.parametrize(
+    "chip",
+    [{}, {"fail_at": 7}, {"fail_open": True}, {"change": 1}],
+    ids=["works", "fails-partway", "no-chip", "other-pixels"],
+)
+def test_intel_decoding_gives_the_cpu_track(tmp_path, monkeypatch, caplog, chip):
+    clip = tmp_path / "in.mp4"
+    pts = _clip(clip)
+    field = _field(tmp_path / "field.json")
+    request = MotionAnalysisConfig()
+    want = analyze_motion(clip, field, request, hardware_decode=False)
+    given = intel_stand_in.install(monkeypatch, **chip)
+    assert analyze_motion(clip, field, request) == want
+    # The first picture is decoded once more, to compare it with the CPU's.
+    passes = {"works": pts[:1] + pts, "fails-partway": pts[:1] + pts[:7]}
+    name = "works" if not chip else "fails-partway" if "fail_at" in chip else ""
+    assert given == passes.get(name, [] if "fail_open" in chip else pts[:1])
+    assert ("starting again on the CPU" in caplog.text) == ("fail_at" in chip)
+
+
 def test_a_steady_clip_needs_no_correction(tmp_path):
     clip = tmp_path / "in.mp4"
     _clip(clip, shake=[(0, 0)] * FRAMES)
@@ -284,6 +305,15 @@ def test_each_frame_must_match_the_measured_clock():
         track.sampling_for(1, 1, Fraction(1, 25))
     with pytest.raises(ValueError, match="extra decoded frames"):
         track.sampling_for(2, 2, tb)
+
+
+def test_source_coordinates_of_whole_maps_match_single_points():
+    y, x = np.mgrid[0:90, 0:160].astype(np.float32)
+    affine = ((1.002, -0.003, 4.25), (0.003, 1.002, -7.5))
+    got = source_coordinates(x * 40, y * 20, (12, 8), affine)
+    want = source_coordinates(159.0 * 40, 89.0 * 20, (12, 8), affine)
+    assert [m.dtype for m in got] == [np.float32] * 2
+    assert np.allclose([m[-1, -1] for m in got], want, atol=2e-3)
 
 
 def test_source_coordinates_apply_inset_then_affine():

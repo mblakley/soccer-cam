@@ -17,12 +17,15 @@ from video_grouper.task_processors import (
     VideoProcessor,
 )
 from video_grouper.task_processors.register_tasks import register_service_tasks
+from video_grouper.task_processors.tag_clip_processor import TagClipProcessor
 from video_grouper.task_processors.update_check_processor import UpdateCheckProcessor
 from video_grouper.utils.config import Config
 from video_grouper.utils.error_tracker import ErrorTracker
+from video_grouper.utils.game_files import let_person_in
 from video_grouper.utils.logger import get_logger, setup_logging_from_config
 from video_grouper.utils.loop_watch import LoopWatch
 from video_grouper.utils.private_files import protect_saved_files
+from video_grouper.utils.service_access import folders_in
 from video_grouper.version import get_version
 
 # Configure logging will be done after config is loaded
@@ -608,6 +611,11 @@ class SoccerCamApp:
                 changes=self.remote_changes if use_shared_session else None,
             )
 
+        # Clips from a tag file someone opens on the web page. Needs no account.
+        self.tag_clip_processor = TagClipProcessor(
+            self.storage_path, self.config, self.resource_manager
+        )
+
         # TTT job handler (optional) + single TTTPoller.
         self.ttt_job_processor = None
         self.ttt_poller = None
@@ -764,6 +772,7 @@ class SoccerCamApp:
                 self.video_processor,
                 self.upload_processor,
                 self.archive_processor,
+                self.tag_clip_processor,
             ]
         )
         if self.ntfy_processor:
@@ -943,6 +952,7 @@ class SoccerCamApp:
                                 "name": n,
                                 "ip": getattr(c, "device_ip", "?"),
                                 "connected": getattr(c, "is_connected", None),
+                                "sound_failed": c.sound_failed,
                             }
                             for n, c in self.cameras.items()
                             if c is not None
@@ -957,7 +967,11 @@ class SoccerCamApp:
                     node_role=self.config.node.role,
                     update_processor=self.update_check_processor,
                     resume_recording=self.video_processor._on_combine_complete,
+                    cancel_questions=self.ntfy_processor.cancel_questions
+                    if self.ntfy_processor
+                    else None,
                     on_local_action=self.remote_changes.request_check_in,
+                    tag_clips=self.tag_clip_processor,
                 )
 
                 page_server = PageServer(
@@ -978,9 +992,11 @@ class SoccerCamApp:
         # is configured in NSIS: 5s after stop, the service auto-starts.
         config_watch_task = None
         protect_task = None
+        games_task = None
         if self.config_path is not None:
             config_watch_task = asyncio.create_task(self._watch_config_for_restart())
             protect_task = asyncio.create_task(self._keep_saved_passwords_private())
+            games_task = asyncio.create_task(self._let_person_in_to_games())
 
         # All processors are already running their own loops
         # Just wait for shutdown event
@@ -992,6 +1008,8 @@ class SoccerCamApp:
                 config_watch_task.cancel()
             if protect_task is not None:
                 protect_task.cancel()
+            if games_task is not None:
+                games_task.cancel()
 
             if page_server is not None:
                 try:
@@ -1023,6 +1041,21 @@ class SoccerCamApp:
                 )
             except Exception:
                 logger.exception("Could not check who can read the saved passwords")
+            await asyncio.sleep(self._PROTECT_INTERVAL)
+
+    async def _let_person_in_to_games(self) -> None:
+        """Let the person who installed Soccer-Cam change and delete their games:
+        all there are at the start, and each new one (utils/game_files.py)."""
+        everything = True
+        while True:
+            try:
+                folders = [Path(os.path.realpath(f)) for f in folders_in(self.config)]
+                if await asyncio.to_thread(
+                    let_person_in, folders, everything=everything
+                ):
+                    everything = False
+            except Exception:
+                logger.exception("Could not give the person their games")
             await asyncio.sleep(self._PROTECT_INTERVAL)
 
     # Restart safety knobs. Tuned for the wizard-save-then-/config-edit
@@ -1441,6 +1474,9 @@ class SoccerCamApp:
         }
         if self.clip_processor:
             sizes["clips"] = self.clip_processor.get_queue_size()
+        tag_clips = getattr(self, "tag_clip_processor", None)
+        if tag_clips is not None:
+            sizes["tag_clips"] = tag_clips.get_queue_size()
         return sizes
 
     def get_queue_status_summary(self):
@@ -1493,6 +1529,7 @@ class SoccerCamApp:
                 getattr(self, "reprocess_request_processor", None),
             ),
             ("clips", self.clip_processor),
+            ("tag_clips", getattr(self, "tag_clip_processor", None)),
             # The config-driven pipeline (AutoCam render) runs the
             # longest task in the whole app -- tens of minutes per
             # game. It was missing here, so the upgrade quiescence

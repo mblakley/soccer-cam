@@ -1,5 +1,95 @@
 # Current Status
 
+## 2026-12-27 — The ball model can read only the tiles a small model points at (off by default)
+
+With `ball_detect`'s `hare_model_path` set to a folder holding `hare.onnx`, `manifest.json` and `scorer.json`, a small model searches the whole field at every 8th frame, its finds are scored again over the whole recording, and the ball model reads only the tiles of the best of them and of its own best find of the look before. The recording is read twice. `hare_way` is `b-hare2s-prev` (the two best finds) or `b-hare1s-prev-fill` (the best one, and a second track from the small model's own finds where the first has no place). The clip framer chooses the path, doubting far balls only beside the field unless set otherwise.
+
+Not done: a run of this program against the research run it was built from, and a timing on a PC without an NVIDIA card. The one-window search between looks is not part of it. The model files are not in the repository.
+
+## 2026-12-26 — The tray shows whether the camera's recording is paused
+
+- **Pause Recording** in the tray menu works again: every click ended in "Cannot run the event loop while another
+  loop is running". The camera is now asked on a thread (`tray/recording.py`).
+- The tray reads the camera's recording switch when it starts and when its menu opens, so a pause is still shown
+  after a restart. A pause puts a red pause sign on the icon and in its tooltip, and is told once.
+- Tested with a made-up camera only, not with a real one.
+
+## 2026-12-26 — The camera's settings stay in the game video
+
+- When recordings carry the camera's settings (XMP), the joined and the trimmed game and Soccer-Cam's own
+  ball-following film carry them too, as one note for the whole game (`utils/settings_note.py`). Without them the
+  files are as before. See DECISIONS, same date.
+- Tested with made-up files only. Not yet run with a camera that writes them.
+
+## 2026-12-26 — Long and cleared balls can be kept in the film
+
+- New pipeline setting `select_framer_doubt_far_balls`, off by default (`anywhere`). With `beside_the_field`
+  the camera keeps following a ball that is kicked far from all players, and still doubts a spare ball beside
+  the field. See DECISIONS, same date.
+- Tested on three recorded games. On one of them the whole ball and camera path was compared with that of the
+  experiment it comes from: the same at every frame.
+
+## 2026-12-25 — Whistle taps from Moment Tagger get their place in the video
+
+- Taps at kickoff, halftime, the second half and the final whistle were all dropped, because the camera's
+  times have no time zone. They are now placed in the combined video by the camera's zone and the video's
+  timeline, with the phone's clock error taken off. How much a tap counts is unchanged. See DECISIONS, same
+  date.
+- The taps of everyone tagging the recording are asked for. An older server gives only those of one tagging
+  session. Not tried with taps from a real game yet.
+
+## 2026-12-25 — Tags are timed by the tune each phone played next to the camera
+
+- Before a game's tagged moments are cut, Soccer-Cam looks in the untrimmed recording for the short tunes of
+  the people who pressed Sync, and reports how far each phone's clock and the camera's are apart
+  (`task_processors/services/sync_tunes.py`, detector in `utils/sync_tune.py`). See DECISIONS, same date.
+- Without a press, a sound track, or a server that knows the route, clips are cut as before.
+- On 15.9 hours of game sound without any tune, all hundred tunes together gave 2 false finds (0.13 per hour;
+  the aim was at most 0.5), and none at the 12 dB needed when the clocks are more than a minute apart.
+- Crowds and distances were only simulated: made-up tunes mixed into recorded game sound. Not tried yet at a
+  real game, nor with several real phones around a camera.
+
+## 2026-12-25 — Settings a recording carries itself are kept
+
+- Right after a download Soccer-Cam looks for camera settings inside the MP4 file (XMP) and keeps them as
+  `recorded` in the recording's `camera_settings`. Without them everything is as before. See DECISIONS,
+  same date.
+- Tested with made-up files only. Not yet run with a camera that writes them.
+
+## 2026-12-25 — Every recording keeps the camera's settings
+
+- When a camera connects, Soccer-Cam reads its picture and sound settings once and keeps them with each
+  recording it fetches then, in `state.json` (`files[].metadata.camera_settings`). `training.cli.add_game`
+  copies them into `game.json` (`camera_settings`). See DECISIONS, same date.
+- Tested with pretend cameras only. Not yet run on a real Reolink or Dahua camera.
+
+## 2026-12-25 — The camera records sound unless someone turns it off
+
+- **Settings → Camera → Camera settings** has a **Record sound** switch, on by default (`record_sound`).
+  Soccer-Cam sets the camera to match in setup, when the page is saved, and once each time the camera
+  connects, then reads it back. Status says so if the camera doesn't take it.
+- Reolink: `Enc` goes back as read with only `audio` changed. `SetEnc` restarts the stream, so a camera that
+  switches recording by itself is left alone while it records. Cameras that record nonstop are changed when
+  they connect, because they are at home then. Dahua: `Encode[0].MainFormat[0].AudioEnable`.
+- Tested with pretend cameras only. Not yet run on a real Reolink or Dahua camera.
+
+## 2026-12-24 — Clips from a tag file
+
+- **Status → Clips from a tag file** opens a file of tags from Moment Tagger, finds the recording, asks once
+  where one tag happened, and cuts a clip of each tag into the recording's `clips` folder. It needs no
+  account and nothing leaves the computer.
+- These clips are at most 3840 wide and 14 Mbit/s. Measured on a laptop: 30 seconds from a 7680x2160 H.265
+  recording is 54 MB and takes 40 to 95 seconds; 29 seconds of 1920x1080 is 52 MB in 16 seconds. Other
+  clips are cut as before.
+- Not tried yet with a file from a real game.
+
+## 2026-12-24 — PlayMetrics sign-in works again
+
+- The public PlayMetrics web key that Soccer-Cam carries had expired, so no PlayMetrics login could work.
+  It is now the current one. Google accepted it in one request with a made-up account; a real account
+  has not been tried yet. Installed copies need the next version.
+- When Google refuses the key, the log now says so instead of only "400 Client Error".
+
 ## 2026-12-24 — A new game gets its record from a committed tool
 
 - `python -m training.cli.add_game --dir FOLDER --team heat --outline FILE` writes a game's

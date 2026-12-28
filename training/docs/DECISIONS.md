@@ -6,6 +6,71 @@ Append-only. Never delete entries — if a decision is reversed, add a new entry
 third-party detector file names use the generic `ball_detector` name. Text-only rename; no entry's
 content or decision changed.*
 
+## 2026-12-26: A ball far from the players can be doubted only beside the field
+
+When Soccer-Cam picks the ball among what the detector found, a find far from every player costs extra. That
+keeps the camera off spare balls and other things beside the field, but it also gives up a long or cleared
+ball that no player is near yet.
+
+- `select_framer_doubt_far_balls = beside_the_field` charges the extra only to finds beyond the field
+  outline. A find on the field or on its line is never too far from the players.
+- A spare ball lying on the field is no longer doubted for being far from the players. Players rarely leave
+  one there.
+- `anywhere`, how it has always been, stays the default.
+- Tested on three recorded games against human-set ball positions.
+
+## 2026-12-25: The ball search and the shake measurement decode on an Intel chip first
+
+The search tried D3D11 only. It now tries Intel's own decoder first, then D3D11, then the CPU; the
+shake measurement, when it reads the video itself, tries Intel's and then the CPU (EXP-DEV-16). The
+pictures are exactly the CPU's.
+
+- Every chip, D3D11 too, must now give the CPU's first picture exactly before it is used.
+- A chip that fails partway: the search carries on from there on the CPU, the shake measurement starts
+  again on the CPU.
+- `hardware_decode = false` still turns it off for the search.
+
+## 2026-12-25: The film is decoded and encoded on an Intel graphics chip where there is one
+
+Reverses the default of 2026-12-17 for Intel chips, whose own interface (QSV) has no slow copy back
+(EXP-DEV-15). `render_decoder` and `render_encoder` are `auto` by default.
+
+- **Decoding:** used only if the chip gives the CPU's first picture exactly.
+- **Encoding:** used only if a one-second trial with noisy pictures decodes correctly. It gets 25% more
+  than `render_video_bitrate`, which matches libx264's quality. Films are about 25% larger there.
+- **Everything else** decodes on the CPU and uses libx264 `fast`, as good as the default preset here.
+- **A chip that fails in mid-film** costs the time spent: the film starts again on the CPU.
+- **Decode times** come from the pictures' own times, not from Intel's encoder. Its estimates can go back by a
+  fraction of a millisecond where the camera left out a picture. That stopped a film after 92% of a whole game.
+- `hardware` still tries other chips through D3D11 and Media Foundation.
+- Stitch correction now accepts pictures from a chip. Before, such a film failed.
+- **A chip that stands still** (#420): a film without progress for five minutes is made again on the CPU. In the
+  ball search and the shake measurement only closing the chip is watched this way, not opening or using it.
+
+## 2026-12-24: The film shows a closer view, chosen by watching
+
+**Context.** The film showed about 45 m of field around the ball. Players on the far side were small, and a black
+corner from outside the recording was often in the picture. Several closer views were measured on three
+practice clips, by a rule fixed before: the ball may leave the picture in at most 2% more of the human-marked
+moments than before, with no black.
+
+**Decision (Mark).** The closest view is the default: 32 m of field around the ball, far play at mid-height, play near
+the camera in the lower half with the players behind it in view, and no black. Mark chose it after watching
+one minute of both views, one above the other. **It did not pass the rule:** on two clips with 227 marked
+moments the ball is in the picture 205 times, before 210, and 206 were needed. On a third clip both keep 65 of 65.
+
+| On the third clip | Before | Closer view |
+|---|---:|---:|
+| Players far / near, median height in the film | 77 / 128 px | 127 / 189 px |
+| Pan speed, 95th percentile | 7.2 deg/s | 8.8 deg/s |
+| Pan reversals a minute | 5.9 | 8.5 |
+
+- Most of the lost moments are high kicks at the top edge of the recording, or a wrong ball position. Both views are
+  measured again when the ball finding improves, with a 28 degree view beside them that did pass the rule.
+- A recording with fewer than 900 pixels across the closest picture keeps the earlier view, because the closer one
+  would be too soft: at 4096 pixels wide it has about 500.
+- `select_framer_view` (`auto`, `closer`, `wider`) sets it by hand.
+
 ## 2026-12-24: Files with passwords belong to the person who installed Soccer-Cam
 
 **Context.** `config.ini` holds the camera password as text, and under `C:\ProgramData` every Windows
@@ -5224,3 +5289,143 @@ mis-read copies are not rewritten: those still wrong are in a committed list tha
 reader leaves out ([LABELS.md](LABELS.md)). Frames in doubt are held from the merge by the same
 file that lists never-merged sets.
 
+## 2026-12-25: Each recording keeps the camera's settings, in state.json and then game.json
+
+**Context.** Picture, sound and the lining-up of a two-lens camera can differ from game to game, and
+nothing recorded what a game was made with. Ball tracking and rendering need it.
+
+**Decision.** The poller reads the settings once each time the camera connects, before Soccer-Cam
+changes anything (the sound), and keeps them with every recording it fetches then:
+
+    {"version": 1, "source": "read_when_fetched", "read_at": UTC time, "model", "firmware",
+     "blocks": {"Enc", "Image", "Isp", "stitch"}}          Dahua: "Encode", "VideoColor", "VideoInSharpness"
+
+- **Where.** `files[].metadata.camera_settings` in the recording's `state.json`: the app's own
+  per-recording record, beside the video. The app does not write `game.json`; `add_game` makes it, and
+  copies the settings in as `camera_settings`, one entry per read with its `segments`. No new file.
+- **Blocks are taken by name, untranslated.** User names, passwords, network settings, addresses and the
+  serial number are never read into it. A block the camera refuses is left out (`stitch` with one lens).
+- **`source` says how far to trust it.** `read_when_fetched` is what the camera was set to when it came
+  home, which can differ from the moment it recorded. Settings carried by the recording itself can later
+  replace it under another `source`.
+- A failed read never stops a fetch. A recording fetched again keeps its first settings.
+
+## 2026-12-25: Settings a recording carries itself are kept beside the ones asked for
+
+**Context.** What the camera is set to when Soccer-Cam fetches a recording can differ from what it was
+set to when it recorded. A camera can write its settings into the MP4 file, as XMP in the top-level `uuid`
+box that Adobe's specification (part 3) gives it. Players skip that box. Joining and trimming drop it.
+
+**Decision.** Each file is looked at right after its download, before it is joined
+(`video_grouper/utils/settings_note.py`). A note goes into the same `camera_settings`:
+
+    "recorded": {"version": 1, "firmware", "settings": {"video_size", "exposure_mode", ...}, "changes": [...]}
+
+- **`recorded` is what it was recorded with.** `settings` are the ones at the start of the file, `changes`
+  what was changed while it ran. The settings asked for when it was fetched stay beside it.
+- **Only a sound note counts.** It has a checksum. A damaged one, or one in a later format, is left out.
+- **Bitrates measured from the file are not copied.** They differ per file and can be measured again, and
+  without them the segments of a game stay one entry in `game.json`.
+- Without a note nothing changes, and no note can stop a download. Most cameras write none. A download
+  that has to rebuild the file (Reolink without direct file access) loses the note.
+
+## 2026-12-25: Every phone has its own tune, and each person's tags are timed by it
+
+**Context.** A tag carries the phone's time and the video the camera's, and the two can be minutes apart.
+A single beep, the same for everyone, can't say whose phone it was, and a referee's whistle or a bird
+can pass for it.
+
+**Decision.** A phone plays five different notes out of six (G6 to E7), 0.2 s each, one second in all.
+There are a hundred tunes; any two differ in at least two notes, also when one starts a note later. The
+press says which tune it was: `v2-G6-E7-B6-C7-D7`.
+
+- **Only tunes somebody played are looked for,** within six minutes of the press. The server ties tags to
+  recordings whose clock is up to five minutes off.
+- **A note counts** when it is louder than the sound beside its pitch and louder than its own pitch
+  while the tune's other notes sound. The weakest of the five notes is the tune's score; 9 dB is
+  needed, and 3 dB more than any other place. A find that says the clocks are more than a minute apart
+  needs 12 dB, because a wrong one would move everybody's tags by minutes.
+- **Several phones at once.** All of them must agree within a second on how far the camera's clock is off.
+  Tunes already found are left out while the rest is looked for again. Each phone waits up to two seconds,
+  at random, before it plays, so that people who press at the same moment aren't heard as one.
+- **One way of looking.** A second, looser look when nobody was found was tried and dropped: it gave most
+  of the false finds (0.61 per hour with it, 0.12 without, on the same 8.3 hours).
+- **Not certain means not found.** The server then times that person by the others' phones. Nobody is
+  asked to play again. Two people with the same tune at about the same moment are both "not found". So is
+  somebody who pressed twice and was heard once, unless another phone shows which press it was.
+- **Where it runs.** In clip discovery, just before the waiting tags are asked for, because a tag is cut
+  only once. Not a pipeline step: a press can arrive days after the recording was processed. If the
+  presses can't be asked for, the tags wait for the next try; if the sound can't be read, they are cut
+  as before.
+- **What leaves the computer:** the place in the video and the difference between the clocks, never sound.
+
+**False finds.** On 15.9 hours of game sound without any tune, all hundred tunes together gave 2 (0.13 per
+hour), and none at 12 dB. The aim was at most 0.5 per hour. The thresholds were set on the first 7.7 of these
+hours.
+
+**Simulated, not real phones around a camera.** Made-up tunes were mixed into recorded sound of six games.
+
+*Crowds:* people whose tags get the right time within a second, by their own tune or the others', when the
+phones start within two seconds of each other. Nobody was more than 1.2 seconds off.
+
+| Phones | 2 | 4 | 6 | 8 | 10 |
+|---|---|---|---|---|---|
+| Right time | 100% | 97.5% | 100% | 99.7% | 99.5% |
+
+*Distance:* tunes found, at the loudness one phone had six feet from a camera, and 10 dB weaker. None was put
+in a wrong place.
+
+| | 6 ft | 12 ft | 30 ft |
+|---|---|---|---|
+| 1 phone, clocks within a minute | 93% | 93% | 91% |
+| 1 phone, clocks 3 minutes apart | 85% | 86% | 82% |
+| 2 phones, clocks within a minute | 98% | 97% | 89% |
+| 2 phones, clocks 3 minutes apart | 96% | 94% | 85% |
+| 1 phone 10 dB weaker, clocks within a minute | 92% | 89% | 78% |
+| 1 phone 10 dB weaker, clocks 3 minutes apart | 83% | 79% | 63% |
+
+**Not measured:** two weaker phones, how far a camera's clock is off at real games, and several real phones
+at once. One real phone six feet from a camera indoors was found 40 times out of 40, with slightly longer
+tunes and an earlier version of the detector. When nobody's tune is found, the tags stay as they were. The rule for
+somebody who pressed twice came after these measurements. It can only turn a find into "not found".
+
+## 2026-12-25: Whistle taps are placed in the video the way clips are
+
+**Context.** Somebody tagging in Moment Tagger can tap at kickoff, halftime, the second half and the final
+whistle. The game-start detector was meant to use those taps, but every one was dropped: a tap's time has a
+time zone, the camera's file times have none, and the two can't be subtracted. The tests only used times
+with a zone.
+
+**Decision.** The camera's times get the zone from the settings (`[APP] timezone`), and a tap is placed by the
+combined video's saved timeline, as tagged moments are. So a hole between two camera files doesn't shift the
+taps after it. A tap during a hole is left out. The phone's measured clock error is taken off first.
+
+- **How much a tap counts is unchanged** (EXP-PHASE-18): a lone tap still only fills in a kickoff the detector
+  didn't find itself, and only at a whistle within 20 seconds.
+- **The camera's own clock error is not corrected.** The tunes that measure it are only looked for after the
+  trim, which is later than the game start is needed.
+  With a camera clock that is minutes off, the taps are off by as much.
+- **Everyone's taps are asked for,** whichever tagging session of the recording they were made in, each person
+  once per whistle. A server that doesn't offer that yet gives only those of the session tied to the recording.
+- **Not tried with taps from a real game yet.**
+
+## 2026-12-26: The camera's settings stay in the game video
+
+**Context.** Joining and trimming copy only picture and sound, so the note a recording carries (see "Settings
+a recording carries itself", 2026-12-25) was lost in the video people keep.
+
+**Decision.** `combined.mp4` and the trimmed game each get one note for the whole game, in the same format
+(`video_grouper/utils/settings_note.py`): the settings at the start, and every change with its time.
+
+- **It is the last box in the file.** Nothing before it moves; picture and sound stay byte for byte the same.
+- **A difference between two recordings counts as a change,** at the time the later one starts. A setting
+  the first recordings don't have is listed as changed from `unknown`.
+- **`cam:changes_at` says how many seconds into the video each change is.** The camera's clock alone can't,
+  because there can be gaps between recordings. With it a trim knows which settings were in force where it
+  starts, and leaves out changes after its end. `xmp:CreateDate` stays the start of the game's first recording.
+- **Only picture, sound, exposure and lining-up settings go in,** by name. A game video gets shared, so
+  anything else in a recording's note, now or later, is left out.
+- **The note can't harm the video.** It is written before the file gets its final name. When it can't be
+  written, the file is cut back to what it was, and the game goes on without it.
+- **The ball-following film Soccer-Cam makes carries the note too.** It shows the same stretch of the game, so
+  the note is copied. Clips and highlight reels don't: they are other cuts, and have no note.

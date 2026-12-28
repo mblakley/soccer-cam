@@ -453,6 +453,15 @@ class TestTTTApiClient(unittest.TestCase):
     # Time sync
     # ------------------------------------------------------------------
 
+    def test_get_whistle_taps(self):
+        data = [{"label": "kickoff", "device_timestamp": "2026-06-01T14:05:01Z"}]
+        self.client._http.request = Mock(return_value=_mock_response(200, data))
+        self.assertEqual(self.client.get_whistle_taps("gs1"), data)
+        call = self.client._http.request.call_args
+        self.assertEqual(call[0][0], "GET")
+        self.assertTrue(call[0][1].endswith("/api/internal/sync-anchors/whistles"))
+        self.assertEqual(call[1]["params"], {"game_session_id": "gs1"})
+
     def test_get_sync_anchors(self):
         data = [{"id": "sa1", "anchor_type": "chirp", "status": "pending"}]
         self.client._http.request = Mock(return_value=_mock_response(200, data))

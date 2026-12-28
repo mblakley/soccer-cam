@@ -157,6 +157,7 @@ class CombineTask(BaseFfmpegTask):
                 output_path,
                 camera_name=camera_name,
                 camera_type=camera_type,
+                settings_note=True,
             )
 
             if success:

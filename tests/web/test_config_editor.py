@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
-import os
+import subprocess
+import sys
+from types import SimpleNamespace
 
 import pytest
 from fastapi.testclient import TestClient
@@ -69,7 +71,8 @@ auth_server_port = 8765
 def usable_folders(monkeypatch):
     """The tests' folders ("/data/games") count as usable, and are not made."""
     monkeypatch.setattr(
-        "video_grouper.web.config_editor.cannot_save_in", lambda path: ""
+        "video_grouper.utils.video_folder.prepare",
+        lambda chosen, in_use="": (chosen, ""),
     )
 
 
@@ -198,16 +201,13 @@ def test_post_config_invalid_returns_422(client, config_path):
 
 
 def test_get_config_rail_nav_anchors_match_sections(client):
-    """Every rail entry must point at a real section id, and every
-    rendered section must have a rail entry — otherwise the sticky
-    nav and the scroll observer fall out of sync."""
+    """The rail names each plain section, and Advanced as one."""
     body = client.get("/config").text
     import re
 
     rail_anchors = set(re.findall(r'data-anchor="([^"]+)"', body))
-    section_ids = set(re.findall(r'<section class="cfg" id="([^"]+)"', body))
-    assert rail_anchors  # not empty
-    assert rail_anchors == section_ids
+    section_ids = set(re.findall(r'<section class="cfg cfg--plain" id="([^"]+)"', body))
+    assert rail_anchors == section_ids | {"advanced"}
 
 
 def test_config_editor_not_mounted_when_path_missing(tmp_path):
@@ -763,18 +763,90 @@ def test_no_scalar_or_optional_scalar_field_is_left_off_the_form(client):
     assert missing == []
 
 
-@pytest.mark.skipif(os.name != "nt", reason="the Windows service's account")
-def test_only_a_changed_folder_is_checked(client, config_path, monkeypatch):
+# ---- The two video folders ----
+
+
+@pytest.fixture
+def refuses(monkeypatch):
+    """Every folder is refused."""
     monkeypatch.setattr(
-        "video_grouper.web.config_editor.cannot_save_in", lambda path: f"No: {path}"
+        "video_grouper.utils.video_folder.prepare",
+        lambda chosen, in_use="": (chosen, f"No: {chosen}"),
     )
+
+
+def test_the_folder_really_used_is_saved(client, config_path, monkeypatch):
+    monkeypatch.setattr(
+        "video_grouper.utils.video_folder.prepare",
+        lambda chosen, in_use="": (f"{chosen}/Soccer-Cam", ""),
+    )
+    client.post("/config", data={"STORAGE.path": "/data"})
+    assert load_config(config_path).storage.path == "/data/Soccer-Cam"
+
+
+def test_a_refused_folder_is_said_next_to_it(client, config_path, refuses):
     before = load_config(config_path).storage.path
+    # Only a changed folder is checked.
     fields = {"STORAGE.path": before, "CAMERA.device_ip": "192.168.1.9"}
     assert "No: " not in client.post("/config", data=fields).text
 
-    fields["STORAGE.path"] = "/data/elsewhere"
+    fields["STORAGE.path"] = "/data/else<where"
     resp = client.post("/config", data=fields)
     assert resp.status_code == 422
-    assert "No: /data/elsewhere" in resp.text and "Video folder..." in resp.text
-    assert "icacls" not in resp.text
+    assert (
+        '<p class="err" id="STORAGE.path-problem">No: /data/else&lt;where' in resp.text
+    )
+    assert 'value="/data/else&lt;where"' in resp.text
+    assert "banner--bad" not in resp.text
     assert load_config(config_path).storage.path == before
+
+
+def test_finished_games_move_to_a_folder_of_their_own(client, config_path):
+    fields = {"ARCHIVE.after_upload": "move", "ARCHIVE.path": ""}
+    resp = client.post("/config", data=fields)
+    assert resp.status_code == 422 and 'id="ARCHIVE.path-problem"' in resp.text
+
+    client.post("/config", data={**fields, "ARCHIVE.path": "/data/season"})
+    archive = load_config(config_path).archive
+    assert (archive.after_upload, archive.path) == ("move", "/data/season")
+
+    client.post("/config", data={"ARCHIVE.after_upload": "keep"})
+    archive = load_config(config_path).archive
+    assert (archive.after_upload, archive.path) == ("keep", "/data/season")
+
+
+def test_the_list_shows_videos_and_the_drives(client, tmp_path, monkeypatch):
+    videos = tmp_path / "Videos"
+    (videos / "Trip & more").mkdir(parents=True)
+    (videos / "film.mp4").touch()
+    monkeypatch.setattr(
+        "video_grouper.utils.video_folder.recorded", lambda kind: str(videos)
+    )
+    monkeypatch.setattr(
+        "video_grouper.web.folder_list.shutil.disk_usage",
+        lambda _: SimpleNamespace(free=812 * 10**9),
+    )
+    top = client.get("/api/folders").text
+    assert "<span>Videos</span>" in top and "GB free" in top
+    assert "Documents" not in top
+
+    inside = client.get("/api/folders", params={"at": str(videos)}).text
+    assert "Trip &amp; more" in inside and "film.mp4" not in inside
+    assert f'data-use="{videos}"' in inside
+    assert client.get("/api/folders", params={"at": "Q:/gone"}).text == top
+
+
+def test_the_list_is_only_for_our_own_pages(client):
+    assert client.get("/api/folders", headers={"host": "a.test"}).status_code == 403
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="Windows folders")
+def test_the_list_leaves_out_what_windows_hides(client, tmp_path, monkeypatch):
+    for name in ("Games", "Hidden", "Recovery", "Windows"):
+        (tmp_path / name).mkdir()
+    subprocess.run(["attrib", "+h", str(tmp_path / "Hidden")], check=True)
+    subprocess.run(["attrib", "+s", str(tmp_path / "Recovery")], check=True)
+    monkeypatch.setenv("SystemRoot", str(tmp_path / "Windows"))
+    inside = client.get("/api/folders", params={"at": str(tmp_path)}).text
+    assert "<span>Games</span>" in inside
+    assert not [n for n in ("Hidden", "Recovery", "Windows") if f"<span>{n}<" in inside]

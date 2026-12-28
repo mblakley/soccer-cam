@@ -88,6 +88,7 @@ class SoccerCamService(win32serviceutil.ServiceFramework):
         self,
         folder: Path,
         logger: logging.Logger,
+        config_path: Path,
         web: "TTTConfig | None" = None,
         now_configured: Callable[[], Path | None] = lambda: None,
     ) -> Path | None:
@@ -102,12 +103,13 @@ class SoccerCamService(win32serviceutil.ServiceFramework):
             return folder
         page: contextlib.AbstractContextManager = contextlib.nullcontext()
         if web is not None and web.auth_server_enabled:
-            from video_grouper.web import page_server, waiting_page
+            from video_grouper.web import waiting_page
 
             page = waiting_page.shown(
                 lambda: folder,
                 lambda: problem,
-                page_server.page_host(web.auth_server_bind),
+                config_path,
+                web.auth_server_bind,
                 web.auth_server_port,
             )
         reported = ""
@@ -116,8 +118,7 @@ class SoccerCamService(win32serviceutil.ServiceFramework):
                 if problem != reported:
                     logger.error(
                         "%s Waiting until it can: plug in the drive if it is not "
-                        "connected, or choose the folder with Video folder... in "
-                        "the tray menu.",
+                        "connected, or choose another folder in Settings.",
                         problem,
                     )
                     reported = problem
@@ -175,6 +176,9 @@ class SoccerCamService(win32serviceutil.ServiceFramework):
             logger.info(f"No config at {config_path}; writing onboarding stub.")
             config_path.parent.mkdir(parents=True, exist_ok=True)
             create_default_config(config_path, str(config_path.parent))
+            from video_grouper.utils import video_folder
+
+            video_folder.take_over_recorded(config_path)
 
         from video_grouper.utils import service_access
 
@@ -216,13 +220,13 @@ class SoccerCamService(win32serviceutil.ServiceFramework):
 
         configured = _resolve_storage_cwd(config)
         storage_dir = self._wait_for_storage(
-            configured, logger, config.ttt, now_configured
+            configured, logger, config_path, config.ttt, now_configured
         )
         if storage_dir is None:
             return
         if storage_dir != configured:
             config = load_config(config_path)
-        storage_dir.mkdir(parents=True, exist_ok=True)
+        service_access.make_folder(storage_dir)
         from video_grouper.utils import storage_move
 
         storage_move.follow(storage_dir, config)
@@ -291,7 +295,11 @@ def main():
         from video_grouper.utils import service_access
 
         sys.exit(service_access.command())
-    if sys.argv[1:2] in (["--allow-folder"], ["--allow-folder-inside"]):
+    if sys.argv[1:2] in (
+        ["--allow-folder"],
+        ["--allow-folder-inside"],
+        ["--allow-new-folders"],
+    ):
         from video_grouper.utils import video_folder
 
         sys.exit(video_folder.command(sys.argv[1:]))

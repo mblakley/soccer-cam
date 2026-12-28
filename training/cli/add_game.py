@@ -13,6 +13,9 @@ Look at a picture first: a camera hung upside down does not always say so in the
 upside down and the file has no rotation tag, give ``--rotation -180``. Pictures are not all decoded, so
 damage inside a segment is not looked for, and the record has no ``corrupt`` field.
 
+The camera's settings that Soccer-Cam kept with the recordings (``state.json``) go in as
+``camera_settings``: one entry for each time they were read, with the segments it goes with.
+
 A game that already has a ``game.json`` or a registry line is refused, never overwritten. The
 registry is locked, and copied beside itself, before it is changed.
 """
@@ -22,7 +25,7 @@ import json
 import os
 import re
 import shutil
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
 
 from training.data_prep.game_registry import (
     REGISTRY_PATH,
@@ -72,6 +75,26 @@ def read_outline(path: Path) -> list[list[float]]:
     return outline
 
 
+def read_camera_settings(folder: Path, files: list[Path]) -> list[dict]:
+    state = folder / "state.json"
+    if not state.is_file():
+        return []
+    kept = {
+        PureWindowsPath(name).stem: (row.get("metadata") or {}).get("camera_settings")
+        for name, row in json.loads(state.read_text(encoding="utf-8"))["files"].items()
+    }
+    reads: list[tuple[dict, list[str]]] = []
+    for path in files:
+        settings = kept.get(path.stem)
+        if not settings:
+            continue
+        segments = next((segs for known, segs in reads if known == settings), None)
+        if segments is None:
+            reads.append((settings, segments := []))
+        segments.append(path.stem)
+    return [{"segments": segments, **settings} for settings, segments in reads]
+
+
 def build_record(
     folder: Path, team: str, outline, rotation: int | None = None
 ) -> tuple[dict, list[Path], str]:
@@ -111,6 +134,8 @@ def build_record(
         "video_rotation": rotation,
         "game_state": [],
     }
+    if settings := read_camera_settings(folder, files):
+        record["camera_settings"] = settings
     if outline is not None:
         if any(not (0 <= x <= width and 0 <= y <= height) for x, y in outline):
             raise SystemExit("refused: the field outline leaves the picture")

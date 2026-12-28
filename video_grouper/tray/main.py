@@ -5,6 +5,7 @@ import sys
 import threading
 import time
 import webbrowser
+from collections.abc import Callable
 from pathlib import Path
 
 from PyQt6.QtCore import (
@@ -22,10 +23,13 @@ from PyQt6.QtGui import QAction, QIcon
 from PyQt6.QtWidgets import QApplication, QMenu, QSystemTrayIcon
 
 from video_grouper.task_processors.register_tasks import register_tray_tasks
+from video_grouper.tray import recording
 from video_grouper.tray.first_page import open_when_ready
 from video_grouper.tray.service_control import restart_service
-from video_grouper.tray.video_folder import VideoFolderPoller, VideoFolderWindow
-from video_grouper.utils.config import Config, load_config
+from video_grouper.tray.video_folder import VideoFolderPoller
+from video_grouper.tray.waiting_games import WaitingGamesPoller
+from video_grouper.tray.waiting_games import message as waiting_message
+from video_grouper.utils.config import Config, config_needs_onboarding, load_config
 from video_grouper.utils.logger import get_logger, setup_logging
 from video_grouper.utils.paths import get_shared_data_path
 from video_grouper.utils.private_files import can_read as can_read_config
@@ -257,6 +261,10 @@ class SystemTrayIcon(QSystemTrayIcon):
     service_restarted_signal = Signal(str)
     # What the service can't save to, for the user; empty when it can again.
     video_folder_signal = Signal(str)
+    # The recordings that wait for their game details.
+    waiting_games_signal = Signal(list)
+    # What was asked of the camera, its recording state, and what to tell the user.
+    recording_signal = Signal(object, str, str)
 
     def __init__(self, config_path=None):
         super().__init__()
@@ -273,8 +281,7 @@ class SystemTrayIcon(QSystemTrayIcon):
 
         # Set by Exit; main() then ends the program.
         self.exited = False
-        self.folder_window: VideoFolderWindow | None = None
-        self._message_opens_folder = False
+        self._message_action: Callable[[], None] | None = None
         self._settings_mtime = 0.0
         # Saved settings the tray has not taken over yet.
         self._new_config: Config | None = None
@@ -484,6 +491,7 @@ class SystemTrayIcon(QSystemTrayIcon):
     async def initialize(self):
         """Initialize the tray app asynchronously."""
         logger.info("Initializing SystemTrayIcon...")
+        self.look_at_recording()
         await self._start_processors()
         logger.info("SystemTrayIcon initialization complete")
 
@@ -523,7 +531,12 @@ class SystemTrayIcon(QSystemTrayIcon):
             self.setIcon(
                 self.style().standardIcon(self.style().StandardPixmap.SP_ComputerIcon)
             )
-        self.setToolTip(f"Soccer-Cam v{self.full_version}")
+        self._icon = self.icon()
+        self._folder_problem = ""
+        # "on", "paused" ... as the camera last said; None before its first answer.
+        self._recording: str | None = None
+        self._recording_job: object | None = None
+        self._show_tooltip()
 
         # Create context menu. Plan target: ≤ 4 items. The dashboard is
         # the entry point for everything else (config editor, setup
@@ -534,13 +547,17 @@ class SystemTrayIcon(QSystemTrayIcon):
         dashboard_action.triggered.connect(self.open_dashboard)
         menu.addAction(dashboard_action)
 
+        games_action = QAction("Open video folder", self)
+        games_action.triggered.connect(self.open_games)
+        menu.addAction(games_action)
+
+        folder_action = QAction("Change video folder...", self)
+        folder_action.triggered.connect(self.open_video_folder)
+        menu.addAction(folder_action)
+
         self.restart_action = QAction("Restart Service", self)
         self.restart_action.triggered.connect(self.restart_service)
         menu.addAction(self.restart_action)
-
-        folder_action = QAction("Video folder...", self)
-        folder_action.triggered.connect(self.open_video_folder)
-        menu.addAction(folder_action)
 
         # Pause/resume recording. Only cameras that support it (Reolink)
         # have it, and the camera is usually added after the tray starts,
@@ -548,9 +565,10 @@ class SystemTrayIcon(QSystemTrayIcon):
         self.recording_action = QAction("Pause Recording", self)
         self.recording_action.triggered.connect(self.toggle_recording)
         menu.addAction(self.recording_action)
-        self._recording_enabled = True
+        self._show_recording()
         self._show_recording_action()
-        menu.aboutToShow.connect(self._show_recording_action)
+        # The person may have switched it in the camera's own app.
+        menu.aboutToShow.connect(self.look_at_recording)
 
         menu.addSeparator()
 
@@ -581,6 +599,8 @@ class SystemTrayIcon(QSystemTrayIcon):
         self.update_cleared_signal.connect(self.on_update_cleared)
         self.service_restarted_signal.connect(self.on_service_restarted)
         self.video_folder_signal.connect(self.on_video_folder_problem)
+        self.waiting_games_signal.connect(self.on_waiting_games)
+        self.recording_signal.connect(self.on_recording)
         self.messageClicked.connect(self._message_clicked)
 
     def start_update_checker(self):
@@ -597,6 +617,11 @@ class SystemTrayIcon(QSystemTrayIcon):
             self.video_folder_signal.emit,
         )
         self.folder_poller.start()
+        self.waiting_poller = WaitingGamesPoller(
+            lambda: self._web_url("/api/waiting-games"),
+            self.waiting_games_signal.emit,
+        )
+        self.waiting_poller.start()
 
     def icon_activated(self, reason):
         if reason == QSystemTrayIcon.ActivationReason.DoubleClick:
@@ -610,49 +635,60 @@ class SystemTrayIcon(QSystemTrayIcon):
         return f"http://localhost:{port}{path}"
 
     def showMessage(self, *args) -> None:  # noqa: N802 -- Qt's name
-        self._message_opens_folder = False
+        self._message_action = None
         super().showMessage(*args)
 
     def on_video_folder_problem(self, problem: str) -> None:
-        """A game would be lost: say so at once. Clicking it opens the window."""
-        self.setToolTip(problem or f"Soccer-Cam v{self.full_version}")
+        """A game would be lost: say so at once. Clicking it opens Settings."""
+        self._folder_problem = problem
+        self._show_tooltip()
         if problem:
             self.showMessage(
                 "Soccer-Cam can't save games",
                 problem,
                 QSystemTrayIcon.MessageIcon.Critical,
             )
-            self._message_opens_folder = True
+            self._message_action = self.open_video_folder
+
+    def _show_tooltip(self) -> None:
+        paused = recording.TOOLTIP if self._recording == "paused" else ""
+        self.setToolTip(
+            self._folder_problem or paused or f"Soccer-Cam v{self.full_version}"
+        )
+
+    def on_waiting_games(self, names: list[str]) -> None:
+        title, text, page = waiting_message(names)
+        self.showMessage(title, text, QSystemTrayIcon.MessageIcon.Information)
+        self._message_action = lambda: self._open_page(page)
+
+    def _open_page(self, path: str) -> None:
+        webbrowser.open(self._web_url(path))
 
     def _message_clicked(self) -> None:
-        if self._message_opens_folder:
+        if self._message_action:
+            self._message_action()
+
+    def open_games(self) -> None:
+        """The folder with the games, in File Explorer."""
+        if self.config is None:  # another Windows user's
             self.open_video_folder()
+            return
+        folder = os.path.abspath(self.config.storage.path)
+        if os.path.isdir(folder):
+            os.startfile(folder)
+            return
+        self.showMessage(
+            "Can't open the video folder",
+            f"{folder} isn't there. If it's on a drive you plug in, plug it in. Or "
+            "click here to choose another folder.",
+            QSystemTrayIcon.MessageIcon.Warning,
+        )
+        self._message_action = self.open_video_folder
 
     def open_video_folder(self) -> None:
-        if self.config is None or not can_read_config(self.config_path):
-            self.showMessage(
-                "Video folder",
-                "Only the Windows user who set up Soccer-Cam can change the folder.",
-            )
-            return
-        try:
-            if self.folder_window is None:
-                self.folder_window = VideoFolderWindow(self.config_path)
-                self.folder_window.changed.connect(self._video_folder_changed)
-            else:
-                self.folder_window.refresh()
-        except Exception as exc:
-            logger.error("Could not show the video folder: %s", exc, exc_info=True)
-            self.showMessage("Video folder", f"Could not read the settings: {exc}")
-            return
-        self.folder_window.show()
-        self.folder_window.raise_()
-        self.folder_window.activateWindow()
-
-    def _video_folder_changed(self) -> None:
-        """During setup, go on there with the new folder."""
-        if not load_config(self.config_path).setup.onboarding_completed:
-            webbrowser.open(self._web_url("/setup/storage"))
+        """The folders in Settings, or the step about them while setup goes on."""
+        setup = config_needs_onboarding(self.config_path)
+        self._open_page("/setup/storage" if setup else "/config#sec-video-folders")
 
     def open_dashboard(self):
         """Open the dashboard / status page in the default browser."""
@@ -684,44 +720,75 @@ class SystemTrayIcon(QSystemTrayIcon):
             logger.debug("Could not read the cameras for the menu: %s", e)
             return
         self.recording_action.setVisible(camera is not None)
+        if camera is None:
+            self._recording = self._recording_job = None
+            self._show_recording()
 
-    def toggle_recording(self):
-        """Toggle camera recording on/off via the Reolink API."""
-        import asyncio
+    def _show_recording(self) -> None:
+        """The menu item, and a pause where it is seen without opening the menu."""
+        self.recording_action.setText(recording.LABELS[self._recording])
+        self.recording_action.setEnabled(self._recording in ("on", "paused"))
+        paused = self._recording == "paused"
+        self.setIcon(recording.paused_icon(self._icon) if paused else self._icon)
+        self._show_tooltip()
 
-        from video_grouper.cameras.reolink import ReolinkCamera
-        from video_grouper.utils.config import load_config
+    def look_at_recording(self) -> None:
+        """Show what the camera says now."""
+        self._show_recording_action()
+        if self.recording_action.isVisible() and self._recording_job is None:
+            self._ask_camera(None)
 
-        try:
-            config = load_config(self.config_path)
-            cam_config = self._reolink_camera(config)
-            if cam_config is None:
-                self.showMessage("Recording", "No Reolink camera configured")
-                return
+    def toggle_recording(self) -> None:
+        """Pause or resume recording: what the menu item said."""
+        self.recording_action.setEnabled(False)
+        self._ask_camera(self._recording == "paused")
 
-            from video_grouper.cameras.reolink_setup import set_recording
+    def _ask_camera(self, enable: bool | None) -> None:
+        """Switch the camera's recording, or only read it (None), on a thread: the
+        camera can take seconds, and the tray's own event loop is running here."""
+        # A click replaces a reading that still goes on; its answer is then ignored.
+        job = self._recording_job = object()
 
-            cam = ReolinkCamera(cam_config, config.storage.path)
-            loop = asyncio.new_event_loop()
-            # Pause/resume flips the camera's master recording switch -- unless
-            # the camera's own firmware switches recording, then it is refused.
-            # set_recording logs out of the camera whatever the outcome.
-            enable = not self._recording_enabled
-            success, message = loop.run_until_complete(set_recording(cam, enable))
-            loop.close()
-            if success:
-                self._recording_enabled = enable
-                self.recording_action.setText(
-                    "Pause Recording" if enable else "Resume Recording"
+        def work():
+            state = "unknown" if enable is None else ""
+            message = ""
+            try:
+                config = load_config(self.config_path)
+                camera = self._reolink_camera(config)
+                if camera is None:
+                    raise ValueError("No Reolink camera configured")
+                state, message = asyncio.run(
+                    recording.ask_camera(camera, config.storage.path, enable)
                 )
-            self.showMessage("Recording", message)
-        except Exception as e:
-            logger.error(f"Error toggling recording: {e}")
+            except Exception as e:
+                logger.error("Error asking the camera about recording: %s", e)
+                if enable is not None:
+                    message = f"Error: {e}"
+            self.recording_signal.emit(job, state, message)
+
+        threading.Thread(target=work, name="camera-recording", daemon=True).start()
+
+    def on_recording(self, job: object, state: str, message: str) -> None:
+        """``state`` is empty when a click changed nothing."""
+        if job is not self._recording_job:
+            return
+        self._recording_job = None
+        was_paused = self._recording == "paused"
+        # A camera that is off stays paused; the menu alone says it doesn't answer.
+        out_of_reach = state == "unknown" and was_paused
+        if state and not out_of_reach:
+            self._recording = state
+        self._show_recording()
+        if out_of_reach:
+            self.recording_action.setText(recording.LABELS["unknown"])
+            self.recording_action.setEnabled(False)
+        if message:
+            icon = QSystemTrayIcon.MessageIcon
             self.showMessage(
-                "Recording",
-                f"Error: {str(e)}",
-                QSystemTrayIcon.MessageIcon.Critical,
+                "Recording", message, icon.Information if state else icon.Critical
             )
+        elif state == "paused" and not was_paused:
+            self.showMessage(*recording.PAUSED, QSystemTrayIcon.MessageIcon.Warning)
 
     def restart_service(self):
         """Restart the service on a thread: stopping it can take a minute."""
@@ -890,8 +957,6 @@ async def main():
         # First-run detection: open the browser to the web wizard if needed.
         # The web wizard is hosted by the service (or Docker container) at
         # localhost:8765/setup. The tray no longer ships its own wizard.
-        from video_grouper.utils.config import config_needs_onboarding
-
         if config_needs_onboarding(config_path):
             logger.info("Config needs onboarding; opening web wizard when it answers")
             threading.Thread(

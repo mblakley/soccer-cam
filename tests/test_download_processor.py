@@ -831,3 +831,24 @@ class TestCameraFailureReasonIsStored:
         state = DirectoryState(group_dir).files[file_path]
         assert state.error_message == NO_FAILURE_REASON
         assert "gone.dav" not in state.error_message
+
+
+@pytest.mark.asyncio
+@pytest.mark.usefixtures("real_filesystem")
+async def test_a_deleted_game_is_not_made_again_by_its_waiting_downloads(
+    tmp_path, mock_config, mock_camera
+):
+    """It would come back as a folder of loose files that nothing finishes."""
+    group = tmp_path / "2026.12.26-10.00.00"
+    recording = RecordingFile(
+        start_time=datetime(2026, 12, 26, 10),
+        end_time=datetime(2026, 12, 26, 10, 30),
+        file_path=str(group / "a.mp4"),
+        metadata={"path": "/mnt/sd/a.mp4"},
+    )
+    processor = DownloadProcessor(str(tmp_path), mock_config, mock_camera, Mock())
+
+    await processor.process_item(recording)
+
+    mock_camera.download_file.assert_not_called()
+    assert not group.exists()

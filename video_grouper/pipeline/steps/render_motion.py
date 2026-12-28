@@ -70,6 +70,12 @@ class RenderMotion(BaseModel):
 def source_coordinates(x, y, inset: tuple[int, int], affine: Affine):
     """Apply the inverse stabilization map to nominal cylindrical source rays."""
     inset_x, inset_y = inset
-    x, y = x - inset_x, y - inset_y
     (a, b, dx), (c, d, dy) = affine
+    dx -= a * inset_x + b * inset_y
+    dy -= c * inset_x + d * inset_y
+    if isinstance(x, np.ndarray) and x.ndim == 2 and x.dtype == np.float32:
+        import cv2  # local: this module also loads where cv2 is not installed
+
+        # One pass a map. NumPy needs four, each with a new array of its own.
+        return cv2.addWeighted(x, a, y, b, dx), cv2.addWeighted(x, c, y, d, dy)
     return a * x + b * y + dx, c * x + d * y + dy

@@ -1479,6 +1479,15 @@ class TTTApiClient:
         logger.debug("Fetching sync anchors for session %s", game_session_id)
         return self._request("GET", url, params=params)
 
+    def get_whistle_taps(self, game_session_id: str) -> list[dict[str, Any]]:
+        """When everyone tagging this recording tapped at the referee's whistles.
+
+        GET {api_base_url}/api/internal/sync-anchors/whistles
+        Each person once per whistle. Older servers don't have it.
+        """
+        url = f"{self.api_base_url}/api/internal/sync-anchors/whistles"
+        return self._request("GET", url, params={"game_session_id": game_session_id})
+
     def update_sync_anchor(self, anchor_id: str, **fields: Any) -> dict[str, Any]:
         """Update sync anchor detection results.
 

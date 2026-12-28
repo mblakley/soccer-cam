@@ -7,8 +7,6 @@ import html
 import json
 import logging
 import os
-import shutil
-import string
 from dataclasses import replace
 from pathlib import Path
 
@@ -38,9 +36,8 @@ from video_grouper.utils.config import (
 )
 from video_grouper.utils.older_recordings import remember_setup
 from video_grouper.utils.private_files import write_private
-from video_grouper.utils.service_access import cannot_save_in
 from video_grouper.utils.storage_move import move_ttt_session
-from video_grouper.web import chrome
+from video_grouper.web import camera_names, chrome, folder_list
 from video_grouper.web.setup.getting_started import render_getting_started
 from video_grouper.web.setup.state import (
     cookie_name,
@@ -212,58 +209,6 @@ __BODY__
 </html>
 """
 
-_STORAGE_PICKER_JS = """
-<script>
-(function () {
-  const browseBtn = document.getElementById("browse-btn");
-  const modal = document.getElementById("browse-modal");
-  const input = document.getElementById("storage-input");
-  if (!browseBtn || !modal || !input) return;
-
-  function showModal(html) { modal.style.display = "block"; modal.innerHTML = html; }
-  function closeModal() { modal.style.display = "none"; modal.innerHTML = ""; }
-
-  browseBtn.addEventListener("click", () => openBrowser(input.value || ""));
-
-  function openBrowser(at) {
-    showModal('<div class="muted">Loading…</div>');
-    fetch("/setup/storage/browse?at=" + encodeURIComponent(at || ""))
-      .then((r) => r.text())
-      .then((html) => {
-        modal.innerHTML = html;
-        modal.querySelectorAll(".path-chip").forEach((b) => {
-          b.addEventListener("click", (e) => {
-            openBrowser(e.currentTarget.dataset.path);
-          });
-        });
-        const useBtn = modal.querySelector("#use-this-path");
-        if (useBtn) {
-          useBtn.addEventListener("click", (e) => {
-            input.value = e.currentTarget.dataset.path;
-            closeModal();
-          });
-        }
-        const goForm = modal.querySelector("#browse-go-form");
-        if (goForm) {
-          goForm.addEventListener("submit", (e) => {
-            e.preventDefault();
-            const goInput = modal.querySelector("#browse-go-input");
-            openBrowser(goInput.value.trim());
-          });
-        }
-        const closeBtn = modal.querySelector("#browse-close");
-        if (closeBtn) {
-          closeBtn.addEventListener("click", closeModal);
-        }
-      })
-      .catch((err) => {
-        modal.innerHTML = '<div class="banner banner--bad">Browse failed: ' + err + "</div>";
-      });
-  }
-})();
-</script>
-"""
-
 _CAMERA_SCAN_JS = """
 <script>
 (function () {
@@ -416,7 +361,7 @@ _CAMERA_SCAN_JS = """
 </script>
 """
 
-_CAMERA_TEST_JS = """
+CAMERA_TEST_JS = """
 <script>
 (function () {
   const btn = document.getElementById("test-btn");
@@ -424,27 +369,31 @@ _CAMERA_TEST_JS = """
   if (!btn || !out) return;
   const typeField = document.getElementById("camera-type");
 
+  // Next runs the same test on the server, which can take a few seconds.
+  document.getElementById("camera-form").addEventListener("submit", () => {
+    out.textContent = "Testing…";
+    out.style.color = "";
+  });
+
   btn.addEventListener("click", async () => {
-    const form = new FormData();
-    form.set("camera_ip", document.getElementById("camera-ip").value);
-    form.set("camera_username", document.getElementById("camera-username").value);
-    form.set("camera_password", document.getElementById("camera-password").value);
+    const fields = document.getElementById("camera-form");
+    const form = new FormData(fields);
     btn.disabled = true;
     out.textContent = "Testing…";
     out.style.color = "";
     try {
       // Identify rather than test against a chosen make: the camera can say
       // what it is, which keeps the make dropdown out of the common path.
-      const r = await fetch("/setup/camera/identify", { method: "POST", body: form });
+      const r = await fetch(fields.dataset.test || "/setup/camera/identify", { method: "POST", body: form });
       const data = await r.json();
-      if (data.ok && data.camera_type) typeField.value = data.camera_type;
+      if (typeField && data.ok && data.camera_type) typeField.value = data.camera_type;
       out.textContent = (data.ok ? "\\u2713 " : "\\u2717 ")
-        + (data.message || "The test didn't finish. Try again.");
+        + (data.message || "Couldn't finish the test. Try again.");
       out.style.color = data.ok
         ? "var(--color-success)"
         : "var(--color-danger)";
     } catch (e) {
-      out.textContent = "\\u2717 Soccer-Cam didn't answer. Try again in a minute.";
+      out.textContent = "\\u2717 Soccer-Cam didn't respond. Try again in a minute.";
       out.style.color = "var(--color-danger)";
     } finally {
       btn.disabled = false;
@@ -482,57 +431,6 @@ def _default_storage_path() -> str:
         program_data = os.environ.get("ProgramData", r"C:\ProgramData")
         return os.path.join(program_data, "SoccerCam", "storage")
     return "/shared_data"
-
-
-def storage_problem_html(path: str, problem: str) -> str:
-    """Say why the service cannot use *path*, and how to let it."""
-    return (
-        '<div class="banner banner--bad">'
-        f"{html.escape(video_folder.advice(path, problem))}</div>"
-    )
-
-
-def _free_space(path: str) -> str:
-    """ "C: has 812 GB free." for the drive the folder is, or will be, on."""
-    folder = Path(path)
-    for there in (folder, *folder.parents):
-        try:
-            free = shutil.disk_usage(there).free
-        except OSError:
-            continue
-        drive = html.escape(folder.drive or str(there))
-        return f" {drive} has {free // 10**9} GB free."
-    return ""
-
-
-def _list_drives() -> list[str]:
-    """Enumerate drive letters that currently have mounted volumes."""
-    drives = []
-    for letter in string.ascii_uppercase:
-        path = f"{letter}:\\"
-        if os.path.exists(path):
-            drives.append(path)
-    return drives
-
-
-def _list_subdirs(path: str) -> list[str]:
-    """Return immediate subdirectories under ``path``, sorted, hidden filtered."""
-    try:
-        entries = os.listdir(path)
-    except (PermissionError, OSError):
-        return []
-    subdirs = []
-    for name in entries:
-        if name.startswith(".") or name.startswith("$"):
-            continue
-        full = os.path.join(path, name)
-        try:
-            if os.path.isdir(full):
-                subdirs.append(name)
-        except OSError:
-            continue
-    subdirs.sort(key=str.lower)
-    return subdirs
 
 
 def _youtube_long_uploads_status(storage_path: str | None) -> str | None:
@@ -739,12 +637,12 @@ def team_sharing_note(team_privacy: str = "unlisted", usual: str = "private") ->
     who = {
         "unlisted": "anyone with the link can watch",
         "public": "anyone can find and watch them",
-    }.get(team_privacy, "teammates can't play them")
+    }.get(team_privacy, "teammates can't watch them")
     return (
-        "<p>Finished games upload by themselves. Team games are "
+        "<p>Finished games upload automatically. Team games are "
         f"{html.escape(team_privacy.capitalize())}: {who}. Others are "
         f"{html.escape((usual or 'private').capitalize())}. Goal clips follow your "
-        'team&rsquo;s own setting. Change this in <a href="/config#YOUTUBE">Settings'
+        'team&rsquo;s setting. Change this in <a href="/config#sec-youtube">Settings'
         "</a> under YouTube.</p>"
     )
 
@@ -830,7 +728,7 @@ def _render_ttt_body(
         return f"{content}{alert}<div class='row'>{nav}</div>"
     return (
         "<p>Sign in to <strong>Team Tech Tools</strong> to link this camera to "
-        "your team. Signing in makes you camera manager for your teams.</p>"
+        "your team. Signing in makes you a camera manager for your teams.</p>"
         + (note if manage else "")
         + f'<p><a class="btn" href="/login?return_to={path}">'
         "Sign in to Team Tech Tools</a></p>"
@@ -858,6 +756,7 @@ def _render_publisher_youtube_body(
     """YouTube step when the build carries the publisher (TTT) client."""
     from video_grouper.web.youtube_connect import (
         AGREE_HTML,
+        CHECK_BOXES_HTML,
         FREE_PROJECT_HTML,
         LAST_STEP_HTML,
         NO_CHANNEL_HTML,
@@ -899,9 +798,9 @@ def _render_publisher_youtube_body(
         )
     return (
         f"{note}"
-        "<p>Google asks which account and channel to use. It shows the name "
-        "<strong>Team Tech Tools</strong>: that is Soccer-Cam&rsquo;s sign-in.</p>"
-        f"{AGREE_HTML}"
+        "<p>Google will ask which account and channel <strong>Soccer-Cam</strong> "
+        "can use.</p>"
+        f"{AGREE_HTML}{CHECK_BOXES_HTML}"
         f'<p><a class="btn" href="/auth/youtube/connect?return_to={back}">'
         "Connect YouTube</a></p>"
         '<details class="auth-details"><summary>Use my own Google Cloud client '
@@ -965,6 +864,7 @@ def _redirect_with_cookie(target: str, token: str) -> RedirectResponse:
 # addition) is shown under its own name rather than dropped.
 _GROUP_LABELS = {
     "encoder": "Video quality",
+    "sound": "Sound",
     "recording": "Recording",
     "time": "Clock",
     "image": "Picture",
@@ -1012,9 +912,9 @@ def _network_opt_in(result) -> str:
 # values themselves are folded away beneath.
 _GROUP_MEANINGS = {
     "encoder": "The best quality your camera offers.",
-    "recording": "Records all the time, and makes room by deleting the oldest.",
-    "time": "Keeps the right time by itself.",
-    "image": "Colours and light for outdoor games.",
+    "recording": "Records nonstop and deletes the oldest recordings to make room.",
+    "time": "Keeps the right time automatically.",
+    "image": "Colors and lighting for outdoor games.",
 }
 
 
@@ -1108,9 +1008,9 @@ def _camera_settings_body(results, *, plan: bool, known_as: str = "") -> str:
         )
     if known_as:
         lines.append(
-            '<div class="banner banner--ok">This is your camera '
-            f"<strong>{html.escape(known_as)}</strong>; setup updates it rather than "
-            "adding another.</div>"
+            '<div class="banner banner--ok">This camera is already added as '
+            f"<strong>{html.escape(camera_names.shown(known_as))}</strong>. Setup will "
+            "update it.</div>"
         )
     if results and all(r.status == "unreachable" for r in results):
         lines.append(
@@ -1153,8 +1053,10 @@ def _camera_page(body: str) -> str:
     )
 
 
-def _camera_body(state, message: str = "") -> str:
+def _camera_body(state, message: str = "", *, can_continue: bool = False) -> str:
     """Return the camera step's form markup for a wizard state.
+
+    ``can_continue`` offers to go on although the camera test failed.
 
     Split out from the route so it can be rendered without a request --
     the preview harness and tests both build this page directly.
@@ -1166,11 +1068,16 @@ def _camera_body(state, message: str = "") -> str:
     manual_open = " open" if state.camera_ip else ""
     kept = bool(state.camera_password)
     password_hint = (
-        '<span class="hint">Password kept. Leave empty to use it.</span>'
+        '<span class="hint">Password saved. Leave blank to keep it.</span>'
         if kept
         else ""
     )
     alert = f'<p class="warn">{html.escape(message)}</p>' if message else ""
+    if can_continue:
+        alert += (
+            '<p><button class="btn btn-secondary" type="submit" form="camera-form" '
+            'name="anyway" value="1">Continue anyway</button></p>'
+        )
     return (
         f"{alert}"
         '<form method="post" action="/setup/camera" id="camera-form">'
@@ -1201,7 +1108,7 @@ def _camera_body(state, message: str = "") -> str:
         f'<input name="camera_ip" id="camera-ip" type="text" value="{html.escape(state.camera_ip)}" placeholder="192.168.1.100" required>'
         "</label>"
         "<label>Name"
-        f'<input name="camera_name" id="camera-name" type="text" value="{html.escape(state.camera_name)}" required>'
+        f'<input name="camera_name" id="camera-name" type="text" value="{html.escape(camera_names.shown(state.camera_name))}" required>'
         '<span class="hint">Anything you like, such as <code>field</code>.</span>'
         "</label>"
         "<label>Make"
@@ -1226,7 +1133,7 @@ def _camera_body(state, message: str = "") -> str:
         # Its own form: the camera form's fields are required, and a skip
         # must not submit (or be blocked by) them.
         '<form method="post" action="/setup/camera/skip" id="camera-skip-form">'
-        "</form>" + _CAMERA_SCAN_JS + _CAMERA_TEST_JS
+        "</form>" + _CAMERA_SCAN_JS + CAMERA_TEST_JS
     )
 
 
@@ -1257,6 +1164,7 @@ def build_router(
             existing = _finished_config()
             if existing is not None:
                 state.storage_path = existing.storage.path
+                state.youtube_was_connected = _youtube_token(state).exists()
         return token, state
 
     def _existing_config() -> Config | None:
@@ -1343,7 +1251,7 @@ def build_router(
         return resp
 
     def _folder_in_settings() -> str:
-        """The folder chosen in the tray before setup was finished, or ""."""
+        """The folder chosen in Settings before setup was finished, or ""."""
         existing = _existing_config()
         if existing is None or existing.setup.onboarding_completed:
             return ""
@@ -1351,172 +1259,36 @@ def build_router(
         # What a new install starts with is nobody's choice.
         return "" if folder == str(config_path.parent) else folder
 
-    def _storage_page(path: str, problem_html: str = "") -> str:
-        path_val = html.escape(path)
-        is_windows = os.name == "nt"
-        if is_windows:
-            help_html = (
-                '<span class="muted">Games can take tens of GB. If you choose a USB '
-                f"drive, keep it plugged in.{_free_space(path)}<br>To pick the folder "
-                "in a Windows window instead, click the Soccer-Cam icon by the clock "
-                "and choose <strong>Video folder...</strong></span>"
-            )
+    def _storage_page(path: str, problem: str = "") -> str:
+        space = folder_list.free_space(path)
+        if space:
+            space = f" {html.escape(Path(path).drive or path)} has {space}."
+        if os.name == "nt":
+            help_html = "Games can take tens of GB. If you choose a USB drive, keep it plugged in."
         else:
             help_html = (
-                '<span class="muted">Games can take tens of GB. In Docker this is '
-                "the folder inside the container (usually "
-                f"<code>/app/shared_data</code>).{_free_space(path)}</span>"
+                "Games can take tens of GB. In Docker this is the folder inside the "
+                "container (usually <code>/app/shared_data</code>)."
             )
         body = (
-            problem_html
-            + '<form method="post" action="/setup/storage" id="storage-form">'
-            "<label>Storage path"
-            f'<input name="storage_path" id="storage-input" type="text" '
-            f'value="{path_val}" required spellcheck="false" '
-            'style="font-family: ui-monospace, Consolas, monospace;">'
-            f"{help_html}"
-            "</label>"
-            '<div class="row">'
-            '<button type="button" class="btn btn-ghost" id="browse-btn">'
-            "Browse…</button>"
-            "</div>"
-            '<div id="browse-modal" style="display:none; margin-top:0.75rem; '
-            "padding:12px; border:1px solid var(--color-border); "
-            'border-radius:4px; background:var(--color-bg-card);"></div>'
+            '<form method="post" action="/setup/storage" id="storage-form">'
+            + folder_list.field("storage_path", "Folder for your games", path, problem)
+            + f'<p class="muted">{help_html}{space}</p>'
             '<div class="row">'
             '<a class="btn-ghost btn" href="/setup/welcome">Back</a>'
             '<button class="btn" type="submit">Next</button>'
-            "</div></form>" + _STORAGE_PICKER_JS
+            "</div></form>" + folder_list.JS
         )
         return _page("storage", "Storage", "Where do videos go?", body)
 
-    @router.get("/storage/browse", response_class=HTMLResponse)
-    def storage_browse(at: str | None = Query(None)) -> HTMLResponse:
-        """Render a directory listing fragment for the in-page browse modal.
-
-        ``at`` is the directory to list. Empty/missing → top level
-        (drives on Windows, root on Unix). Accepts UNC paths
-        (``\\\\server\\share``) so users can pick into network shares
-        the service can reach.
-        """
-        # Persistent header lets users type any path (drive letter,
-        # UNC, anywhere) and Go to it — useful for network shares
-        # that aren't in the drive listing.
-        current = at or ""
-        header_html = (
-            '<form id="browse-go-form" class="row" style="margin-bottom:0.5rem;">'
-            f'<input id="browse-go-input" type="text" value="{html.escape(current)}" '
-            'placeholder="C:\\path\\to\\folder or \\\\server\\share" '
-            'spellcheck="false" '
-            'style="flex:1; font-family: ui-monospace, Consolas, monospace;">'
-            '<button type="submit" class="btn btn-ghost">Go</button>'
-            '<button type="button" class="btn btn-ghost" id="browse-close">Close</button>'
-            "</form>"
-        )
-
-        if not current:
-            if os.name == "nt":
-                drives = _list_drives()
-                drive_buttons = "".join(
-                    f'<button type="button" class="path-chip" '
-                    f'data-path="{html.escape(p)}">{html.escape(p)}</button>'
-                    for p in drives
-                )
-                network_help = (
-                    '<div class="muted" style="margin-top:0.75rem;">'
-                    "Network share? Type the UNC path "
-                    "(<code>\\\\server\\share</code>) into the box above "
-                    "and click Go. Per-user mapped letter drives won't "
-                    "appear here — the service runs under an account of its own "
-                    "and doesn't see your session's drive mappings."
-                    "</div>"
-                )
-                return HTMLResponse(
-                    header_html
-                    + '<div class="muted">Local drives</div>'
-                    + f'<div class="path-list">{drive_buttons}</div>'
-                    + network_help
-                )
-            return HTMLResponse(
-                header_html
-                + '<div class="muted">Filesystem</div>'
-                + '<div class="path-list">'
-                + '<button type="button" class="path-chip" data-path="/">/</button>'
-                + "</div>"
-            )
-
-        path_obj = Path(current)
-        try:
-            is_dir = path_obj.is_dir()
-        except OSError as exc:
-            return HTMLResponse(
-                header_html
-                + f'<div class="banner banner--bad">Cannot access: {html.escape(str(path_obj))} '
-                + f"&mdash; {html.escape(str(exc))}</div>"
-            )
-        if not is_dir:
-            return HTMLResponse(
-                header_html
-                + f'<div class="banner banner--bad">Not a directory: {html.escape(str(path_obj))}</div>'
-            )
-
-        # Parent navigation. Drive roots (C:\) and UNC share roots
-        # (\\server\share) loop back on .parent — send those to the
-        # top-level "Drives" view instead.
-        parent = path_obj.parent
-        s = str(path_obj)
-        is_drive_root = os.name == "nt" and str(parent) == s
-        is_unc_share_root = (
-            os.name == "nt" and s.startswith("\\\\") and len(path_obj.parts) <= 2
-        )
-        if is_drive_root or is_unc_share_root:
-            parent_html = (
-                '<button type="button" class="path-chip" data-path="">← Drives</button>'
-            )
-        else:
-            parent_html = (
-                '<button type="button" class="path-chip" '
-                f'data-path="{html.escape(str(parent))}">'
-                f"← {html.escape(parent.name or str(parent))}</button>"
-            )
-
-        subdirs = _list_subdirs(str(path_obj))
-        subdir_buttons = "".join(
-            f'<button type="button" class="path-chip" '
-            f'data-path="{html.escape(str(path_obj / name))}">'
-            f"{html.escape(name)}/</button>"
-            for name in subdirs
-        )
-        if not subdirs:
-            subdir_buttons = '<span class="muted">(no subdirectories)</span>'
-
-        return HTMLResponse(
-            header_html
-            + '<div class="row" style="justify-content:space-between;">'
-            + f"<div>{parent_html}</div>"
-            + '<button type="button" class="btn" id="use-this-path" '
-            + f'data-path="{html.escape(str(path_obj))}">Use this folder</button>'
-            + "</div>"
-            + '<div class="muted" style="margin-top:0.5rem; '
-            + 'font-family: ui-monospace, Consolas, monospace;">'
-            + f"{html.escape(str(path_obj))}</div>"
-            + '<div class="path-list" style="margin-top:0.5rem;">'
-            + f"{subdir_buttons}</div>"
-        )
-
     @router.post("/storage", response_class=HTMLResponse)
     def storage_post(request: Request, storage_path: str = Form(...)) -> Response:
-        # Nothing comes before this step, so a restart of the service (which
-        # follows a folder chosen in the tray) does not send anyone back.
+        # Nothing comes before this step, so a restart of the service does not send
+        # anyone back.
         token, state = _get_or_create(request)
-        chosen = storage_path.strip()
-        if os.name == "nt" and chosen:
-            problem = cannot_save_in(chosen)
-            if problem:
-                return HTMLResponse(
-                    _storage_page(chosen, storage_problem_html(chosen, problem)),
-                    status_code=422,
-                )
+        chosen, problem = video_folder.prepare(storage_path.strip(), state.storage_path)
+        if problem:
+            return HTMLResponse(_storage_page(chosen, problem), status_code=422)
         state.storage_path = chosen
         state.storage_in_settings = _folder_in_settings()
         return _redirect_with_cookie("/setup/camera", token)
@@ -1664,7 +1436,7 @@ def build_router(
             return {"ok": False, "message": "Enter the camera's address first."}
         if not password:
             return {"ok": False, "message": _PASSWORD_FIRST}
-        result = await _test_connection(ip, username, password)
+        result = await test_connection(ip, username, password)
         logger.info("SETUP: connection test of %r: %s", ip, result["message"])
         return result
 
@@ -1731,13 +1503,14 @@ def build_router(
         return {"ok": False, "message": await _no_camera_message(ip)}
 
     @router.post("/camera", response_class=HTMLResponse)
-    def camera_post(
+    async def camera_post(
         request: Request,
         camera_type: str = Form(...),
         camera_name: str = Form(...),
         camera_ip: str = Form(...),
         camera_username: str = Form(...),
         camera_password: str = Form(""),
+        anyway: bool = Form(False),
     ) -> Response:
         token = request.cookies.get(cookie_name())
         state = get(token)
@@ -1745,7 +1518,8 @@ def build_router(
             return RedirectResponse(url="/setup/welcome", status_code=303)
         entered = {
             "camera_type": camera_type,
-            "camera_name": camera_name.strip() or "default",
+            "camera_name": camera_names.named(camera_name, state.camera_name)
+            or "default",
             "camera_ip": camera_ip.strip(),
             "camera_username": camera_username.strip() or "admin",
         }
@@ -1762,16 +1536,38 @@ def build_router(
         for name, value in entered.items():
             setattr(state, name, value)
         state.camera_password = password
+        if not anyway:
+            result = await test_connection(
+                state.camera_ip, state.camera_username, password
+            )
+            if not result["ok"]:
+                return HTMLResponse(
+                    _camera_page(
+                        _camera_body(state, result["message"], can_continue=True)
+                    ),
+                    status_code=422,
+                )
+            # The camera knows its own make better than the form does.
+            state.camera_type = result["camera_type"]
         state.camera_skipped = False
         state.camera_settings = []
-        # A Reolink is configured through its own API next; other makes go on.
+        # A Reolink that answers is configured through its own API next.
         nxt = (
-            "/setup/camera/configure" if camera_type == "reolink" else "/setup/tracking"
+            "/setup/camera/configure"
+            if state.camera_type == "reolink" and not anyway
+            else "/setup/tracking"
         )
         return _redirect_with_cookie(nxt, token)
 
     def _reolink_for(state):
         from video_grouper.cameras.reolink import ReolinkCamera
+
+        existing = _existing_config()
+        name = state.camera_name.lower()
+        sound_off = any(
+            c.name.lower() == name and not c.record_sound
+            for c in (existing.cameras if existing else [])
+        )
 
         return ReolinkCamera(
             CameraConfig(
@@ -1780,6 +1576,7 @@ def build_router(
                 device_ip=state.camera_ip,
                 username=state.camera_username,
                 password=state.camera_password,
+                record_sound=not sound_off,
             ),
             storage_path=str(config_path.parent),
         )
@@ -1992,21 +1789,43 @@ def build_router(
             return storage_path
         return service_storage
 
-    def _ttt_teams(storage: str | None, status: dict) -> dict[str, str] | None:
+    def _ttt_teams(
+        storage: str | None, status: dict, picked: str = ""
+    ) -> dict[str, str] | None:
+        """The teams to choose from. An archived team is only among them while it
+        is in use: saved in the settings, or ``picked`` earlier in this setup."""
         if not storage or not status.get("authenticated"):
             return None
         use_shared = ttt_client is not None and storage == service_storage
         api = ttt_client if use_shared else TTTApiClient(api_base_url, storage)
         assert api is not None
+        saved = _existing_config()
+        in_use = {picked}
+        if saved is not None:
+            in_use |= {saved.ttt.team_id, *saved.ttt.shared_team_ids}
+
+        def offered() -> dict[str, str]:
+            rows = api.get_team_assignments()
+            archived = {
+                row.get("team_id")
+                for row in (rows if isinstance(rows, list) else [])
+                if isinstance(row, dict) and row.get("archived") is True
+            }
+            return {
+                team_id: name
+                for team_id, name in managed_team_choices(rows).items()
+                if team_id not in archived or team_id in in_use
+            }
+
         try:
-            choices = managed_team_choices(api.get_team_assignments())
+            choices = offered()
             if not choices:
                 # The claim at sign-in may have failed (TTT briefly down): claim
                 # now, then list again, so an approved manager can link a team.
                 from video_grouper.web.auth_server import auto_claim_camera_manager
 
                 auto_claim_camera_manager(api)
-                choices = managed_team_choices(api.get_team_assignments())
+                choices = offered()
             return choices
         except Exception as exc:
             logger.warning("SETUP: could not list managed teams: %s", exc)
@@ -2053,7 +1872,9 @@ def build_router(
         status = _ttt_status(storage)
         existing = _existing_config()
         configured_id = state.ttt_team_id or (existing.ttt.team_id if existing else "")
-        resp = _ttt_page(status, _ttt_teams(storage, status), configured_id)
+        resp = _ttt_page(
+            status, _ttt_teams(storage, status, state.ttt_team_id), configured_id
+        )
         resp.set_cookie(
             key=cookie_name(),
             value=token,
@@ -2068,7 +1889,7 @@ def build_router(
         token, state = _get_or_create(request)
         storage = _ttt_storage_for_wizard(state.storage_path)
         status = _ttt_status(storage)
-        choices = _ttt_teams(storage, status)
+        choices = _ttt_teams(storage, status, state.ttt_team_id)
         if choices is None or team_id not in choices:
             return _ttt_page(
                 status,
@@ -2189,7 +2010,7 @@ def build_router(
         )
 
     @router.get("/youtube", response_class=HTMLResponse)
-    def youtube_get(request: Request) -> HTMLResponse:
+    def youtube_get(request: Request, ready: bool = False) -> Response:
         token, state = _get_or_create(request)
         # State is read from disk: did the user already drop in a
         # client_secret, and have they completed OAuth? The OAuth
@@ -2208,6 +2029,15 @@ def build_router(
                 if conn["connected"] and conn["quota_project"]
                 else None
             )
+            if (
+                ready
+                and conn["connected"]
+                and conn["quota_project"]
+                and not conn["no_channel"]
+                and not long_uploads_blocked(long_uploads)
+            ):
+                # Just set up: only a Continue button would be left here.
+                return _redirect_with_cookie("/setup/summary", token)
             body = _render_publisher_youtube_body(
                 conn, byo, long_uploads, sharing_note=_sharing_note()
             )
@@ -2285,30 +2115,32 @@ def build_router(
         state = get(token)
         if state is None or not state.is_complete:
             return RedirectResponse(url="/setup/welcome", status_code=303)
-        # Reflect filesystem state for YouTube — token.json is the
-        # source of truth for "did OAuth succeed". The /finish handler
-        # uses the same check to decide whether to set
-        # [YOUTUBE].enabled = true in config.ini.
+        # token.json is the source of truth for "did the YouTube sign-in succeed".
         from video_grouper.web.youtube_connect import youtube_connection
 
-        yt_token = Path(state.storage_path) / "youtube" / "token.json"
+        existing = _existing_config()
         conn = youtube_connection(Path(state.storage_path))
+        connected = conn["connected"] or _youtube_token(state).exists()
         uploads = False
         if conn["connected"] and not conn["quota_project"]:
             youtube = (
-                "Connected. Uploads wait until your "
-                '<a href="/setup/youtube">upload allowance</a> is set up'
+                "Connected. Uploads won&rsquo;t start until you set up your "
+                '<a href="/setup/youtube">upload allowance</a>'
             )
-        elif conn["connected"] or yt_token.exists():
+        elif connected and not _uploads_on(state, existing, connected):
+            youtube = (
+                "Connected, but uploads are off &mdash; turn them on in "
+                '<a href="/config#sec-youtube">Settings</a>'
+            )
+        elif connected:
             uploads = True
-            youtube = "Connected. Finished games upload by themselves"
+            youtube = "Connected. Finished games upload automatically"
         else:
             youtube = (
                 "<span class='muted'>Not set up &mdash; you can do it later from "
                 "the Status page</span>"
             )
         yt_line = f"<dt>YouTube</dt><dd>{youtube}</dd>"
-        existing = _existing_config()
         if state.tracking:
             tracking = _tracking_summary(state.tracking)
         elif _should_seed_pipeline(existing):
@@ -2386,7 +2218,7 @@ def build_router(
         status = _ttt_status(ttt_storage)
         signed_in = bool(status.get("authenticated"))
         if state.ttt_team_id:
-            choices = _ttt_teams(ttt_storage, status)
+            choices = _ttt_teams(ttt_storage, status, state.ttt_team_id)
             if choices is None or state.ttt_team_id not in choices:
                 return RedirectResponse(url="/setup/ttt", status_code=303)
         config = _build_config(state, existing, signed_in=signed_in)
@@ -2427,7 +2259,7 @@ def build_router(
 
 def _nothing_answered(address: str) -> str:
     return (
-        f"Nothing answered at {address}. Check the address, and that the camera "
+        f"No response from {address}. Check the address, and make sure the camera "
         "is on and connected to this network."
     )
 
@@ -2446,7 +2278,7 @@ def _kept_password(state, address: str, username: str) -> str:
     return state.camera_password
 
 
-async def _test_connection(address: str, username: str, password: str) -> dict:
+async def test_connection(address: str, username: str, password: str) -> dict:
     """Sign in to the camera and say how it went, always in words."""
     from video_grouper.cameras.discovery import anything_answers, identify_camera
 
@@ -2460,7 +2292,7 @@ async def _test_connection(address: str, username: str, password: str) -> dict:
         logger.warning("SETUP: connection test failed (%s)", type(exc).__name__)
         return {
             "ok": False,
-            "message": f"The test of {address} didn't finish. Try again.",
+            "message": f"Couldn't finish testing {address}. Try again.",
         }
 
     camera_type, info = found
@@ -2473,6 +2305,8 @@ async def _test_connection(address: str, username: str, password: str) -> dict:
         "camera_type": camera_type,
         "name": info.name,
         "model": info.model,
+        "serial": info.serial,
+        "mac": info.mac,
         "message": f"Connected to {model}{name}",
     }
 
@@ -2483,7 +2317,7 @@ async def _no_camera_message(address: str) -> str:
 
     if await is_a_camera(address):
         return (
-            "The camera refused the sign-in. Check the user name and password. "
+            "The camera rejected the sign-in. Check the username and password. "
             "After several wrong tries, wait 5 minutes."
         )
     if not await anything_answers(address):
@@ -2518,7 +2352,10 @@ def _upsert_camera(cameras: list[dict], state) -> list[dict]:
         password=state.camera_password,
         serial=getattr(state, "camera_serial", ""),
         mac=getattr(state, "camera_mac", ""),
-    ).model_dump()
+    ).model_dump(exclude_unset=True)
+    # Someone who sets up a camera again wants it on. What setup doesn't ask (its
+    # sound, channel, ports) isn't in the entry: a known camera keeps its own.
+    entry["enabled"] = True
     # An identity this run did not read must not wipe one already on file.
     for key in ("serial", "mac"):
         if not entry[key]:
@@ -2590,6 +2427,19 @@ def _should_seed_pipeline(existing: Config | None) -> bool:
     )
 
 
+def _youtube_token(state) -> Path:
+    return Path(state.storage_path) / "youtube" / "token.json"
+
+
+def _uploads_on(state, existing: Config | None, connected: bool) -> bool:
+    """Whether games upload once setup is saved: when YouTube was connected in this
+    setup, else as it was. So adding a camera leaves the choice in Settings alone."""
+    if existing is not None and existing.setup.onboarding_completed:
+        if existing.youtube.enabled or getattr(state, "youtube_was_connected", True):
+            return existing.youtube.enabled
+    return connected
+
+
 def _build_config(
     state, existing: Config | None = None, *, signed_in: bool = False
 ) -> Config:
@@ -2602,7 +2452,8 @@ def _build_config(
       * ``STORAGE.path``            -- not the section, so min_free_gb survives
       * ``cameras``                 -- upserted by name, not replaced; left
                                        alone when the camera step was skipped
-      * ``YOUTUBE.enabled``         -- not the section, so playlists survive
+      * ``YOUTUBE.enabled``         -- when connected in this setup; not the
+                                       section, so playlists survive
       * ``SETUP.onboarding_completed``
       * ``PIPELINE``                -- the ball-tracking answer; homegrown on
                                        initial setup when the step was not
@@ -2626,8 +2477,9 @@ def _build_config(
         data["TTT"]["enabled"] = True
     team_id = getattr(state, "ttt_team_id", "")
     if team_id:
+        if team_id != data["TTT"]["team_id"]:
+            data["TTT"]["shared_team_ids"] = []
         data["TTT"]["team_id"] = team_id
-        data["TTT"]["shared_team_ids"] = []
         data["TTT"]["enabled"] = True
 
     # Storage: the path only. Replacing the section would reset min_free_gb.
@@ -2635,12 +2487,11 @@ def _build_config(
     storage["path"] = state.storage_path
     data["STORAGE"] = storage
 
-    # YOUTUBE.enabled tracks whether the user completed the OAuth flow
-    # (token.json exists). Skipping the YouTube step leaves it disabled. Only
-    # the flag: privacy_status, the playlists and playlist_map are the user's.
-    yt_token = Path(state.storage_path) / "youtube" / "token.json"
+    # Only the flag: privacy_status, the playlists and playlist_map are the user's.
     youtube = dict(data.get("YOUTUBE") or {})
-    youtube["enabled"] = yt_token.exists()
+    youtube["enabled"] = _uploads_on(
+        state, existing, connected=_youtube_token(state).exists()
+    )
     data["YOUTUBE"] = youtube
 
     if not state.camera_skipped:

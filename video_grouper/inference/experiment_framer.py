@@ -77,6 +77,9 @@ class TrackConfig:
     play_center_deg: float = 30.0
     play_zone_kth: int = 1
     play_zone_scale_by_field: bool = False
+    # Charge ``play_zone_cost`` only to finds beside the field: one within the outline or on its line is never too far
+    # from the players. A long ball or a cleared one is often far from them; a spare ball mostly lies beside the field.
+    play_only_beside: bool = False
     # Waive the player prior on strong near rows independently confirmed by detector B.
     play_zone_detector_agreement: bool = False
     restart_deg_cost: float = 0.0
@@ -124,6 +127,11 @@ class PathConfig:
     pan_edge: float = 0.9
     tilt_dead_zone: float = 0.35
     tilt_edge: float = 0.85
+    # Aim this share of the half view below the ball, so the ball sits above the middle.
+    tilt_aim: float = 0.0
+    # The same for play near the camera, reached where the view is 1.5 times its narrowest and
+    # wider; negative aims above the ball, so that players behind it show. None: as far away.
+    tilt_aim_near: float | None = None
     pan_speed_deg_s: float = 30.0
     pan_accel_deg_s2: float = 40.0
     tilt_speed_deg_s: float = 8.0
@@ -133,6 +141,8 @@ class PathConfig:
     lens_smooth: tuple = (4.0, 200.0, 2000.0)
     lens_dead_zone_deg: float = 2.5
     max_blank: float = 0.04  # planning margin under the 0.05 limit
+    # Stay this far inside that range: stabilization moves the picture a little afterwards.
+    blank_margin_deg: float = 0.0
     # Aim the camera at the ball track's flight arcs instead of their straight fill. Off: the
     # camera only has to keep a flight in view, and the arc would make it bob.
     camera_follows_flight_arc: bool = False
@@ -318,6 +328,17 @@ def remove_fixed(
     return kept, int(sum(m.sum() for m in marks))
 
 
+def outside(xy, outline) -> np.ndarray:
+    """Which source pixels lie beyond the field outline; one on its line does not."""
+    import cv2  # noqa: PLC0415
+
+    field = np.asarray(outline, dtype=np.float32).reshape(-1, 1, 2)
+    return np.array(
+        [cv2.pointPolygonTest(field, (float(x), float(y)), False) < 0 for x, y in xy],
+        dtype=bool,
+    )
+
+
 def track_ball(
     times,
     rows,
@@ -329,11 +350,15 @@ def track_ball(
     field_yaw_span_deg=None,
     play_zone_support=None,
     gap_diameter_px=NEAR_PX,
+    outline=None,
 ):
     """Shortest path over rows. Return the index (or -1) and link flag per frame.
 
     ``play_zone_support`` marks candidates whose detector agreement waives the player prior.
+    ``outline`` is the field in source pixels, which ``cfg.play_only_beside`` needs.
     """
+    if cfg.play_only_beside and outline is None:
+        raise ValueError("play_only_beside needs the field outline")
     n = len(times)
     step = float(np.median(np.diff(times))) if n > 1 else 0.2
     K = max(1, int(round(cfg.max_link_s / step)))
@@ -411,6 +436,8 @@ def track_ball(
                     cfg.play_center_deg * scale
                 )
                 out_of_play = (dist_deg > (cfg.play_lonely_deg * scale)) & far_center
+                if cfg.play_only_beside:
+                    out_of_play &= outside(r[:, :2], outline)
                 if play_zone_support is not None:
                     out_of_play &= ~play_zone_support[k]
                 e = e + cfg.play_zone_cost * out_of_play
@@ -1021,6 +1048,9 @@ def plan_clip(
     near_canvas: NearCanvas | None = None,
     recover_camera_track: bool = False,
     reference_projection: bool = True,
+    put_in: dict[int, tuple[float, float]] | None = None,
+    confirm: dict[int, list] | None = None,
+    hold_exits: bool = False,
 ):
     """Plan a camera path for global frames ``[g_start, g_end)``.
 
@@ -1032,7 +1062,11 @@ def plan_clip(
     The caller resolves the field and ball dimensions from recording metadata before planning.
     Set reference_projection to the renderer's projection mode for the planned output.
     ``camera_model``: a :class:`~video_grouper.inference.camera_model.CameraModel` with the
-    game's pose, needed when ``path_cfg.zoom_size_source == "camera_model"``."""
+    game's pose, needed when ``path_cfg.zoom_size_source == "camera_model"``.
+    ``put_in``: ``{frame: (x, y)}`` places for the ball once its track is chosen, as good as finds for the camera.
+    ``confirm``: ``{frame: [[x_px, y_px, score], ...]}``, the Hare's own finds; with them a doubtful find must be confirmed
+    (:mod:`video_grouper.inference.hare_confirm`).
+    ``hold_exits``: hold the camera where the ball left the field (:mod:`video_grouper.inference.exit_hold`)."""
     if path_cfg.zoom_size_source not in ("flat", "camera_model"):
         raise ValueError(f"unknown zoom_size_source {path_cfg.zoom_size_source!r}")
     if path_cfg.zoom_size_source == "camera_model" and camera_model is None:
@@ -1134,18 +1168,31 @@ def plan_clip(
 
         lo_y, hi_y = field_lateral_yaw_extent(polygon, width, SRC_HFOV)
         f_yaw_span = float(hi_y - lo_y)
-    choice, is_link = track_ball(
-        times[span],
-        rows,
-        geometry,
-        feet,
-        track_cfg,
-        image_size=(width, height),
-        player_angles=p_angles,
-        field_yaw_span_deg=f_yaw_span,
-        play_zone_support=play_zone_support,
-        gap_diameter_px=NEAR_PX * width / NATIVE[0] if near_canvas else NEAR_PX,
-    )
+
+    def choose(these: list):
+        return track_ball(
+            times[span],
+            these,
+            geometry,
+            feet,
+            track_cfg,
+            image_size=(width, height),
+            player_angles=p_angles,
+            field_yaw_span_deg=f_yaw_span,
+            play_zone_support=play_zone_support,
+            gap_diameter_px=NEAR_PX * width / NATIVE[0] if near_canvas else NEAR_PX,
+            outline=polygon,
+        )
+
+    if confirm is None:
+        choice, is_link = choose(rows)
+    else:
+        from video_grouper.inference.hare_confirm import confirmed  # noqa: PLC0415
+
+        hare = [confirm[int(f)] for f in frames[span]]
+        choice, is_link = confirmed(
+            choose, times[span], rows, hare, polygon, (width, height)
+        )
     ball_xy, conf = ball_series(times[span], rows, choice, is_link, geometry, track_cfg)
     straight = ball_xy.copy()
     arc_xy, lifted = lift_flights(
@@ -1158,6 +1205,7 @@ def plan_clip(
         track_cfg,
         image_size=(width, height),
     )
+    seen_xy, seen_conf = ball_xy, conf
     recovery = None
     if recover_camera_track:
         from video_grouper.inference.continuity_recovery import (
@@ -1183,17 +1231,38 @@ def plan_clip(
             polygon=polygon,
             geometry=geometry,
         )
-    # the arc stands where the recovery left the straight fill as it was
-    lifted &= np.all(ball_xy == straight, axis=1)
-    ball_est = np.where(lifted[:, None], arc_xy, ball_xy)
-    if path_cfg.camera_follows_flight_arc:
-        ball_xy = ball_est
+
+    def settled(xy, sure):
+        """The ball as given to the camera and as reported: filled, then with the arcs."""
+        if put_in:
+            xy, sure = np.array(xy, float), np.array(sure, float)
+            for i, frame in enumerate(frames[span]):
+                if int(frame) in put_in:
+                    xy[i], sure[i] = put_in[int(frame)], 1.0
+        # the arc stands where the recovery left the straight fill as it was
+        arced = lifted & np.all(xy == straight, axis=1)
+        est = np.where(arced[:, None], arc_xy, xy)
+        if path_cfg.camera_follows_flight_arc:
+            xy = est
+        return xy, sure, est, arced
+
+    # holding moves the camera only: the ball's own track is never given the held place
+    camera = None
+    if hold_exits:
+        from video_grouper.inference.exit_hold import held  # noqa: PLC0415
+
+        camera = settled(
+            *held(frames[span], times[span], seen_xy, seen_conf, ball_xy, conf, polygon)
+        )[:2]
+    ball_xy, conf, ball_est, lifted = settled(ball_xy, conf)
+    cam_xy, cam_conf = camera or (ball_xy, conf)
     sel = span[in_clip]
     f_upd, t_upd = frames[sel], times[sel]
     rows = [r for r, c in zip(rows, in_clip, strict=True) if c]
     sources = [s for s, c in zip(sources, in_clip, strict=True) if c]
     choice, is_link = choice[in_clip], is_link[in_clip]
     ball_xy, conf = ball_xy[in_clip], conf[in_clip]
+    cam_xy, cam_conf = cam_xy[in_clip], cam_conf[in_clip]
     ball_est, lifted = ball_est[in_clip], lifted[in_clip]
     boxes = [obs["player_boxes"][k] for k in sel]
     crowd = players_center(
@@ -1205,13 +1274,13 @@ def plan_clip(
 
     # --- per update targets, then onto every frame
     diam = np.full(len(sel), np.nan)
-    have = np.all(np.isfinite(ball_xy), axis=1)
+    have = np.all(np.isfinite(cam_xy), axis=1)
     if path_cfg.zoom_size_source == "camera_model":
         diam[have] = camera_model_diameter(
-            camera_model, ball_xy[have], field_size.ball_diameter_m
+            camera_model, cam_xy[have], field_size.ball_diameter_m
         )
     else:
-        diam[have] = expected_diameter(geometry, ball_xy[have])
+        diam[have] = expected_diameter(geometry, cam_xy[have])
     if path_cfg.view_width_m > 0.0:
         ball_d_m = max(float(field_size.ball_diameter_m), 0.05)
         diam_fill = np.nan_to_num(
@@ -1231,11 +1300,11 @@ def plan_clip(
     since = np.zeros(len(sel))
     last = -np.inf
     for k in range(len(sel)):
-        if conf[k] >= 1.0:
+        if cam_conf[k] >= 1.0:
             last = t_upd[k]
         since[k] = t_upd[k] - last
     lens = np.where(
-        conf >= 1.0,
+        cam_conf >= 1.0,
         lens,
         lens + path_cfg.lens_uncertain_deg_per_s * np.minimum(since, 3.0),
     )
@@ -1246,8 +1315,8 @@ def plan_clip(
         if len(f_upd) > 1
         else 20.0
     )
-    bf = to_frames(f_upd, ball_xy, all_frames)
-    cf = np.nan_to_num(to_frames(f_upd, conf, all_frames), nan=0.0)
+    bf = to_frames(f_upd, cam_xy, all_frames)
+    cf = np.nan_to_num(to_frames(f_upd, cam_conf, all_frames), nan=0.0)
     lf = to_frames(f_upd, lens, all_frames)
     lf = np.where(np.isfinite(lf), lf, path_cfg.lens_lost_deg)
     pf = to_frames(f_upd, crowd, all_frames)
@@ -1339,9 +1408,25 @@ def plan_clip(
         path_cfg.max_blank,
         reference_projection=reference_projection,
     )
+    aim = np.full(n, path_cfg.tilt_aim)
+    if path_cfg.tilt_aim_near is not None:
+        narrowest = path_cfg.lens_min_deg
+        aim = np.interp(
+            lens_path,
+            [narrowest, 1.5 * narrowest],
+            [path_cfg.tilt_aim, path_cfg.tilt_aim_near],
+        )
+    if path_cfg.blank_margin_deg:
+        spare = np.clip((tilt_hi - tilt_lo) / 2, 0.0, path_cfg.blank_margin_deg)
+        tilt_lo, tilt_hi = tilt_lo + spare, tilt_hi - spare
     tilt = l1_path_chunked(
         [
-            (ball_pitch, path_cfg.tilt_dead_zone * half_v, w_ball, 0),
+            (
+                ball_pitch + aim * half_v,
+                path_cfg.tilt_dead_zone * half_v,
+                w_ball,
+                0,
+            ),
             (ball_pitch, path_cfg.tilt_edge * half_v, path_cfg.edge_weight * w_ball, 0),
             (crowd_pitch, path_cfg.tilt_dead_zone * half_v, w_lost, 0),
             # the blank-share range is soft: hard bounds that move faster than the
@@ -1387,7 +1472,7 @@ def plan_clip(
         ),
         "bridged_frames": int(((conf > 0) & (conf < 1)).sum()),
         "flight_arc_frames": int(lifted.sum()),
-        "lost_frames": int((~have).sum()),
+        "lost_frames": int((~np.all(np.isfinite(ball_xy), axis=1)).sum()),
         "restarts": int(((choice >= 0) & ~is_link).sum()),
         "fps": fps,
         "seconds": time.monotonic() - started,

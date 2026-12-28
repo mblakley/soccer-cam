@@ -19,6 +19,7 @@ from .tasks.archive import ArchiveTask
 from .tasks.clip.clip_request_task import ClipRequestTask
 from .tasks.clips.clip_extraction_task import ClipExtractionTask
 from .tasks.clips.highlight_compilation_task import HighlightCompilationTask
+from .tasks.clips.tag_clip_task import TagClipTask
 from .tasks.ntfy.game_end_task import GameEndTask
 from .tasks.ntfy.game_start_task import GameStartTask
 from .tasks.ntfy.team_info_task import TeamInfoTask
@@ -43,6 +44,7 @@ def _register_common_tasks() -> None:
     task_registry.register_task(ClipRequestTask)
     task_registry.register_task(ClipExtractionTask)
     task_registry.register_task(HighlightCompilationTask)
+    task_registry.register_task(TagClipTask)
     # PipelineTask is import-light (the manifest carries step state and the
     # runner constructs steps lazily), so both the service and tray bundles
     # register it — the tray runs tray-runtime steps (e.g. autocam) from it.

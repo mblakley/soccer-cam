@@ -29,6 +29,14 @@ def mock_file_system():
     yield None
 
 
+@pytest.fixture(autouse=True)
+def nobody_is_recorded(monkeypatch):
+    """Whoever installed Soccer-Cam on this computer."""
+    monkeypatch.setattr(
+        "video_grouper.utils.private_files._recorded_user", lambda: None
+    )
+
+
 @pytest.fixture
 def notes(monkeypatch):
     values: dict[str, str] = {}
@@ -236,6 +244,10 @@ class TestCommand:
         monkeypatch.setattr(
             service_access, "_configured_folders", lambda path: [r"C:\videos"]
         )
+        self.recorded: list[Path] = []
+        monkeypatch.setattr(
+            "video_grouper.utils.private_files.record_person", self.recorded.append
+        )
         self.folder, self.notes, self.problems = folder, notes, []
 
     def _allow(self, path):
@@ -254,11 +266,19 @@ class TestCommand:
     def test_an_upgrade_also_opens_the_configured_folders(self, monkeypatch, before):
         assert self._run(monkeypatch, before) == 0
         assert self.opened == [self.folder, Path(r"C:\videos")]
+        assert self.recorded == [Path(r"C:\videos")]  # where the tray's log is
 
     def test_nothing_is_opened_once_the_service_is_limited(self, monkeypatch):
         """From then on it could write what config.ini names, and make links."""
         assert self._run(monkeypatch, service_access.ACCOUNT) == 0
         assert self.opened == []
+
+    def test_an_update_gives_the_person_the_games_in_the_data_folder(self, monkeypatch):
+        """Those of a version that ran as SYSTEM, which the service can't give."""
+        given = []
+        monkeypatch.setattr(service_access, "_give_games", given.append)
+        assert self._run(monkeypatch, service_access.ACCOUNT) == 0
+        assert given == [self.folder]
 
     def test_a_folder_it_cannot_open_is_noted(self, monkeypatch):
         self.problems = [r"C:\videos is not there."]

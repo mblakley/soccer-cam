@@ -18,12 +18,12 @@ import asyncio
 import json
 import logging
 import os
+import shutil
 from collections.abc import Iterator
 from concurrent.futures import Future, ThreadPoolExecutor
 from contextlib import ExitStack
 from dataclasses import dataclass
 from pathlib import Path
-from tempfile import TemporaryDirectory
 from typing import TYPE_CHECKING, Literal, cast
 
 from pydantic import BaseModel
@@ -56,7 +56,7 @@ from video_grouper.inference.cylindrical_view import (
     warp_crop_maps,
     yaw_pitch_to_pixel,
 )
-from video_grouper.pipeline import register_step
+from video_grouper.pipeline import register_step, standstill
 from video_grouper.pipeline.base import PipelineStep, StepContext
 from video_grouper.pipeline.frame_consumer import (
     FrameConsumer,
@@ -75,18 +75,24 @@ from video_grouper.pipeline.steps.render_stitch import (
 from video_grouper.pipeline.steps.render_video import (
     FRAMES_AHEAD,
     WARP_THREADS,
+    DecodeTimes,
     ReadAhead,
     YuvPlanes,
     add_render_stream,
     hardware_decode_available,
     hardware_decode_suitable,
     hardware_encode_available,
+    intel_decode_suitable,
+    intel_encode_available,
     native_frames,
     open_render_source,
     warp_yuv,
     yuv_planes,
 )
+from video_grouper.utils import intel_video
 from video_grouper.utils.atomic_json import write_json
+from video_grouper.utils.game_files import scratch_folder
+from video_grouper.utils.intel_video import IntelDecoder
 from video_grouper.utils.video_rotation import RotatedVideoError
 
 logger = logging.getLogger(__name__)
@@ -156,14 +162,17 @@ class RenderStepConfig(BaseModel):
     # Pan clamp padding beyond the field's lateral extent.
     render_yaw_padding_deg: float = 8.0
     render_video_bitrate: str = "8M"
-    # Where the source is decoded. "hardware" uses the graphics chip through
-    # Windows' D3D11 video interface and falls back to the CPU. It is used only
-    # for untagged limited-range 4:2:0 sources, where both give the same pixels. Copying each decoded picture back from the chip made whole renders
-    # slower on an Iris Xe laptop, so the CPU is the default.
-    render_decoder: Literal["software", "hardware"] = "software"
-    # "software" is libx264. "hardware" uses Windows Media Foundation, which is
-    # faster but looks worse at the same bitrate; it falls back to libx264.
-    render_encoder: Literal["software", "hardware"] = "software"
+    # Where the source is decoded. "auto" uses the decoder of an Intel graphics chip
+    # where there is one that gives the CPU's pixels, and the CPU otherwise.
+    # "hardware" also tries other chips, through Windows' D3D11 video interface.
+    # A chip is used only for untagged limited-range 4:2:0 sources, and a render
+    # that fails on it starts again on the CPU.
+    render_decoder: Literal["auto", "software", "hardware"] = "auto"
+    # "auto" uses Intel's encoder where it works, at a quarter more than the bitrate
+    # above, which gives the quality of libx264. "software" is libx264. "hardware"
+    # also tries other chips through Windows Media Foundation, which looks worse.
+    # A render that fails on a chip starts again on the CPU.
+    render_encoder: Literal["auto", "software", "hardware"] = "auto"
 
 
 # ---------------------------------------------------------------------------
@@ -564,12 +573,21 @@ def _render_video(
     Hardware decoding and encoding are tried first where the configuration allows
     them. If such a render fails for any reason it starts again on the CPU, so a
     driver fault costs time and never the video."""
-    hardware_decode = (
-        cfg.render_decoder == "hardware"
+    try_decoder = cfg.render_decoder != "software" and intel_video.chip_allowed
+    try_encoder = cfg.render_encoder != "software" and intel_video.chip_allowed
+    intel_decode = try_decoder and intel_decode_suitable(input_path)
+    hardware_decode = intel_decode or (
+        try_decoder
+        and cfg.render_decoder == "hardware"
         and hardware_decode_available()
         and hardware_decode_suitable(input_path)
     )
-    hardware_encode = cfg.render_encoder == "hardware" and hardware_encode_available()
+    standstill.moved()
+    intel_encode = try_encoder and intel_encode_available()
+    hardware_encode = intel_encode or (
+        try_encoder and cfg.render_encoder == "hardware" and hardware_encode_available()
+    )
+    standstill.moved()
     if hardware_decode or hardware_encode:
         try:
             return _render_once(
@@ -582,6 +600,8 @@ def _render_video(
                 stitch,
                 hardware_decode=hardware_decode,
                 hardware_encode=hardware_encode,
+                intel_decode=intel_decode,
+                intel_encode=intel_encode,
             )
         except RotatedVideoError:
             raise
@@ -625,6 +645,8 @@ def _render_once(
     *,
     hardware_decode: bool = False,
     hardware_encode: bool = False,
+    intel_decode: bool = False,
+    intel_encode: bool = False,
 ) -> tuple[int, int]:
     """One render pass. Decoding, warping and encoding run on their own threads;
     frames reach the encoder, and packets the file, in source order. A hardware
@@ -642,9 +664,13 @@ def _render_once(
 
     with ExitStack() as cleanup:
         in_container = cleanup.enter_context(
-            open_render_source(input_path, hardware_decode)
+            open_render_source(input_path, hardware_decode and not intel_decode)
         )
         in_video = in_container.streams.video[0]
+        decoder = IntelDecoder(in_video) if intel_decode else None
+        if decoder is not None:
+            cleanup.callback(decoder.close)
+            logger.info("render: decoding on the graphics chip (%s)", decoder.name)
         src_w = in_video.width
         src_h = in_video.height
         if motion is not None and motion.source_size != (src_w, src_h):
@@ -715,7 +741,31 @@ def _render_once(
             cfg.render_video_bitrate,
             _parse_bitrate(cfg.render_video_bitrate),
             hardware_encode,
+            intel_encode,
         )
+        if intel_encode:
+            logger.info("render: encoding on the graphics chip (%s)", out_stream.name)
+        times = (
+            DecodeTimes(in_video.average_rate, in_video.time_base)
+            if intel_encode
+            else None
+        )
+
+        clock = in_video.time_base
+        given, shown_at = 0, 0.0  # pictures given to the encoder; the last one's time
+
+        def write(frame: VideoFrame | None) -> None:
+            nonlocal given, shown_at
+            if frame is not None:
+                given += 1
+                if frame.pts is not None:
+                    shown_at = float(frame.pts * clock)
+                if times is not None:
+                    times.picture(cast(int, frame.pts))
+            for v_packet in out_stream.encode(frame):
+                if times is not None:
+                    times.stamp(v_packet)
+                out_container.mux(v_packet)
 
         out_audio: AudioStream | None = None
         audio_passthrough = False
@@ -750,7 +800,7 @@ def _render_once(
                         yield from cast("list[AudioFrame]", packet.decode())
                     continue
                 video_packets += bool(packet.size) and not packet.is_discard
-                for frame in native_frames(packet, input_path):
+                for frame in native_frames(packet, input_path, decoder):
                     sampling = (
                         motion.sampling_for(frame_idx, frame.pts, frame.time_base)
                         if motion is not None
@@ -824,10 +874,18 @@ def _render_once(
         items = ReadAhead(prepared(), FRAMES_AHEAD)
         # Stops and joins the decode thread before the pool and the containers close.
         cleanup.callback(items.close)
+
+        @cleanup.push
+        def say_where(_kind, exc, _trace) -> None:
+            if exc is not None:
+                logger.warning(
+                    "render: stopped after %d pictures, at %.2f s", given, shown_at
+                )
+
         for item in items:
+            standstill.moved()
             if isinstance(item, Future):
-                for v_packet in out_stream.encode(item.result()):
-                    out_container.mux(v_packet)
+                write(item.result())
             elif isinstance(item, av.Packet):
                 assert out_audio is not None
                 item.stream = out_audio
@@ -837,8 +895,7 @@ def _render_once(
                 for a_packet in out_audio.encode(item):
                     out_container.mux(a_packet)
 
-        for v_packet in out_stream.encode():
-            out_container.mux(v_packet)
+        write(None)
         if in_audio is not None and not audio_passthrough and out_audio is not None:
             for a_packet in out_audio.encode():
                 out_container.mux(a_packet)
@@ -1075,7 +1132,9 @@ class RenderStep(PipelineStep[RenderStepConfig]):
             read_media_spans,
             save_media_spans,
         )
+        from video_grouper.utils.settings_note import copy_note
 
+        await asyncio.to_thread(copy_note, str(in_path), str(out_path))
         save_media_spans(str(out_path), read_media_spans(str(in_path)))
         logger.info("render: wrote broadcast-style output to %s", out_path)
         return True
@@ -1103,19 +1162,23 @@ class RenderStep(PipelineStep[RenderStepConfig]):
             if stitch_path
             else None
         )
+        # An unfinished film of a run that was ended.
+        for left in out_path.parent.glob("render-motion-*/"):
+            shutil.rmtree(left, ignore_errors=True)
         # A clock or frame-count mismatch can surface at the end of decode.
         # Publish the staged encode only after the entire track has validated.
-        with TemporaryDirectory(prefix="render-motion-", dir=out_path.parent) as tmp:
-            staged = Path(tmp) / out_path.name
-            size = _render_video(
-                str(in_path),
-                str(staged),
-                camera_path_file,
-                field_polygon_path,
-                config or self.config,
-                motion,
-                stitch,
-            )
+        with scratch_folder(out_path.parent, "render-motion-") as tmp:
+            staged = tmp / out_path.name
+            with standstill.watched():
+                size = _render_video(
+                    str(in_path),
+                    str(staged),
+                    camera_path_file,
+                    field_polygon_path,
+                    config or self.config,
+                    motion,
+                    stitch,
+                )
             if source_stamp is not None:
                 current = in_path.stat()
                 if not os.path.samestat(source_stamp, current) or (

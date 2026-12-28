@@ -17,6 +17,7 @@ from ...utils.paths import (
     get_ntfy_processed_log_path,
     get_ntfy_service_state_path,
 )
+from ..ntfy_answers import is_answered, split_answer, tag_answer
 
 logger = logging.getLogger(__name__)
 
@@ -342,6 +343,9 @@ class NtfyService:
         self, group_dir: str, task_type: str, metadata: dict[str, Any] | None = None
     ) -> None:
         """Mark a directory as waiting for user input."""
+        if is_answered(group_dir, task_type):
+            self.mark_as_processed(group_dir)
+            return
         # Convert old metadata structure to new unified structure
         if metadata and "task_metadata" in metadata:
             # Already in new format
@@ -554,7 +558,10 @@ class NtfyService:
                         title=question_data["title"],
                         tags=question_data["tags"],
                         priority=question_data["priority"],
-                        actions=question_data["actions"],
+                        actions=[
+                            {**action, "body": tag_answer(action["body"], group_dir)}
+                            for action in question_data["actions"]
+                        ],
                     )
 
                     if success:
@@ -883,6 +890,9 @@ class NtfyService:
             f"Checking if response '{response}' matches task {input_type} in {group_dir}"
         )
 
+        response, about = split_answer(response)
+        if about and about != os.path.basename(os.path.normpath(group_dir)):
+            return False  # the answer to another recording's question
         response_lower = response.lower()
 
         # Check for question type in response
@@ -954,6 +964,7 @@ class NtfyService:
             metadata: Task metadata
             response: The user's response
         """
+        response, _ = split_answer(response)
         try:
             # Create the task using the factory
             from ..tasks.ntfy import NtfyTaskFactory

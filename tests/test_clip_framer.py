@@ -19,6 +19,7 @@ from training.cli.clip_framer import (  # noqa: E402
     route,
     track_ball,
 )
+from video_grouper.inference.experiment_framer import track_angles  # noqa: E402
 
 
 class FlatField:
@@ -285,3 +286,47 @@ def test_play_zone_requires_infield_player_coverage(player_count, expected_choic
     )
 
     assert (choice == expected_choice).all()
+
+
+@pytest.mark.parametrize(
+    "other, only_beside, expected_choice",
+    [
+        ((6500.0, 1500.0), False, 0),  # far from the players: given up wherever it is
+        ((7300.0, 1650.0), False, 0),
+        ((6500.0, 1500.0), True, 1),  # on the field: a long ball is followed
+        ((7200.0, 1500.0), True, 1),  # on the line is on the field
+        ((7300.0, 1650.0), True, 0),  # beside the field: a spare ball is not
+    ],
+)
+def test_only_a_ball_beside_the_field_is_too_far_from_the_players(
+    other, only_beside, expected_choice
+):
+    field = [[500, 600], [7200, 600], [7200, 1700], [500, 1700]]
+    size, times = (7680, 2160), np.arange(8) * 0.2
+    players = track_angles([(1000.0 + 20 * i, 900.0) for i in range(12)], *size)
+    choice, _ = track_ball(
+        times,
+        [np.array([[1100.0, 900.0, 0.35], [*other, 0.85]]) for _ in times],
+        FlatField(),
+        cfg=TrackConfig(
+            angular_link=True,
+            great_circle=True,
+            play_zone_cost=2.5,
+            play_zone_kth=4,
+            play_only_beside=only_beside,
+        ),
+        image_size=size,
+        player_angles=[players] * len(times),
+        outline=field,
+    )
+    assert (choice == expected_choice).all()
+
+
+def test_beside_the_field_needs_the_field():
+    with pytest.raises(ValueError, match="outline"):
+        track_ball(
+            [0.0],
+            [np.zeros((0, 3))],
+            FlatField(),
+            cfg=TrackConfig(play_only_beside=True),
+        )

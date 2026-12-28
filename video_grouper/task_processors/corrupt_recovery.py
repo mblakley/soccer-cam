@@ -223,6 +223,7 @@ async def recover_pipeline_input(
         camera_name=camera_name,
         camera_type=camera_type,
         corrupt_starts=corrupt_starts,
+        settings_note=True,
     )
     if not ok:
         return RecoveryOutcome(

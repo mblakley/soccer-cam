@@ -30,10 +30,10 @@ from collections.abc import Awaitable, Callable
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
-from urllib.parse import quote, urlsplit
+from urllib.parse import quote
 
 from fastapi import FastAPI, Form, HTTPException, Request, Response, UploadFile
-from fastapi.responses import HTMLResponse, PlainTextResponse, RedirectResponse
+from fastapi.responses import HTMLResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 
 from video_grouper.api_integrations.ttt_api import (
@@ -55,9 +55,17 @@ from video_grouper.utils.config import TTTConfig
 from video_grouper.utils.private_files import write_private
 from video_grouper.utils.service_access import cannot_save_in
 from video_grouper.utils.tray_presence import tray_is_running, tray_lock_path
+from video_grouper.web import (
+    camera_edit,
+    camera_names,
+    folder_list,
+    game_details,
+    overview,
+    waiting_page,
+)
 from video_grouper.web import chrome as _chrome
-from video_grouper.web import waiting_page
 from video_grouper.web.auth_status import clear_auth_needed, list_auth_needed
+from video_grouper.web.same_origin import LOOPBACK_HOSTS, protect
 
 logger = logging.getLogger(__name__)
 
@@ -67,46 +75,19 @@ _GAME_DIR_RE = re.compile(r"^\d{4}\.\d{2}\.\d{2}-\d{2}\.\d{2}\.\d{2}$")
 # How long a dashboard result message (?flash=...) stays readable.
 _FLASH_TTL_S = 120
 
-# Loopback Host values always accepted by the rebinding-defense middleware,
-# regardless of the configured bind. Anything else has to be the explicit bind.
-_LOOPBACK_HOSTS = frozenset({"localhost", "127.0.0.1", "::1", "[::1]"})
-
-_DEFAULT_PORTS = {"http": 80, "https": 443}
-
-
-def _origin_of(scheme: str, netloc: str) -> tuple[str, str, int] | None:
-    """Normalise ``scheme`` + ``host[:port]`` to a comparable origin.
-
-    Returns ``(scheme, hostname, port)`` with the scheme's default port
-    filled in, or None when the value can't be an http(s) origin.
-    """
-    scheme = scheme.lower()
-    if scheme not in _DEFAULT_PORTS or not netloc:
-        return None
-    parts = urlsplit(f"//{netloc}")
-    try:
-        port = parts.port
-    except ValueError:
-        return None
-    if not parts.hostname:
-        return None
-    return (scheme, parts.hostname.lower(), port or _DEFAULT_PORTS[scheme])
-
-
 _DASHBOARD_BODY = """\
 <main class="shell shell--rail">
 
 <aside class="rail">
   <h2>On this page</h2>
   <ul>
-    <li><a href="#auth">Authentication</a></li>
-    <li><a href="#youtube">YouTube</a></li>
-    <li><a href="#tray">Tray</a></li>
-    <li><a href="#updates">Updates</a></li>
-    <li><a href="#pipeline">Pipeline</a></li>
-    <li><a href="#cameras">Cameras</a></li>
-    <li><a href="#downloads">Failing downloads</a></li>
+    <li><a href="#overview">Overview</a></li>
     <li><a href="#games">Games</a></li>
+    <li><a href="#cameras">Cameras</a></li>
+    <li><a href="#youtube">YouTube</a></li>
+    <li><a href="#auth">Team Tech Tools</a></li>
+    <li><a href="#updates">Updates</a></li>
+    <li><a href="#advanced">Advanced</a></li>
   </ul>
 </aside>
 
@@ -114,18 +95,23 @@ _DASHBOARD_BODY = """\
 <div class="page-header">
   <div>
     <h1>Status</h1>
-    <p class="lede">What Soccer-Cam is doing now. Refreshes every 10s.</p>
   </div>
 </div>
 
-__AUTH_FLAGS_BANNER__
-__DETECTION_CPU_BANNER__
-__TEAM_GAME_NOTICE__
 __FLASH_BANNER__
+__OVERVIEW__
+__TEAM_GAME_NOTICE__
 
-<section class="panel" id="auth">
-<h2>Authentication</h2>
-__AUTH_BLOCK__
+<section class="panel" id="games">
+<h2>Games</h2>
+__GAMES_LIST__
+</section>
+
+__STUCK_NOW__
+
+<section class="panel" id="cameras">
+<h2>Cameras</h2>
+__CAMERAS_BLOCK__
 </section>
 
 <section class="panel" id="youtube">
@@ -133,9 +119,9 @@ __AUTH_BLOCK__
 __YOUTUBE_BLOCK__
 </section>
 
-<section class="panel" id="tray">
-<h2>Tray</h2>
-__TRAY_BLOCK__
+<section class="panel" id="auth">
+<h2>Team Tech Tools</h2>
+__AUTH_BLOCK__
 </section>
 
 <section class="panel" id="updates">
@@ -143,29 +129,53 @@ __TRAY_BLOCK__
 __UPDATES_BLOCK__
 </section>
 
+<details class="advanced" id="advanced">
+<summary>Advanced</summary>
+<p class="muted">Info for finding problems, and controls you rarely need.</p>
+__AUTH_FLAGS_BANNER__
+__DETECTION_CPU_BANNER__
+
+<section class="panel" id="game-controls">
+<h2>Process a game again</h2>
+__GAMES_BLOCK__
+</section>
+
+__STUCK_NONE__
+
 <section class="panel" id="pipeline">
-<h2>Pipeline</h2>
+<h2>Work in progress</h2>
 __QUEUES_BLOCK__
 </section>
 
-<section class="panel" id="cameras">
-<h2>Cameras</h2>
-__CAMERAS_BLOCK__
+<section class="panel" id="tray">
+<h2>The icon by the clock</h2>
+__TRAY_BLOCK__
 </section>
-
-<section class="panel" id="downloads">
-<h2>Downloads that keep failing</h2>
-__STUCK_BLOCK__
-</section>
-
-<section class="panel" id="games">
-<h2>Games</h2>
-__GAMES_BLOCK__
-</section>
+</details>
 
 </div>
 </main>
 """
+
+_STUCK_PANEL = """<section class="panel" id="downloads">
+<h2>Downloads that keep failing</h2>
+{}
+</section>"""
+
+
+def _fill_dashboard(parts: dict[str, str], stuck: list[dict]) -> str:
+    """The Status page's body. Failing downloads are shown at once when there are
+    any, and under Advanced when there are none."""
+    panel = _STUCK_PANEL.format(_render_stuck_downloads_section(stuck))
+    parts = {
+        **parts,
+        "STUCK_NOW": panel if stuck else "",
+        "STUCK_NONE": "" if stuck else panel,
+    }
+    body = _DASHBOARD_BODY
+    for name, value in parts.items():
+        body = body.replace(f"__{name}__", value)
+    return body
 
 
 def _capture_state(status: dict | None) -> str:
@@ -409,6 +419,97 @@ def _fmt_ts(ts: int | None) -> str:
     return datetime.fromtimestamp(int(ts), tz=UTC).strftime("%Y-%m-%d %H:%M:%S UTC")
 
 
+def _sign_in_again(storage: Path, provider: str) -> tuple[str, str] | None:
+    """Where to sign in to *provider* again, and what the button says. Only YouTube
+    has such a page; the others are only named."""
+    if provider != "youtube":
+        return None
+    from video_grouper.web.youtube_connect import youtube_connection
+
+    conn = youtube_connection(storage)
+    if conn["connected"] and not conn["quota_project"]:
+        return "/auth/youtube/quota", "Set up YouTube quota"
+    if conn["connected"] or (
+        conn["available"] and not (storage / "youtube" / "client_secret.json").exists()
+    ):
+        return "/auth/youtube/connect", "Reconnect YouTube"
+    return "/auth/youtube/start", "Re-authenticate"
+
+
+def _waiting_for_me(
+    storage: Path, games: list[dict], *, shared_routing: bool
+) -> dict[str, overview.Need]:
+    """By name, the games that only go on once the person has answered."""
+    if shared_routing:
+        return {
+            g["name"]: overview.Need(
+                "choose which game this is.",
+                f"/recordings/{quote(g['name'])}/game",
+                "Choose game",
+            )
+            for g in games
+            if g["status"] == "combined" and g.get("game_review_required")
+        }
+    return {
+        name: overview.Need(
+            "tell Soccer-Cam who played.",
+            f"/recordings/{quote(name)}/details",
+            "Say who played",
+        )
+        for name in game_details.waiting_games(storage)
+    }
+
+
+def _needs(
+    storage: Path,
+    *,
+    waiting: dict[str, overview.Need],
+    stuck: list[dict],
+    sound_failed: list[str],
+    youtube_problem: bool,
+    signed_out: bool,
+    update_ready: bool,
+) -> list[overview.Need]:
+    """Everything that waits for the person, for the top of the Status page."""
+    needs = [
+        overview.Need(f"{overview.when(name)}: {need.text}", need.href, need.label)
+        for name, need in waiting.items()
+    ]
+    flagged = {str(f.get("provider")) for f in list_auth_needed(storage)}
+    for provider in sorted(flagged):
+        href, _ = _sign_in_again(storage, provider) or ("#advanced", "")
+        name = {"youtube": "YouTube", "ttt": "Team Tech Tools"}.get(provider, provider)
+        needs.append(
+            overview.Need(f"{name} needs you to sign in again.", href, "Sign in")
+        )
+    if youtube_problem and "youtube" not in flagged:
+        needs.append(
+            overview.Need("YouTube needs your attention.", "#youtube", "Show it")
+        )
+    if signed_out and "ttt" not in flagged:
+        needs.append(
+            overview.Need("You're signed out of Team Tech Tools.", "/login", "Sign in")
+        )
+    if stuck:
+        needs.append(
+            overview.Need("A recording won't download.", "#downloads", "Show it")
+        )
+    for name in sound_failed:
+        needs.append(
+            overview.Need(
+                "Soccer-Cam couldn't change your camera's sound setting. Change it "
+                "in your camera's own app.",
+                f"/config/camera?name={quote(name)}",
+                "Show it",
+            )
+        )
+    if update_ready:
+        needs.append(
+            overview.Need("A Soccer-Cam update is ready.", "#updates", "Show it")
+        )
+    return needs
+
+
 def _render_auth_flags_banner(storage: Path) -> str:
     """Render a banner if any provider has flagged itself for re-auth."""
     flags = list_auth_needed(storage)
@@ -420,24 +521,12 @@ def _render_auth_flags_banner(storage: Path) -> str:
         provider = html.escape(provider_raw)
         msg = html.escape(f.get("last_error", ""))
         since = html.escape(f.get("since", ""))
-        # Per-provider Re-authenticate button. Only YouTube is wired
-        # right now; other providers still fall back to the generic
-        # prose below until they grow their own re-auth endpoint.
-        cta = ""
-        if provider_raw == "youtube":
-            from video_grouper.web.youtube_connect import youtube_connection
-
-            conn = youtube_connection(storage)
-            if conn["connected"] and not conn["quota_project"]:
-                href, label = "/auth/youtube/quota", "Set up YouTube quota"
-            elif conn["connected"] or (
-                conn["available"]
-                and not (storage / "youtube" / "client_secret.json").exists()
-            ):
-                href, label = "/auth/youtube/connect", "Reconnect YouTube"
-            else:
-                href, label = "/auth/youtube/start", "Re-authenticate"
-            cta = f' <a class="btn btn-ghost" href="{href}">{label}</a>'
+        action = _sign_in_again(storage, provider_raw)
+        cta = (
+            f' <a class="btn btn-ghost" href="{action[0]}">{action[1]}</a>'
+            if action
+            else ""
+        )
         rows.append(
             f"<li><strong>{provider}</strong> &mdash; "
             f"<code>{msg}</code> "
@@ -518,7 +607,7 @@ def _render_updates_section(snapshot: Any | None) -> str:
     rows = [
         f"<p>Version <code>{html.escape(str(snapshot.current_version))}</code>. "
         f"Automatic updates are {mode} "
-        '(change it in <a href="/config">Settings</a>, <code>[APP] auto_update</code>).</p>'
+        '(change it in <a href="/config#APP.auto_update">Settings</a>).</p>'
     ]
     if snapshot.currently_checking:
         rows.append("<p>Checking for updates now.</p>")
@@ -792,6 +881,7 @@ def _render_youtube_section(storage: Path, config_path: Path | None = None) -> s
     """
     from video_grouper.web.youtube_connect import (
         AGREE_HTML,
+        CHECK_BOXES_HTML,
         FREE_PROJECT_HTML,
         LAST_STEP_HTML,
         youtube_connection,
@@ -847,7 +937,7 @@ def _render_youtube_section(storage: Path, config_path: Path | None = None) -> s
         return byo
     return (
         '<p><span class="status-dot off"></span>YouTube not connected.</p>'
-        f"{AGREE_HTML}"
+        f"{AGREE_HTML}{CHECK_BOXES_HTML}"
         '<p><a class="btn" href="/auth/youtube/connect">Connect YouTube</a></p>'
         '<details class="auth-details"><summary>Use my own Google Cloud client '
         f"instead</summary>{byo}</details>"
@@ -935,8 +1025,7 @@ def _render_auth_section(
             else ""
         )
         return (
-            f'<p><span class="status-dot on"></span>Signed in as <code>{ident}</code> '
-            f"&mdash; expires {_fmt_ts(s['expires_at'])}.</p>"
+            f'<p><span class="status-dot on"></span>Signed in as {ident}.</p>'
             f"{team}"
             '<form method="post" action="/logout" class="inline">'
             '<button type="submit" class="btn btn-ghost">Sign out</button></form>'
@@ -1019,7 +1108,8 @@ def _render_cameras_section(
         elif connected is True:
             dot = '<span class="status-dot on"></span>Connected'
         elif connected is False:
-            dot = '<span class="status-dot bad"></span>Not connected'
+            # As it is between games: unplugged.
+            dot = '<span class="status-dot off"></span>Not connected'
         else:
             dot = '<span class="status-dot off"></span>Unknown'
         action = ""
@@ -1033,23 +1123,23 @@ def _render_cameras_section(
         kind = c.get("type") or live.get(name, {}).get("type")
         rows.append(
             "<tr>"
-            f"<td>{html.escape(name)}</td>"
-            + (f"<td>{html.escape(str(kind))}</td>" if toggles else "")
-            + f"<td><code>{html.escape(str(c.get('ip', '?')))}</code></td>"
+            f"<td>{html.escape(camera_names.shown(name))}"
+            f'<div class="hint">{html.escape(str(kind or "").capitalize())} '
+            f"{html.escape(str(c.get('ip', '?')))}</div></td>"
             f"<td>{dot}</td>" + action + "</tr>"
         )
     head = (
-        "<tr><th>Name</th><th>Type</th><th>IP</th><th>Status</th><th></th></tr>"
+        "<tr><th>Name</th><th>Status</th><th></th></tr>"
         if toggles
-        else "<tr><th>Name</th><th>IP</th><th>Status</th></tr>"
+        else "<tr><th>Name</th><th>Status</th></tr>"
     )
     # Seam calibration is a camera job, so it is launched from the cameras --
     # not from a global menu where it would sit unused between remounts.
     return (
         "<table>" + head + "".join(rows) + "</table>"
         '<p class="btn-row" style="margin-top:16px">'
-        '<a class="btn btn-sm btn-secondary" href="/stitch">Calibrate seam</a>'
-        '<span class="hint">Realign the stitch after a knock or a remount.</span>'
+        '<a class="btn btn-sm btn-secondary" href="/stitch">Line up the picture</a>'
+        '<span class="hint">If the camera was bumped or mounted again.</span>'
         '<a class="btn btn-sm btn-secondary" href="/setup/camera?add=1">Add a camera</a>'
         "</p>"
     )
@@ -1275,6 +1365,7 @@ def _render_games_section(
     configured_steps: list[str] | None = None,
     *,
     shared_routing: bool = False,
+    uploads_on: bool = True,
 ) -> str:
     if not games:
         return '<p class="muted">No game groups in storage yet.</p>'
@@ -1302,11 +1393,13 @@ def _render_games_section(
             and status == "combined"
             and not g.get("match_info_populated")
         ):
-            # No game was found for it: let a test recording go ahead.
+            # No game was found for it: ask who played, or take it as a test.
             actions = (
+                f'<a class="btn btn-sm" href="/recordings/{html.escape(g["name"])}'
+                '/details">Process this game</a>'
                 f'<form method="post" action="/recordings/{html.escape(g["name"])}'
                 '/test-recording" class="inline">'
-                '<button type="submit" class="btn btn-sm" title="No game was '
+                '<button type="submit" class="btn btn-sm btn-ghost" title="No game was '
                 "scheduled for this recording. Process it from its first frame "
                 'as a camera test.">Process as a test</button></form>' + actions
             )
@@ -1317,7 +1410,7 @@ def _render_games_section(
         rows.append(
             "<tr>"
             f"<td><code>{html.escape(g['name'])}</code></td>"
-            f"<td>{_render_group_status(status)}"
+            f"<td>{_render_group_status(g, uploads_on)}"
             f"{_render_pipeline_steps(manifest_steps)}"
             f"{_render_detection_progress(g['name'])}</td>"
             f"<td>{g['files_count']} files{err_html}</td>"
@@ -1325,7 +1418,8 @@ def _render_games_section(
             "</tr>"
         )
     return (
-        "<table><tr><th>Group</th><th>Status</th><th>Files</th>"
+        '<table class="stack"><tr><th>Group</th>'
+        "<th>Status</th><th>Files</th>"
         "<th>Reprocess</th></tr>" + "".join(rows) + "</table>"
     )
 
@@ -1337,7 +1431,7 @@ GROUP_STATUS_LABELS = {
     "downloading": "Downloading",
     "downloaded": "Downloaded",
     "download_failed": "Download failed",
-    "combined": "Waiting for game start and end",
+    "combined": "Waiting for game details",
     "trimmed": "Trimmed, waiting to process",
     "pipeline_queued_reprocess": "Queued to process again",
     "pipeline_failed": "Processing failed",
@@ -1352,9 +1446,22 @@ GROUP_STATUS_LABELS = {
 }
 
 
-def _render_group_status(status: str) -> str:
-    label = GROUP_STATUS_LABELS.get(status, status)
-    return f'<span title="{html.escape(status)}">{html.escape(label)}</span>'
+def _status_labels(uploads_on: bool) -> dict[str, str]:
+    if uploads_on:
+        return GROUP_STATUS_LABELS
+    here = "Saved on this computer"  # nothing is going to upload it
+    return {
+        **GROUP_STATUS_LABELS,
+        "ball_tracking_complete": here,
+        "pipeline_complete": here,
+    }
+
+
+def _render_group_status(game: dict, uploads_on: bool = True) -> str:
+    label = overview.label(game, _status_labels(uploads_on))
+    return (
+        f'<span title="{html.escape(str(game["status"]))}">{html.escape(label)}</span>'
+    )
 
 
 def _fmt_recorded(start: str | None, end: str | None) -> str:
@@ -1464,10 +1571,9 @@ def _render_stuck_downloads_section(stuck: list[dict]) -> str:
             "</tr>"
         )
     return (
-        '<p class="hint">These failed every retry and are tried again on each '
-        "audit pass. Until one downloads or you skip it, it holds its "
-        "camera&rsquo;s watermark, so later games are not archived. Skip only "
-        "footage you are prepared to lose.</p>"
+        '<p class="hint">Soccer-Cam keeps retrying these. Newer games from that '
+        "camera stay in their folder until each one downloads or you skip it. Only skip "
+        "recordings you don&rsquo;t need.</p>"
         "<table><tr><th>Recording</th><th>Last error</th><th></th></tr>"
         + "".join(rows)
         + "</table>"
@@ -1559,7 +1665,7 @@ def _render_older_recordings_page(
         if not files:
             continue
         panels.append(
-            f'<section class="panel"><h2>{html.escape(camera)}</h2>'
+            f'<section class="panel"><h2>{html.escape(camera_names.shown(camera))}</h2>'
             '<form method="post" action="/older-recordings">'
             f'<input type="hidden" name="camera" value="{html.escape(camera)}">'
             "<table><tr><th>Recorded</th><th>Length</th><th>Size</th></tr>"
@@ -1571,9 +1677,9 @@ def _render_older_recordings_page(
     body = (
         '<main class="shell shell--narrow"><h1>Older recordings</h1>'
         f"{flash_html}"
-        "<p>These were on the camera before it was set up here, or before an "
-        "earlier video folder was lost, so they are not downloaded unless you "
-        "choose them. New recordings download by themselves.</p>"
+        "<p>These were on the camera before you set it up here, or before an "
+        "earlier video folder was lost. They won&rsquo;t download unless you "
+        "choose them. New recordings download automatically.</p>"
         + (
             "".join(panels)
             or '<section class="panel"><p class="muted">No older recordings are '
@@ -1593,9 +1699,13 @@ def _render_older_recordings_link(listed: dict[str, list[dict]]) -> str:
     )
     if not count:
         return ""
-    what = "1 older recording is" if count == 1 else f"{count} older recordings are"
+    what, they = (
+        ("1 older recording is", "It")
+        if count == 1
+        else (f"{count} older recordings are", "They")
+    )
     return (
-        f"<p>{what} on the camera. They are not downloaded by themselves. "
+        f"<p>{what} on the camera. {they} won&rsquo;t download automatically. "
         '<a href="/older-recordings">Choose which to download</a></p>'
     )
 
@@ -1608,7 +1718,9 @@ def create_app(
     node_role: str = "standalone",
     update_processor: Any | None = None,
     resume_recording: Callable[[str], Awaitable[None]] | None = None,
+    cancel_questions: Callable[[str], None] | None = None,
     on_local_action: Callable[[], None] | None = None,
+    tag_clips: Any | None = None,
 ) -> FastAPI:
     """Build the FastAPI app for the headless auth server.
 
@@ -1623,6 +1735,9 @@ def create_app(
     ``{name, ip, connected}``). The dashboard renders ``—`` /
     "not available" when ``None`` (used by tests and standalone runs).
 
+    ``resume_recording`` goes on with a recording whose game details were just
+    given here; ``cancel_questions`` first drops the phone questions about it.
+
     ``on_local_action``: called after every change made here that went
     through (a state-changing request, or a completed TTT sign-in), so the
     device link checks in at once instead of at its next idle tick.
@@ -1634,7 +1749,8 @@ def create_app(
     storage = Path(storage_path)
     token_file = saved_session_path(storage, client.api_base_url)
 
-    app = FastAPI(title="Soccer-Cam Headless TTT Auth", version="0.3.0")
+    # No API reference pages: nobody who uses Soccer-Cam needs them.
+    app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
 
     # The shared stylesheet every page links. One sheet, one place to change
     # what Soccer-Cam looks like -- see video_grouper/web/chrome.py.
@@ -1650,6 +1766,7 @@ def create_app(
         from video_grouper.web.config_editor import build_router as _build_config
 
         app.include_router(_build_config(config_path))
+        app.include_router(camera_edit.build_router(config_path))
 
         # And the onboarding wizard at /setup/*. Same trigger as the config
         # editor — both need a writable config path.
@@ -1669,6 +1786,14 @@ def create_app(
         )
 
         app.include_router(_build_stitch(config_path, storage))
+
+    app.include_router(folder_list.build_router())
+
+    if tag_clips is not None:
+        from video_grouper.web import tag_clips as tag_pages
+
+        app.include_router(tag_pages.build_router(tag_clips))
+        app.add_exception_handler(tag_pages.Gone, tag_pages.gone)
 
     # Connect YouTube through the publisher (TTT) client + a quota project
     # the user owns. Routes explain themselves when the build has no client.
@@ -1690,72 +1815,7 @@ def create_app(
 
         app.include_router(_build_update(update_processor))
 
-    # ---- Hardening: DNS-rebinding + CSRF defenses ----
-    #
-    # HTTP loopback is the right default for a local web app — Docker
-    # Desktop, Ollama, Home Assistant, Jellyfin all do this. HTTPS only
-    # matters on a non-trusted segment, which the loopback bind avoids.
-    # But two threats remain even on loopback:
-    #
-    #   1. DNS rebinding — `evil.com` resolves to 127.0.0.1 and the
-    #      victim's browser issues requests to localhost. Defense:
-    #      validate the Host header against an allowlist.
-    #   2. CSRF on state-changing endpoints — a malicious page could try to
-    #      sign the local pipeline into the attacker's TTT account. Defense:
-    #      state-changing endpoints only accept POST with a same-origin
-    #      Origin or Referer, and /ttt/callback (a GET, by OAuth design) only
-    #      accepts a ``state`` this server just issued for its own /login.
-    bind = (ttt_config.auth_server_bind or "127.0.0.1").strip()
-    allowed_hosts = set(_LOOPBACK_HOSTS)
-    if bind and bind not in {"0.0.0.0", "127.0.0.1", "::1", "[::1]", "localhost"}:
-        allowed_hosts.add(bind.lower())
-
-    @app.middleware("http")
-    async def host_and_origin_check(request: Request, call_next):
-        # Host allowlist (DNS-rebinding defense)
-        raw_host = request.headers.get("host") or ""
-        host_name = raw_host.split(":")[0].strip("[]").lower()
-        if host_name and host_name not in allowed_hosts:
-            return PlainTextResponse(
-                f"Host header '{raw_host}' is not allowed.\n"
-                "If you reach this server via a non-loopback name, set "
-                "[TTT].auth_server_bind in config.ini to that name.",
-                status_code=403,
-            )
-
-        # Origin/Referer check on state-changing methods. Browsers send
-        # one or both on every cross-origin request; we require the value
-        # to point at us. Requests with neither header (curl, scripts) are
-        # also rejected — there is no legitimate non-browser caller of
-        # these endpoints, and accepting headerless POSTs would re-open
-        # the CSRF gap that <img>-style attacks would otherwise hit.
-        if request.method in ("POST", "PUT", "PATCH", "DELETE"):
-            origin = request.headers.get("origin")
-            referer = request.headers.get("referer")
-            check_value = origin or referer
-            if not check_value:
-                return PlainTextResponse(
-                    "Missing Origin/Referer on state-changing request.",
-                    status_code=403,
-                )
-            # Same origin means same scheme, host AND port: another program's
-            # page on this machine (http://localhost:3000) shares our host
-            # but is a different origin. Our own origin is whatever the
-            # request's Host names (the port is configurable), with the
-            # scheme a TLS-terminating proxy reports.
-            parsed = urlsplit(check_value)
-            claimed = _origin_of(parsed.scheme, parsed.netloc)
-            own = _origin_of(
-                request.headers.get("x-forwarded-proto") or request.url.scheme,
-                raw_host,
-            )
-            if claimed is None or claimed != own or claimed[1] not in allowed_hosts:
-                return PlainTextResponse(
-                    f"Origin '{check_value}' does not match this server.",
-                    status_code=403,
-                )
-
-        return await call_next(request)
+    protect(app, ttt_config.auth_server_bind)
 
     if on_local_action is not None:
 
@@ -1849,60 +1909,82 @@ def create_app(
         except Exception as exc:
             logger.warning("status_provider raised: %s", exc)
             status = None
-        body = (
-            _DASHBOARD_BODY.replace(
-                "__AUTH_FLAGS_BANNER__", _render_auth_flags_banner(storage)
-            )
-            .replace("__DETECTION_CPU_BANNER__", _render_detection_cpu_banner(storage))
-            .replace("__TEAM_GAME_NOTICE__", _render_team_game_notice(config_path))
-            .replace("__FLASH_BANNER__", _render_flash(flash))
-            .replace(
-                "__STUCK_BLOCK__",
-                _render_stuck_downloads_section(list_stuck_downloads(storage_path)),
-            )
-            .replace(
-                "__AUTH_BLOCK__",
-                _render_auth_section(
-                    token_file,
-                    client.api_base_url,
-                    show_team_settings=config_path is not None,
-                ),
-            )
-            .replace(
-                "__YOUTUBE_BLOCK__",
-                _render_youtube_section(storage, config_path),
-            )
-            .replace(
-                "__TRAY_BLOCK__",
-                _render_tray_section(
-                    storage,
-                    tray_is_running(tray_lock_path(config_path))
-                    if config_path
-                    else None,
-                ),
-            )
-            .replace("__UPDATES_BLOCK__", _render_updates_section(_update_snapshot()))
-            .replace("__QUEUES_BLOCK__", _render_queues_section(status))
-            .replace(
-                "__CAMERAS_BLOCK__",
-                _render_cameras_section(status, _configured_cameras(config_path))
-                + _render_older_recordings_link(
-                    older_recordings.older_recordings(storage_path)
-                ),
-            )
-            .replace(
-                "__GAMES_BLOCK__",
-                _render_games_section(
-                    _scan_games(storage),
-                    _configured_pipeline_steps(config_path),
-                    shared_routing=bool(
-                        config_path
-                        and ttt_config.enabled
-                        and ttt_config.shared_team_ids
-                    ),
-                ),
-            )
+        games = _scan_games(storage)
+        stuck = list_stuck_downloads(storage_path)
+        shared_routing = bool(
+            config_path and ttt_config.enabled and ttt_config.shared_team_ids
         )
+        waiting = _waiting_for_me(storage, games, shared_routing=shared_routing)
+        cameras = _configured_cameras(config_path)
+        live = {str(c.get("name")): c for c in (status or {}).get("cameras") or []}
+        seen = [
+            {**c, "connected": live.get(str(c["name"]), {}).get("connected")}
+            for c in (live.values() if cameras is None else cameras)
+        ]
+        youtube = _render_youtube_section(storage, config_path)
+        uploads_on = _youtube_uploads_enabled(config_path)
+        youtube_linked = (storage / "youtube" / "token.json").exists()
+        # The section marks what is wrong with a "bad" dot.
+        youtube_problem = uploads_on and (
+            not youtube_linked or 'status-dot bad"' in youtube
+        )
+        signed_in = _read_status(token_file, client.api_base_url)["authenticated"]
+        updates = _update_snapshot()
+        needs = _needs(
+            storage,
+            waiting=waiting,
+            stuck=stuck,
+            sound_failed=[name for name, c in live.items() if c.get("sound_failed")],
+            youtube_problem=youtube_problem,
+            signed_out=ttt_config.enabled and not signed_in,
+            update_ready=bool(
+                updates
+                and updates.pending_version
+                and updates.pending_download_path
+                and getattr(updates, "can_install", True)
+            ),
+        )
+        parts = {
+            "OVERVIEW": overview.render(
+                [
+                    overview.camera(seen),
+                    overview.last_game(games, uploads_on, waiting, youtube_problem),
+                    overview.needs_me(needs),
+                ],
+                needs,
+            ),
+            "AUTH_FLAGS_BANNER": _render_auth_flags_banner(storage),
+            "DETECTION_CPU_BANNER": _render_detection_cpu_banner(storage),
+            "TEAM_GAME_NOTICE": _render_team_game_notice(config_path),
+            "FLASH_BANNER": _render_flash(flash),
+            "AUTH_BLOCK": _render_auth_section(
+                token_file,
+                client.api_base_url,
+                show_team_settings=config_path is not None,
+            ),
+            "YOUTUBE_BLOCK": youtube,
+            "TRAY_BLOCK": _render_tray_section(
+                storage,
+                tray_is_running(tray_lock_path(config_path)) if config_path else None,
+            ),
+            "UPDATES_BLOCK": _render_updates_section(updates),
+            "QUEUES_BLOCK": _render_queues_section(status),
+            "CAMERAS_BLOCK": _render_cameras_section(status, cameras)
+            + _render_older_recordings_link(
+                older_recordings.older_recordings(storage_path)
+            ),
+            "GAMES_LIST": overview.games_list(
+                games, _status_labels(uploads_on), waiting
+            )
+            + (overview.TAG_FILE_LINK if tag_clips is not None else ""),
+            "GAMES_BLOCK": _render_games_section(
+                games,
+                _configured_pipeline_steps(config_path),
+                shared_routing=shared_routing,
+                uploads_on=uploads_on,
+            ),
+        }
+        body = _fill_dashboard(parts, stuck)
         return HTMLResponse(
             _chrome.page(
                 "Status",
@@ -1910,6 +1992,7 @@ def create_app(
                 active="/",
                 capture_state=_capture_state(status),
                 refresh=10,
+                extra_js=_chrome.KEEP_OPEN_JS,
             )
         )
 
@@ -1962,7 +2045,7 @@ def create_app(
         proto = request.headers.get("x-forwarded-proto") or request.url.scheme
         host = request.headers.get("host") or request.url.netloc
         hostname = (request.url.hostname or host.split(":")[0]).strip("[]").lower()
-        if hostname not in _LOOPBACK_HOSTS and not hostname.startswith("127."):
+        if hostname not in LOOPBACK_HOSTS and not hostname.startswith("127."):
             # TTT only returns sign-in codes to a loopback address on the
             # camera's own machine, so a dashboard opened over the LAN can't
             # finish sign-in. Say so instead of failing on TTT's side.
@@ -2306,51 +2389,166 @@ def create_app(
             await resume_recording(str(group))
         return RedirectResponse("/", status_code=303)
 
-    @app.post("/recordings/{name}/test-recording")
-    async def process_as_test(name: str) -> Response:
-        """Fill in game details for a recording no game was found for, so a
-        test recording processes from its first frame. Keeps any details
-        already set; only blank or Unknown ones are filled."""
-        if not _GAME_DIR_RE.match(name):
+    def _shares_teams() -> bool:
+        return bool(config_path and ttt_config.enabled and ttt_config.shared_team_ids)
+
+    def _recording(name: str) -> Path:
+        if not game_details.GROUP_NAME.fullmatch(name):
             raise HTTPException(status_code=400, detail="bad recording name")
         group_dir = (storage / name).resolve()
         if not group_dir.is_dir() or storage.resolve() not in group_dir.parents:
             raise HTTPException(status_code=404, detail="recording not found")
-        try:
-            status = json.loads((group_dir / "state.json").read_text("utf-8")).get(
-                "status"
-            )
-        except (OSError, json.JSONDecodeError, AttributeError):
-            status = None
-        shared_routing = bool(
-            config_path and ttt_config.enabled and ttt_config.shared_team_ids
-        )
-        if (
-            status != "combined"
-            or shared_routing
-            or _match_info_populated(group_dir, storage)
-        ):
-            raise HTTPException(
-                status_code=409,
-                detail="Only a recording waiting for game details can be "
-                "processed as a test.",
-            )
-        import asyncio
+        return group_dir
+
+    async def _go_on(group_dir: Path, save: Callable[[], None]) -> Response:
+        """Save the details of a waiting recording and process it. Saving and
+        dropping the phone question happen without a pause between them, so no
+        schedule or phone answer gets in."""
         import configparser
 
-        from video_grouper.models.match_info import fill_test_match_info
-
         try:
-            await asyncio.to_thread(fill_test_match_info, str(group_dir), str(storage))
+            save()
         except configparser.Error as exc:
             raise HTTPException(
                 status_code=422,
                 detail="This recording's match_info.ini could not be read "
                 f"({exc}). Fix or remove it, then try again.",
             ) from exc
+        if cancel_questions:
+            cancel_questions(str(group_dir))
         if resume_recording:
             await resume_recording(str(group_dir))
         return RedirectResponse("/#games", status_code=303)
+
+    @app.get("/api/waiting-games")
+    def waiting_games() -> dict[str, list[str]]:
+        """For the tray. With shared teams, "Choose game" is the way instead."""
+        return {
+            "waiting": [] if _shares_teams() else game_details.waiting_games(storage)
+        }
+
+    def _not_waiting() -> Response:
+        return HTMLResponse(
+            _chrome.notice_page(
+                "Soccer Cam",
+                "This recording isn't waiting for details",
+                "<p>Check the Status page to see its progress.</p>"
+                '<a class="btn" href="/#games">Back to Status</a>',
+            ),
+            status_code=409,
+        )
+
+    def _details_page(
+        group_dir: Path,
+        spans: list[game_details.Span],
+        values: dict[str, str],
+        error: str = "",
+    ) -> Response:
+        return HTMLResponse(
+            _chrome.notice_page(
+                "Soccer Cam",
+                "Process this game",
+                game_details.render_form(group_dir.name, spans, values, error),
+            ),
+            status_code=422 if error else 200,
+        )
+
+    async def _spans(group_dir: Path) -> list[game_details.Span]:
+        import asyncio
+
+        from video_grouper.utils.ffmpeg_utils import get_video_duration
+        from video_grouper.utils.paths import get_combined_video_path
+
+        spans = await asyncio.to_thread(game_details.recorded_spans, group_dir, storage)
+        if spans:
+            return spans
+        length = await get_video_duration(
+            get_combined_video_path(str(group_dir), str(storage))
+        )
+        return await asyncio.to_thread(
+            game_details.recorded_spans, group_dir, storage, length
+        )
+
+    @app.get("/recordings/{name}/details")
+    async def ask_for_details(name: str) -> Response:
+        group_dir = _recording(name)
+        if _shares_teams() or not game_details.is_waiting(group_dir, storage):
+            return _not_waiting()
+        return _details_page(
+            group_dir,
+            await _spans(group_dir),
+            game_details.known_details(group_dir, storage),
+        )
+
+    @app.post("/recordings/{name}/details")
+    async def process_game(
+        name: str,
+        my_team: str = Form(""),
+        opponent: str = Form(""),
+        location: str = Form("Home"),
+        kickoff: str = Form(""),
+    ) -> Response:
+        """Process a waiting recording as the game someone describes here."""
+        from video_grouper.models.match_info import enter_match_info
+
+        group_dir = _recording(name)
+        values = {
+            "my_team": " ".join(my_team.split())[:100],
+            "opponent": " ".join(opponent.split())[:100],
+            "location": " ".join(location.split())[:200] or "Home",
+            "kickoff": kickoff.strip(),
+        }
+        spans = await _spans(group_dir)
+        error, offset = "", "00:00:00"
+        if any(v.lower() in ("", "unknown") for v in list(values.values())[:2]):
+            error = "Enter your team and the opponent."
+        elif values["kickoff"]:
+            try:
+                at = datetime.strptime(values["kickoff"][:5], "%H:%M").time()
+            except ValueError:
+                error = "Enter the kickoff time like 10:00."
+            else:
+                found = game_details.start_offset(spans, at)
+                if found is None:
+                    error = (
+                        "That kickoff time isn't in this recording. Check the time, "
+                        "or leave it empty to process the whole recording."
+                    )
+                offset = found or offset
+        # Looked up last: from here to the saved details nothing else runs.
+        if _shares_teams() or not game_details.is_waiting(group_dir, storage):
+            return _not_waiting()
+        if error:
+            return _details_page(group_dir, spans, values, error)
+        return await _go_on(
+            group_dir,
+            lambda: enter_match_info(
+                str(group_dir),
+                str(storage),
+                my_team_name=values["my_team"],
+                opponent_team_name=values["opponent"],
+                location=values["location"],
+                start_time_offset=offset,
+            ),
+        )
+
+    @app.post("/recordings/{name}/test-recording")
+    async def process_as_test(name: str) -> Response:
+        """Fill in game details for a recording no game was found for, so a
+        test recording processes from its first frame. Keeps any details
+        already set; only blank or Unknown ones are filled."""
+        from video_grouper.models.match_info import fill_test_match_info
+
+        group_dir = _recording(name)
+        if _shares_teams() or not game_details.is_waiting(group_dir, storage):
+            raise HTTPException(
+                status_code=409,
+                detail="Only a recording waiting for game details can be "
+                "processed as a test.",
+            )
+        return await _go_on(
+            group_dir, lambda: fill_test_match_info(str(group_dir), str(storage))
+        )
 
     @app.post("/recordings/{name}/reprocess")
     async def reprocess_recording(name: str, request: Request) -> Response:
@@ -2438,6 +2636,7 @@ def create_app(
         if camera is None:
             raise HTTPException(status_code=404, detail="camera not found")
         enabled = action == "enable"
+        shown = camera_names.shown(name)
         if camera.enabled != enabled:
             camera.enabled = enabled
             try:
@@ -2450,9 +2649,9 @@ def create_app(
                 "dashboard: camera %s turned %s", name, "on" if enabled else "off"
             )
         message = (
-            f"Camera {name} is on. The service restarts to start it; give it a minute."
+            f"{shown} is on. It can take a minute to connect."
             if enabled
-            else f"Camera {name} is off. A file being downloaded now is finished "
+            else f"{shown} is off. A file being downloaded now is finished "
             "first; the rest wait until you turn the camera on again."
         )
         token = _add_flash("ok", message)

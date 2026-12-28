@@ -1,6 +1,6 @@
-"""Team Tech Tools phase hints: the event taps parents recorded on the game
-session (found by the recording's group directory name). Only asked while
-signed in; any failure -> no hints."""
+"""Team Tech Tools phase hints: the event taps of everyone tagging the recording
+(found by its group directory name). Only asked while signed in; any failure -> no
+hints."""
 
 from __future__ import annotations
 
@@ -9,6 +9,7 @@ import logging
 import os
 from typing import Any
 
+from video_grouper.api_integrations.ttt_api import TTTApiError
 from video_grouper.integrations.registry import provides
 
 from ..base import IPhaseHintSource
@@ -35,6 +36,12 @@ class TTTPhaseHintSource(IPhaseHintSource):
         session = self._client.get_game_session_by_dir(name)
         if not session or not session.get("id"):
             return []
+        try:
+            return self._client.get_whistle_taps(session["id"]) or []
+        except TTTApiError as e:
+            if e.status_code not in (403, 404, 405):
+                raise
+        # An older server: only the taps of the session tied to the recording.
         anchors = self._client.get_sync_anchors(session["id"]) or []
         return [
             a

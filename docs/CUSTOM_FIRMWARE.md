@@ -28,10 +28,9 @@ After setup, a stock camera's always-on schedule records at home too. Either
 let it (the oldest footage is overwritten when the card is full), or pause it
 there: the tray's **Pause Recording** on Windows, or recording switched off in
 the Reolink app or on the camera's web page (Settings, Surveillance, Record,
-Enable Record). If you pause it, switch it back on before each game and check
-in the app or on the web page that recording is on before you leave: the tray's
-label starts as **Pause Recording** whenever the tray starts, whatever the
-camera's state. Custom firmware built with the recommended builder switches
+Enable Record). If you pause it, switch it back on before each game while the
+camera is still plugged in at home. While recording is paused, the tray icon has
+a red pause sign and its menu says **Resume Recording**. Custom firmware built with the recommended builder switches
 recording itself (its manifest has a `netstate=` line).
 
 ## How Soccer Cam tells custom firmware from stock

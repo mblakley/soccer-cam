@@ -95,6 +95,11 @@ def client(storage):
 _SAME_ORIGIN = {"origin": "http://localhost:8765"}
 
 
+@pytest.mark.parametrize("path", ["/docs", "/redoc", "/openapi.json"])
+def test_there_are_no_developer_pages(client, path):
+    assert client.get(path).status_code == 404
+
+
 def test_shared_recording_review_uses_current_schedule_and_resumes(
     storage, monkeypatch
 ):
@@ -1661,7 +1666,7 @@ def test_turning_a_camera_on_flips_only_enabled_and_keeps_its_sign_in(tmp_path):
     assert after.model_dump(exclude={"enabled"}) == before.model_dump(
         exclude={"enabled"}
     )
-    assert "Camera reolink is on" in page
+    assert "reolink is on" in page
 
 
 def test_turning_a_camera_off_and_on_again(tmp_path):

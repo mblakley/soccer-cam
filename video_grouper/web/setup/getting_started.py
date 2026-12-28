@@ -115,7 +115,7 @@ def render_getting_started(config: Config) -> str:
         '<p><a class="btn" href="/#games">Open Status</a></p>'
         '<details class="panel"><summary>Recording waiting for game details?</summary>'
         "<p>A test has no scheduled game, so Status shows it as <strong>Waiting "
-        "for game start and end</strong>. Select <strong>Process as a test</strong> "
+        "for game details</strong>. Select <strong>Process as a test</strong> "
         "beside it. Soccer Cam fills in the missing game details (Camera Test vs "
         "Practice at Home, starting at the first frame) and processes it.</p>"
         "</details></main>",

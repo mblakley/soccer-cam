@@ -351,7 +351,25 @@ shows the grants can't be separated, fall back to the deep-link flow and record 
 | E8 | Customer-perspective run: clean Windows box, fresh Google account, CI-built installer with real `_youtube_secrets.py`, no dev shortcuts | The whole thing, as a real camera manager |
 
 
-### E2 progress — 2026-11-27
+### Soccer-Cam's own Google project — 2026-12-26
+
+The publisher client moved to its own project, **`soccer-cam-app`** ("Soccer-Cam",
+same organization and owner). YouTube wants one project per app
+([III.D.1.c](https://developers.google.com/youtube/terms/developer-policies)), and
+the website's Google sign-in and Drive no longer share it.
+
+- [x] Same three APIs; scopes `youtube`, `cloudplatformprojects`,
+      `service.management`, `openid`, `userinfo.email`; in production.
+- [x] App name **Soccer-Cam**; branding verified and published.
+- [ ] Desktop client; its id/secret replace the two repo secrets after this
+      change is merged.
+- [ ] Submit data-access verification with a demo video of this one client.
+
+A saved connection carries its own client, so connections made with the old one
+keep working for as long as that client exists in `team-tech-tools-app`. Don't
+delete it before those users have reconnected.
+
+### E2 progress — 2026-11-27 (the earlier, shared project)
 
 Publisher project: **`team-tech-tools-app`** ("Team Tech Tools", org
 teamtechtools.com, owner admin@teamtechtools.com, number 435575856533).

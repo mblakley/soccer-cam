@@ -29,9 +29,12 @@ can find the selector that ships inside the same model version.
 from __future__ import annotations
 
 import asyncio
+import contextlib
+import functools
 import json
 import logging
 import threading
+import time
 from collections.abc import Callable
 from hashlib import file_digest, sha256
 from pathlib import Path
@@ -40,7 +43,7 @@ from typing import Any, Literal, cast
 import numpy as np
 from pydantic import BaseModel, Field, field_validator
 
-from video_grouper.inference import execution_report
+from video_grouper.inference import execution_report, hare_pointer
 
 # Top-level import: pulls in onnxruntime. In a bundle without the inference
 # stack (e.g. the tray bundle) importing this module fails, and register_steps'
@@ -48,16 +51,25 @@ from video_grouper.inference import execution_report
 from video_grouper.inference.ball_detector import (
     BoxFormat,
     CandidateRow,
+    DetectorConfig,
     DetectorFrame,
     NativeFrameObserver,
+    chip_decoder,
+    decode_thread_count,
+    decoded_frames,
     detect_video_candidates,
+    inline_frames,
 )
 from video_grouper.inference.box_query_checkpoint import (
     BoxQueryCheckpointRequest,
     BoxQueryReplayInvalidated,
 )
 from video_grouper.inference.detection_progress import DetectionProgress
-from video_grouper.inference.detr_detector import is_box_query_model
+from video_grouper.inference.detr_detector import (
+    DetrBoxDetector,
+    is_box_query_model,
+)
+from video_grouper.inference.hare_search import HareSearch, read_manifest
 from video_grouper.inference.hybrid_ball_routing import route_hybrid_rows
 from video_grouper.inference.model_runtime import (
     device_identity,
@@ -101,6 +113,9 @@ PUBLIC_MODEL_URL = (
 )
 PUBLIC_MODEL_SHA256 = "0207b0c170c69efb44c5a5179f52cf92db1bb3f7cc86777b816c4f0dadf8ce30"
 
+# Frames the Hare way's decode thread may hold ahead of its models.
+HARE_QUEUE_FRAMES = 16
+
 
 class BallDetectStepConfig(BaseModel):
     # First match wins: model_path, then model_key, then the public model.
@@ -114,6 +129,22 @@ class BallDetectStepConfig(BaseModel):
     # None uses the bundled person model for box-query detectors; "" disables it.
     person_model_path: str | None = None
     near_model_path: str | None = None
+    # Off unless set: a folder holding the Hare model (hare.onnx, manifest.json,
+    # scorer.json). The ball model then reads only the tiles the Hare points at,
+    # at every 8th frame, and the recording is read twice. ball_select's clip
+    # framer then chooses the path, doubting far balls only beside the field
+    # unless select_framer_doubt_far_balls says otherwise.
+    hare_model_path: str | None = None
+    hare_way: Literal["b-hare2s-prev", "b-hare1s-prev-fill"] = "b-hare2s-prev"
+    # Only for the Hare way: decode on a thread of its own, a few frames ahead
+    # of the models (same pictures, so cached results stay good), which also
+    # carries on with the processor if the chip fails midway; and run the Hare
+    # model itself on the processor.
+    hare_read_ahead: bool = True
+    hare_on_processor: bool = False
+    # Only for the Hare way: leave out the Hare's crops that lie wholly more
+    # than 100 px beyond the field outline (fewer crops a look).
+    hare_skip_far_crops: bool = False
     # Some archived acquisitions used only the full-frame person pass.
     person_tiles: bool = True
     observation_profile: Literal["production", "legacy_reference"] = "production"
@@ -201,6 +232,7 @@ _RUN_ONLY_SETTINGS = frozenset(
         "device",
         "cuda_graph",
         "resume_box_query",
+        "hare_read_ahead",
     }
 )
 
@@ -210,6 +242,14 @@ def _detector_sha256(cfg: BallDetectStepConfig) -> str:
     settings = cfg.model_dump(mode="json", exclude=set(_RUN_ONLY_SETTINGS))
     for option in ("person_model_path", "near_model_path"):
         if settings[option] is None:
+            del settings[option]
+    if cfg.hare_model_path is None:
+        for option in (
+            "hare_model_path",
+            "hare_way",
+            "hare_on_processor",
+            "hare_skip_far_crops",
+        ):
             del settings[option]
     if cfg.observation_profile == "production":
         del settings["observation_profile"]
@@ -237,7 +277,17 @@ def _model_identity(info: Any) -> dict | None:
         return None
     if evidence := info.get("evidence_sha256"):
         identity["evidence_sha256"] = evidence
+    if hare := info.get("hare_sha256"):
+        identity["hare_sha256"] = hare
     return identity
+
+
+def _hare_digests(folder: Path) -> dict[str, str]:
+    """The files of the Hare model folder: candidates are reused only from the same ones."""
+    return {
+        name: sha256((folder / name).read_bytes()).hexdigest()
+        for name in ("hare.onnx", "manifest.json", "scorer.json")
+    }
 
 
 def _matches_cached_input(
@@ -450,6 +500,18 @@ def _run_detection_with_session(
     ``model_info["execution"]`` (and the artifact) with the measured
     ``seconds_per_detected_frame``.
     """
+    if cfg.hare_model_path:
+        return _run_hare_pointer(
+            video_path,
+            output_json_path,
+            session,
+            polygon,
+            cfg,
+            model_info,
+            use_gpu,
+            on_status,
+            on_position,
+        )
     placement: dict | None = None
     placement_checked = False
     reported: bool | None = None  # gpu_fallback as last sent to on_status
@@ -652,6 +714,202 @@ def _run_detection_with_session(
     return len(cands)
 
 
+def _run_hare_pointer(
+    video_path: str,
+    output_json_path: str,
+    session: Any,
+    polygon: np.ndarray,
+    cfg: BallDetectStepConfig,
+    model_info: dict | None,
+    use_gpu: bool,
+    on_status: Callable[[dict], None] | None,
+    on_position: Callable[[int, int, int], None] | None,
+) -> int:
+    """:mod:`video_grouper.inference.hare_pointer` over one video, as a candidates/2 artifact."""
+    import av
+
+    from video_grouper.pipeline.steps.render_video import open_render_source
+
+    if not is_box_query_model(session):
+        raise ValueError("detect: the Hare pointer needs a box-query ball model")
+    if cfg.near_model_path:
+        raise ValueError("detect: the Hare pointer does not take a Near model")
+    person_path = _evidence_models(cfg, default_person=True).get("person")
+    if person_path is None:
+        raise ValueError("detect: the Hare pointer needs the person model")
+    folder = Path(cast(str, cfg.hare_model_path))
+    spec, hare_sha256 = read_manifest(folder)
+    scorer = (folder / "scorer.json").read_bytes()
+    hare_session = open_model(
+        folder / "hare.onnx", use_gpu and not cfg.hare_on_processor
+    )
+    person_session = open_model(person_path, use_gpu)
+
+    with open_render_source(video_path, False) as probe:
+        stream = probe.streams.video[0]
+        width, height = stream.codec_context.width, stream.codec_context.height
+        rate = stream.average_rate
+        if not rate:
+            raise ValueError("detect: the video does not say its frame rate")
+        fps = float(rate)
+        expected = stream.frames or int(float(probe.duration or 0) / 1e6 * fps)
+
+    began = time.monotonic()
+    readings: list[int] = []  # frames of each finished reading
+
+    # The same decoder as the whole-field detector: the graphics chip when it
+    # gives the CPU's pixels, else the CPU with frame threads.
+    open_video = functools.partial(av.open, video_path)
+    chip = chip_decoder(open_video) if cfg.hardware_decode else None
+    open_frames: Callable[..., Any] = open_video
+    decoder, conversion, threads = "software", {}, 0
+    if chip is None:
+        threads = cfg.decode_threads or decode_thread_count()
+    else:
+        decoder, hardware, open_frames = chip
+        conversion = {"to_bgr": hardware}
+
+    def pictures(wanted):
+        """One item for every frame of one reading: its pixels if wanted, else None."""
+        logger.info("detect: reading %d decodes with %s", len(readings) + 1, decoder)
+        if cfg.hare_read_ahead:
+            with contextlib.closing(
+                decoded_frames(
+                    open_frames,
+                    wanted,
+                    fps,
+                    thread_count=threads,
+                    queue_frames=HARE_QUEUE_FRAMES,
+                    cpu_resume=open_video if chip else None,
+                    **conversion,
+                )
+            ) as reader:
+                for frame in reader:
+                    yield frame.bgr
+            return
+        with contextlib.closing(open_frames()) as box:
+            if threads:
+                stream = box.streams.video[0]
+                stream.thread_type = "AUTO"
+                stream.thread_count = threads
+            for frame in inline_frames(box, wanted, fps, **conversion):
+                yield frame.bgr
+
+    def frames(wanted):
+        count = 0
+        with contextlib.closing(pictures(wanted)) as reading:
+            for bgr in reading:
+                if bgr is not None:
+                    yield count, bgr
+                count += 1
+                if on_position is not None and count % 200 == 0:
+                    done = len(readings) * expected + count
+                    on_position(done, max(2 * expected, done), 0)
+        readings.append(count)
+        return count
+
+    # Players as the whole-field detector finds them: the far tiles too, unless
+    # person_tiles is off.
+    find_players: Callable[[np.ndarray], list] = (
+        TiledPersonDetector(person_session, polygon, width, height).detect
+        if cfg.person_tiles
+        else functools.partial(persons, session=person_session)
+    )
+
+    detector = DetrBoxDetector(
+        session, DetectorConfig(polygon, width, height, stride=hare_pointer.LOOK)
+    )
+    placement: list[dict | None] = []
+
+    def measure_once() -> None:
+        # As the whole-field detector does: after the first inference the trace
+        # says where the nodes run, and profiling ends there.
+        if not placement:
+            placement.append(measure_placement(session))
+            status = execution(session, use_gpu, placement[0])
+            if status["gpu_fallback"]:
+                _log_status(status)
+                if on_status is not None:
+                    on_status(status)
+
+    try:
+        found = hare_pointer.run(
+            frames,
+            HareSearch(
+                hare_session, spec, polygon, width, height, cfg.hare_skip_far_crops
+            ),
+            find_players,
+            detector,
+            json.loads(scorer),
+            fps,
+            cfg.hare_way,
+            measure_once,
+        )
+    finally:
+        detector.close()
+        measure_placement(session)  # ends profiling + deletes its trace if not read
+    logger.info(
+        "detect: %s looked at %.2f tiles a look", cfg.hare_way, found["tiles_a_look"]
+    )
+    searched = time.monotonic()
+    with open(video_path, "rb") as video:  # the file's bytes: no third decode
+        video_sha256 = file_digest(video, "sha256").hexdigest()
+    seconds = {
+        "first_reading": round(found["scored_s"] - began, 1),
+        "second_reading": round(searched - found["scored_s"], 1),
+        "hashing": round(time.monotonic() - searched, 1),
+    }
+    artifact = {
+        "schema": "candidates/2",
+        "stride": hare_pointer.LOOK,
+        "src_w": width,
+        "src_h": height,
+        "fps": fps,
+        "n_frames": found["decoded"],
+        "detector_family": "box_query",
+        "frames": {str(t): rows for t, rows in found["frames"].items()},
+        "people": {str(t): boxes for t, boxes in found["people"].items()},
+        "person_tiles": cfg.person_tiles,
+        "hare": {
+            "way": cfg.hare_way,
+            "sha256": hare_sha256,
+            "scorer_sha256": sha256(scorer).hexdigest(),
+            "tiles_a_look": found["tiles_a_look"],
+            "seconds": seconds,
+        },
+    }
+    status = execution(session, use_gpu, placement[0] if placement else None)
+    _log_status(status)
+    if status["providers"] is not None:
+        if model_info is not None:
+            model_info["execution"] = status
+        if on_status is not None:
+            on_status(status)
+    # The small model's own finds, for a later choosing to confirm a find with.
+    artifact["hare_finds_frames"] = {
+        str(t): rows for t, rows in found["hare_finds"].items()
+    }
+    if "alone" in found:
+        artifact["hare_alone_frames"] = {
+            str(t): rows for t, rows in found["alone"].items()
+        }
+    # end to end, both readings and the hashing, for each look
+    status["seconds_per_detected_frame"] = round(
+        sum(seconds.values()) / len(found["frames"]), 3
+    )
+    logger.info("detect: %s took %s s", cfg.hare_way, seconds)
+    artifact["input_binding"] = {
+        "video_sha256": video_sha256,
+        "polygon_sha256": polygon_sha256(polygon),
+        "detector_sha256": _detector_sha256(cfg),
+    }
+    if model_info:
+        artifact["model"] = model_info
+    with open(output_json_path, "w", encoding="utf-8") as f:
+        json.dump(artifact, f)
+    return len(found["frames"])
+
+
 def _log_status(status: dict) -> None:
     if status["gpu_fallback"]:
         logger.warning("detect: %s", status["warning"])
@@ -713,6 +971,10 @@ class BallDetectStep(PipelineStep[BallDetectStepConfig]):
             ):
                 model_info["evidence_sha256"] = await asyncio.to_thread(
                     _evidence_digests, evidence_models
+                )
+            if cfg.hare_model_path:
+                model_info["hare_sha256"] = await asyncio.to_thread(
+                    _hare_digests, Path(cfg.hare_model_path)
                 )
             if cfg.reuse_raw_detections:
                 detections = in_path.with_name("detections.json")

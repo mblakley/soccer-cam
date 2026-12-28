@@ -9,6 +9,7 @@ import subprocess
 from urllib.parse import parse_qs, urlparse
 
 import pytest
+import requests
 from fastapi.testclient import TestClient
 
 from video_grouper.api_integrations.ttt_api import saved_session_path
@@ -112,7 +113,7 @@ class _FakeFlow:
 def test_connect_without_publisher_client_explains(client, no_publisher):
     resp = client.get("/auth/youtube/connect", follow_redirects=False)
     assert resp.status_code == 404
-    assert "bring-your-own" in resp.text
+    assert "your own Google Cloud client" in resp.text
 
 
 def test_dashboard_without_publisher_shows_only_byo(tmp_path, no_publisher):
@@ -291,7 +292,7 @@ def test_dashboard_offers_connect_with_byo_behind_disclosure(tmp_path, publisher
 def test_dashboard_flags_missing_quota_project(tmp_path, publisher):
     _write_publisher_token(tmp_path)
     html = _render_youtube_section(tmp_path)
-    assert "Uploads wait until this is done." in html
+    assert "start until this is done." in html
     assert "/auth/youtube/quota" in html
 
 
@@ -313,7 +314,7 @@ def test_status_page_keeps_youtube_connection_optional(tmp_path, publisher):
 def test_quota_page_explains_before_asking(client, publisher, tmp_path):
     _write_publisher_token(tmp_path)
     resp = client.get("/auth/youtube/quota")
-    assert "One last step: your own free upload allowance." in resp.text
+    assert "One last step: set up your free upload allowance." in resp.text
     assert "never saves it" in resp.text
 
 
@@ -321,28 +322,33 @@ def test_quota_page_explains_before_asking(client, publisher, tmp_path):
 # script runs one poll; the stubbed setTimeout stops it there.
 _PAGE_HARNESS = """
 const els = {};
-const make = () => ({hidden: true, textContent: '', className: ''});
+const make = () => ({hidden: true, textContent: '', className: '', href: 'NEXT'});
+let movedTo = null;
+global.window = {location: {replace: (url) => { movedTo = url; }}};
 global.document = {getElementById: (id) => (els[id] = els[id] || make())};
 global.setTimeout = () => {};
 global.fetch = async () => ({json: async () => (STATUS)});
 SCRIPT
-setImmediate(() => console.log(JSON.stringify(els)));
+setImmediate(() => console.log(JSON.stringify({...els, movedTo})));
 """
 
 
 @pytest.mark.skipif(shutil.which("node") is None, reason="node runs the page script")
 @pytest.mark.parametrize(
-    ("phase", "done", "terms", "buttons", "retry"),
+    ("phase", "done", "has_channel", "terms", "buttons", "retry", "moves_on"),
     [
-        ("needs_terms", False, True, False, False),
-        ("ready", True, False, True, False),
-        ("failed", True, False, True, True),
+        ("needs_terms", False, None, True, False, False, False),
+        ("ready", True, True, False, True, False, True),
+        ("ready", True, False, False, True, False, False),
+        ("failed", True, None, False, True, True, False),
     ],
 )
 def test_quota_status_script_shows_the_right_controls(
-    phase, done, terms, buttons, retry
+    phase, done, has_channel, terms, buttons, retry, moves_on
 ):
-    status = json.dumps({"phase": phase, "done": done, "message": "m"})
+    status = json.dumps(
+        {"phase": phase, "done": done, "message": "m", "has_channel": has_channel}
+    )
     script = _PAGE_HARNESS.replace("STATUS", status).replace(
         "SCRIPT", youtube_connect._STATUS_JS
     )
@@ -355,6 +361,36 @@ def test_quota_status_script_shows_the_right_controls(
     assert (not els["quota-done"]["hidden"]) is buttons
     visible_retry = buttons and not els["quota-retry"]["hidden"]
     assert visible_retry is retry
+    assert els["movedTo"] == ("NEXT" if moves_on else None)
+
+
+@pytest.mark.parametrize(
+    ("return_to", "onward"),
+    [("/", "/"), ("/setup/youtube", "/setup/youtube?ready=1")],
+)
+def test_progress_page_knows_where_to_go_next(
+    client, publisher, tmp_path, monkeypatch, return_to, onward
+):
+    _write_publisher_token(tmp_path)
+
+    class _Running:
+        status = {"phase": "creating", "done": False, "message": "m"}
+
+    monkeypatch.setitem(youtube_connect._job, "provisioner", _Running())
+    page = client.get(f"/auth/youtube/quota?return_to={return_to}").text
+    assert f'id="quota-next" href="{onward}"' in page
+
+
+@pytest.mark.parametrize("has_channel", [True, False])
+def test_status_after_a_restart_still_tells_if_there_is_a_channel(
+    client, publisher, tmp_path, has_channel
+):
+    _write_publisher_token(tmp_path)
+    write_quota_project(
+        tmp_path / "youtube", "soccer-cam-abc12345", "a@x.com", has_channel
+    )
+    status = client.get("/auth/youtube/quota/status").json()
+    assert status["phase"] == "ready" and status["has_channel"] is has_channel
 
 
 def test_quota_progress_is_announced(client, publisher, tmp_path, monkeypatch):
@@ -377,6 +413,52 @@ def test_wizard_youtube_step_leads_with_connect(client, publisher, tmp_path):
     resp = client.get("/setup/youtube")
     assert "/auth/youtube/connect?return_to=/setup/youtube" in resp.text
     assert "Use my own Google Cloud client" in resp.text
+
+
+def test_wizard_names_the_app_google_shows(client, publisher, tmp_path):
+    client.get("/setup/welcome")
+    client.post("/setup/storage", data={"storage_path": str(tmp_path)})
+    page = client.get("/setup/youtube").text
+    asks = page.split("Google will ask")[1].split("</p>")[0]
+    assert "Soccer-Cam" in asks and "Team Tech Tools" not in asks
+
+
+@pytest.mark.parametrize(
+    ("query", "has_channel", "long_uploads", "moves_on"),
+    [
+        ("?ready=1", True, "allowed", True),
+        ("?ready=1", True, None, True),
+        ("?ready=1", True, "eligible", False),
+        ("?ready=1", False, "allowed", False),
+        ("", True, "allowed", False),
+    ],
+)
+def test_wizard_moves_on_only_when_youtube_needs_nothing_more(
+    client,
+    publisher,
+    tmp_path,
+    monkeypatch,
+    query,
+    has_channel,
+    long_uploads,
+    moves_on,
+):
+    monkeypatch.setattr(
+        "video_grouper.web.setup.router._youtube_long_uploads_status",
+        lambda storage: long_uploads,
+    )
+    client.get("/setup/welcome")
+    client.post("/setup/storage", data={"storage_path": str(tmp_path)})
+    _write_publisher_token(tmp_path)
+    write_quota_project(
+        tmp_path / "youtube", "soccer-cam-abc12345", "a@x.com", has_channel
+    )
+    resp = client.get(f"/setup/youtube{query}", follow_redirects=False)
+    if moves_on:
+        assert resp.status_code == 303
+        assert resp.headers["location"] == "/setup/summary"
+    else:
+        assert resp.status_code == 200
 
 
 def test_wizard_ttt_step_offers_sign_in_with_return(client):
@@ -421,42 +503,124 @@ def test_no_channel_is_surfaced_not_hidden(tmp_path, publisher):
     assert "create_channel" not in _render_youtube_section(tmp_path)
 
 
-def test_quota_callback_requires_both_cloud_permissions(
-    client, publisher, tmp_path, monkeypatch
+def _google_grants(monkeypatch, *scopes, email="a@x.com"):
+    """Google's answer to the code, through the real sign-in library: it objects
+    by itself when fewer permissions come back than were asked for."""
+    granted = [
+        "openid",
+        "https://www.googleapis.com/auth/userinfo.email",
+        *(f"https://www.googleapis.com/auth/{scope}" for scope in scopes),
+    ]
+    answer = requests.Response()
+    answer.status_code = 200
+    answer.headers["content-type"] = "application/json"
+    answer.request = requests.Request("POST", "https://google.example").prepare()
+    answer._content = json.dumps(
+        {
+            "access_token": "at",
+            "refresh_token": "rt",
+            "token_type": "Bearer",
+            "expires_in": 3599,
+            "id_token": _jwt({"email": email}),
+            "scope": " ".join(granted),
+        }
+    ).encode()
+    monkeypatch.setattr(requests.Session, "request", lambda *a, **k: answer)
+
+
+def _state(client, start):
+    resp = client.get(f"{start}?return_to=/setup/youtube", follow_redirects=False)
+    return parse_qs(urlparse(resp.headers["location"]).query)["state"][0]
+
+
+_PROJECTS_BOX = "Manage your Cloud Platform projects"
+_SERVICES_BOX = "Manage your Google API service configuration"
+
+
+@pytest.mark.parametrize(
+    ("checked", "named"),
+    [
+        ((), {_PROJECTS_BOX, _SERVICES_BOX}),
+        (("cloudplatformprojects",), {_SERVICES_BOX}),
+        (("service.management",), {_PROJECTS_BOX}),
+    ],
+)
+def test_an_unchecked_cloud_permission_is_named_with_a_way_back(
+    client, publisher, tmp_path, monkeypatch, checked, named
 ):
-    """Granular consent: a parent can untick one box (seen live 2026-11-27)."""
     _write_publisher_token(tmp_path)
     monkeypatch.setattr(youtube_connect, "_account_email", lambda creds: "a@x.com")
-    resp = client.get("/auth/youtube/quota/start", follow_redirects=False)
-    state = parse_qs(urlparse(resp.headers["location"]).query)["state"][0]
-    only_projects = "openid https://www.googleapis.com/auth/cloudplatformprojects"
-    monkeypatch.setattr(
-        youtube_upload,
-        "make_publisher_flow",
-        lambda *a, **k: _FakeFlow("a@x.com", scope=only_projects),
-    )
+    state = _state(client, "/auth/youtube/quota/start")
+    _google_grants(monkeypatch, *checked)
     resp = client.get(f"/auth/youtube/quota/callback?code=the-code&state={state}")
     assert resp.status_code == 400
-    assert "tick" in resp.text and "both" in resp.text
+    assert {box for box in (_PROJECTS_BOX, _SERVICES_BOX) if box in resp.text} == named
+    assert 'href="/auth/youtube/quota/start?return_to=/setup/youtube"' in resp.text
+    assert "Scope has changed" not in resp.text
     assert youtube_connect._job["provisioner"] is None
 
 
-def test_connect_requires_the_youtube_upload_permission(
+def test_an_unchecked_youtube_permission_is_named_with_a_way_back(
     client, publisher, tmp_path, monkeypatch
 ):
-    """Granular consent on the YouTube screen too: without upload, every
-    upload would 403 later while the dashboard said 'connected'."""
-    resp = client.get("/auth/youtube/connect", follow_redirects=False)
-    state = parse_qs(urlparse(resp.headers["location"]).query)["state"][0]
-    readonly_only = "openid https://www.googleapis.com/auth/youtube.readonly"
-    monkeypatch.setattr(
-        youtube_upload,
-        "make_publisher_flow",
-        lambda *a, **k: _FakeFlow("a@x.com", scope=readonly_only),
-    )
+    """Without it every upload would fail later while the page said connected."""
+    state = _state(client, "/auth/youtube/connect")
+    _google_grants(monkeypatch)
     resp = client.get(f"/auth/youtube/connect/callback?code=the-code&state={state}")
-    assert resp.status_code == 400 and "every" in resp.text
+    assert resp.status_code == 400
+    assert "check <strong>Manage your YouTube account</strong>" in resp.text
+    assert 'href="/auth/youtube/connect?return_to=/setup/youtube"' in resp.text
+    assert "Scope has changed" not in resp.text
     assert not (tmp_path / "youtube" / "token.json").exists()
+
+
+@pytest.mark.parametrize("scopes", [("youtube",), ("youtube", "youtube.upload")])
+def test_a_checked_youtube_permission_connects(
+    client, publisher, tmp_path, monkeypatch, scopes
+):
+    """Also when Google adds one that was given earlier."""
+    state = _state(client, "/auth/youtube/connect")
+    _google_grants(monkeypatch, *scopes)
+    resp = client.get(
+        f"/auth/youtube/connect/callback?code=the-code&state={state}",
+        follow_redirects=False,
+    )
+    assert resp.status_code == 303
+    saved = json.loads((tmp_path / "youtube" / "token.json").read_text())
+    assert saved["refresh_token"] == "rt" and saved["client_id"] == PUBLISHER_ID
+
+
+@pytest.mark.parametrize("page", ["/auth/youtube/connect", "/auth/youtube/quota/start"])
+def test_cancel_on_googles_page_offers_another_try(
+    client, publisher, tmp_path, monkeypatch, page
+):
+    _write_publisher_token(tmp_path)
+    monkeypatch.setattr(youtube_connect, "_account_email", lambda creds: "a@x.com")
+    state = _state(client, page)
+    callback = page.replace("/start", "") + "/callback"
+    resp = client.get(f"{callback}?error=access_denied&state={state}")
+    assert resp.status_code == 400
+    assert f'href="{page}?return_to=/setup/youtube"' in resp.text
+    assert "access_denied" not in resp.text
+
+
+def test_the_boxes_are_mentioned_before_each_google_page(client, publisher, tmp_path):
+    client.get("/setup/welcome")
+    client.post("/setup/storage", data={"storage_path": str(tmp_path)})
+    before_youtube = [
+        client.get("/setup/youtube").text,
+        client.get("/auth/youtube/quota").text,
+        _render_youtube_section(tmp_path),
+    ]
+    _write_publisher_token(tmp_path)
+    for page in before_youtube:
+        assert page.index("check every permission box") < page.index(
+            'href="/auth/youtube/connect'
+        )
+    page = client.get("/auth/youtube/quota").text
+    assert page.index("check every permission box") < page.index(
+        'href="/auth/youtube/quota/start'
+    )
 
 
 def test_the_youtube_permission_alone_is_enough(

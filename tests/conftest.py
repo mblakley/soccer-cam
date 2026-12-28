@@ -154,6 +154,13 @@ def no_network(request):
         )
 
 
+@pytest.fixture(autouse=True)
+def no_waiting_for_the_disk(monkeypatch):
+    """What a flush to the disk protects from, a power cut, no test makes. On a busy
+    computer each one can take seconds."""
+    monkeypatch.setattr("os.fsync", lambda fd: None)
+
+
 @pytest.fixture
 def fake_integrations():
     """Activate fake ports (what ``integrations.active()`` returns) for one test.

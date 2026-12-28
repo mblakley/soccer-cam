@@ -58,6 +58,7 @@ dev = [
     "pytest>=7.4.3",
     "pytest-asyncio>=0.21.1",
     "pytest-qt>=4.2.0",
+    "pytest-timeout>=2.4.0",
     "ruff>=0.5.5",
     "pre-commit>=3.7.1",
     "pyinstaller>=6.0.0",
@@ -362,6 +363,8 @@ markers = [
     "integration: marks tests as integration tests",
     "e2e: marks tests as end-to-end tests (deselect with '-m \"not e2e\"')",
 ]
+# A test that never ends stops the run and prints where every thread is.
+timeout = 600
 asyncio_mode = "strict" 
 
 [tool.uv]
@@ -390,6 +393,7 @@ dev = [
     "pytest-asyncio>=1.0.0",
     "ruff>=0.5.5",
     "pre-commit>=3.7.1",
+    "pytest-timeout>=2.4.0",
     "pytest-xdist>=3.8.0",
     # The e2e runner stops only the processes it started (tests/e2e/owned_processes.py)
     "psutil>=5.9.0",

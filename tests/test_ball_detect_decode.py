@@ -20,6 +20,7 @@ import av
 import numpy as np
 import pytest
 
+from tests import intel_stand_in
 from tests.test_detector_seam import FIELD, TemporalSession
 from video_grouper.inference import ball_detector
 from video_grouper.inference.ball_detector import (
@@ -1699,3 +1700,45 @@ def test_other_errors_are_not_retried_on_the_cpu(gop_video):
             observe=observe,
         )
     assert reopened == []
+
+
+@pytest.mark.parametrize(
+    ("chip", "log"),
+    [
+        ({}, "decoding on the graphics chip (Intel)"),
+        ({"fail_at": 13}, "failed after 13 frames"),
+        ({"fail_open": True}, "cannot decode this video"),
+        ({"change": 1}, "gives other pixels"),
+    ],
+    ids=["works", "fails-partway", "no-chip", "other-pixels"],
+)
+def test_intel_decoding_gives_the_cpu_rows_and_motion_pictures(
+    gop_video, monkeypatch, caplog, chip, log
+):
+    """Working or not, Intel's decoder never changes the rows or what motion
+    analysis is shown, and every frame is seen once."""
+    caplog.set_level("INFO")
+    kw = {"stride": 2, "tile_w": 64, "overlap": 8, "target_width": 480, "top_k": 5}
+
+    def run(hardware):
+        shown = []
+        rows, _ = ball_detector.detect_video_candidates(
+            gop_video,
+            TemporalSession(),
+            FIELD,
+            hardware_decode=hardware,
+            on_native_frame=lambda f, i: shown.append(
+                (i, f.pts, f.time_base, f.to_ndarray(format="rgb24").tobytes())
+            ),
+            **kw,
+        )
+        return json.dumps(rows), shown
+
+    want = run(False)
+    given = intel_stand_in.install(monkeypatch, **chip)
+    monkeypatch.setattr(ball_detector, "hardware_decode_available", lambda: True)
+    # No second chip to fall back to: what is left is the CPU.
+    monkeypatch.setattr(ball_detector, "HARDWARE_DECODER", "no-such-decoder")
+    assert run(True) == want
+    assert log in caplog.text
+    assert bool(given) != bool(chip.get("fail_open"))

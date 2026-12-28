@@ -156,6 +156,39 @@ class TestPlayMetricsLogin:
             assert api.login() is False
             assert api.logged_in is False
 
+    @pytest.mark.parametrize("refresh_token", [None, "refresh-1"])
+    def test_refused_key_is_not_blamed_on_the_login(self, refresh_token, caplog):
+        api = _make_api()
+        api.refresh_token = refresh_token
+        # Google's answer to an expired key.
+        refused = _mock_response(
+            400,
+            {
+                "error": {
+                    "code": 400,
+                    "message": "API key expired. Please renew the API key.",
+                    "details": [{"reason": "API_KEY_INVALID"}],
+                }
+            },
+        )
+        with patch(
+            "video_grouper.api_integrations.playmetrics.requests"
+        ) as mock_requests:
+            mock_requests.post.return_value = refused
+            assert api.login() is False
+        assert "We can't connect to PlayMetrics right now." in caplog.text
+
+    def test_wrong_password_is_not_called_a_refused_key(self, caplog):
+        api = _make_api()
+        with patch(
+            "video_grouper.api_integrations.playmetrics.requests"
+        ) as mock_requests:
+            mock_requests.post.return_value = _mock_response(
+                400, {"error": {"code": 400, "message": "INVALID_LOGIN_CREDENTIALS"}}
+            )
+            assert api.login() is False
+        assert "PlayMetrics login failed: HTTP 400" in caplog.text
+
 
 # ---------------------------------------------------------------------------
 # Calendar parsing
@@ -274,6 +307,78 @@ class TestPlayMetricsParser:
         ]
         events = api._parse_api_calendars(calendars)
         assert {e["id"] for e in events} == {"g-1", "g-2"}
+
+
+def _raw_game(**over):
+    """A game as PlayMetrics sends it, 1 PM in New York."""
+    return {
+        "id": 1,
+        "start_datetime": "2027-05-02T17:00:00Z",
+        "end_datetime": "2027-05-02T18:30:00Z",
+        "field": {"display_name": "Lakeside Park 2", "timezone": "America/New_York"},
+        "field_name": "",
+        "is_home": True,
+        "opponent_team_name": "Rovers",
+        **over,
+    }
+
+
+# No time and no field yet: midnight in New York.
+_NO_TIME = {
+    "start_datetime": "2027-05-02T04:00:00Z",
+    "end_datetime": "2027-05-02T06:00:00Z",
+    "field": None,
+    "field_name": "TBD",
+}
+_CHICAGO = {"display_name": "Lakeside Park 2", "timezone": "America/Chicago"}
+
+
+def _match(raw: dict, start: datetime):
+    """The game a 90 minute recording from ``start`` is matched to."""
+    api = _make_api()
+    calendars = [{"team": {"id": "123456", "name": "Test Team", "games": [raw]}}]
+    api.get_games = MagicMock(return_value=api._parse_api_calendars(calendars))
+    return api.find_game_for_recording(start, start + timedelta(minutes=90))
+
+
+class TestPlayMetricsGamesWithoutATimeOrCanceled:
+    # 1 PM in New York. A game at midnight would match it as a wrong AM/PM.
+    AFTERNOON = datetime(2027, 5, 2, 17, 0, tzinfo=UTC)
+
+    def test_a_game_with_a_time_matches(self):
+        assert _match(_raw_game(), self.AFTERNOON)["opponent"] == "Rovers"
+
+    @pytest.mark.parametrize(
+        "over", [_NO_TIME, {"canceled_at": "2027-05-01T12:00:00Z"}]
+    )
+    def test_no_time_yet_or_canceled_does_not_match(self, over):
+        assert _match(_raw_game(**over), self.AFTERNOON) is None
+
+    def test_midnight_counts_at_the_field(self):
+        """Midnight in Chicago is 1 AM in New York; 11 PM in Chicago is midnight there."""
+        midnight = datetime(2027, 5, 2, 5, 0, tzinfo=UTC)
+        for start, matches in [
+            (midnight, False),
+            (midnight - timedelta(hours=1), True),
+        ]:
+            raw = _raw_game(
+                start_datetime=start.strftime("%Y-%m-%dT%H:%M:%SZ"),
+                end_datetime="",
+                field=_CHICAGO,
+            )
+            assert (_match(raw, start) is not None) is matches
+
+    @pytest.mark.parametrize(
+        ("place", "expected"),
+        [
+            ({}, "Lakeside Park 2"),
+            ({"field": None, "field_name": " Hill School "}, "Hill School"),
+            ({"field": None, "field_name": "TBD"}, ""),
+            ({"field": None, "field_name": None}, ""),
+        ],
+    )
+    def test_tbd_is_no_place(self, place, expected):
+        assert _match(_raw_game(**place), self.AFTERNOON)["location"] == expected
 
 
 # ---------------------------------------------------------------------------

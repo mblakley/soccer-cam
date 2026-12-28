@@ -15,6 +15,8 @@ The design system is shared verbatim with Team Tech Tools — see
 
 from __future__ import annotations
 
+import json
+import zlib
 from pathlib import Path
 
 STATIC_DIR = Path(__file__).parent / "static"
@@ -34,7 +36,7 @@ _FONTS = '<link rel="stylesheet" href="/static/fonts/fonts.css">'
 #:
 #: Still not here:
 #:   /stitch  seam calibration. A maintenance job after a knock or a remount,
-#:            done on a phone at the pitch, so it is launched from the camera
+#:            so it is launched from the camera
 #:            it belongs to rather than from a global menu.
 _NAV = (
     ("/", "Status"),
@@ -84,26 +86,121 @@ def head(
             way. Pass ``True`` alongside ``webfonts=False`` for field pages;
             everywhere else linking is better, because the browser caches
             one stylesheet across every page.
-        refresh: Seconds between automatic reloads, via ``<meta
-            http-equiv="refresh">``. Reloads the current URL including its
-            fragment, so a reader parked on ``#cameras`` stays there. Omit
-            for pages that should not reload under the user.
+        refresh: Seconds between automatic reloads (see :func:`away`). Reloads
+            the current URL including its fragment, so a reader parked on
+            ``#cameras`` stays there. Omit for pages that should not reload
+            under the user.
     """
     style = f"<style>{extra_css}</style>" if extra_css else ""
     if inline_css:
         sheet = f"<style>{_shared_css()}</style>"
     else:
-        sheet = '<link rel="stylesheet" href="/static/soccer-cam.css">'
+        sheet = f'<link rel="stylesheet" href="{sheet_url()}">'
     return (
         '<meta charset="utf-8">'
         '<meta name="viewport" content="width=device-width, initial-scale=1, '
         'viewport-fit=cover">'
         '<meta name="color-scheme" content="dark">'
-        f"{f'<meta http-equiv="refresh" content="{refresh}">' if refresh else ''}"
         f"<title>Soccer-Cam · {title}</title>"
         f"{_FONTS if webfonts else ''}"
         f"{sheet}"
         f"{style}"
+        f"{away(refresh or 0)}"
+    )
+
+
+#: Saving settings restarts Soccer-Cam, and nothing answers for some seconds. Every
+#: page then waits in place: a reload, a link or a form would only bring up the
+#: browser's error page. A link clicked meanwhile is followed once it is back.
+_AWAY_JS = """
+(function (every) {
+  const back = new URLSearchParams(location.search).has("saved") ? 3 : every;
+  let since = 0, next = "", cover = null;
+  const checked = new WeakSet(), checking = new WeakSet();
+  const pause = (ms) => new Promise((done) => setTimeout(done, ms));
+  async function answers() {
+    const stop = new AbortController();
+    const timer = setTimeout(() => stop.abort(), 5000);
+    try {
+      await fetch("/static/fonts/fonts.css", { cache: "no-store", signal: stop.signal });
+      return true;
+    } catch (e) {
+      return e.name === "AbortError" && !since;  // slow is not gone
+    } finally { clearTimeout(timer); }
+  }
+  function say(text) {
+    if (!cover) {
+      cover = document.createElement("div");
+      cover.className = "away";
+      cover.setAttribute("role", "alert");
+      cover.append(document.createElement("p"));
+      document.body.append(cover);
+    }
+    cover.firstChild.textContent = text;
+  }
+  async function wait() {
+    if (since) return;
+    since = Date.now();
+    say(__RESTARTING__);
+    while (!(await answers())) {
+      if (Date.now() - since > 90000) say(__SILENT__);
+      await pause(2000);
+    }
+    since = 0;
+    if (next) location.href = next;
+    else if (every) location.reload();
+    cover.remove();
+    cover = null;
+  }
+  document.addEventListener("click", async (event) => {
+    const link = event.target.closest && event.target.closest("a[href]");
+    if (!link || event.defaultPrevented || event.button || event.ctrlKey || event.metaKey
+        || event.shiftKey || event.altKey || link.target || link.origin !== location.origin
+        || (link.hash && link.pathname + link.search === location.pathname + location.search)) return;
+    event.preventDefault();
+    next = link.href;
+    if (await answers()) location.href = next; else wait();
+  });
+  document.addEventListener("submit", async (event) => {
+    const form = event.target, button = event.submitter;
+    if (event.defaultPrevented || checked.delete(form)) return;
+    event.preventDefault();
+    if (since || checking.has(form)) return;
+    checking.add(form);
+    const there = await answers();
+    checking.delete(form);
+    if (!there) { wait(); return; }  // what was typed stays
+    checked.add(form);
+    form.requestSubmit(button);
+  });
+  if (back) setInterval(async () => {
+    if (since) return;
+    if (!(await answers())) wait(); else if (every) location.reload();
+  }, back * 1000);
+})(__EVERY__);
+"""
+
+
+def away(every: int = 0) -> str:
+    """The script that waits while Soccer-Cam doesn't answer. *every*: seconds
+    between reloads, 0 for none."""
+    script = (
+        _AWAY_JS.replace(
+            "__RESTARTING__",
+            json.dumps("Soccer-Cam is restarting. This page comes back by itself."),
+        )
+        .replace(
+            "__SILENT__",
+            json.dumps(
+                "Soccer-Cam still isn't responding. If this page doesn't come back in "
+                "a few minutes, restart the computer running Soccer-Cam."
+            ),
+        )
+        .replace("__EVERY__", str(every))
+    )
+    plain = f'<meta http-equiv="refresh" content="{every}">' if every else ""
+    return f"<script>{script}</script>" + (
+        f"<noscript>{plain}</noscript>" if plain else ""
     )
 
 
@@ -196,6 +293,36 @@ def notice_page(
         ),
         extra_js=extra_js,
     )
+
+
+def sheet_url() -> str:
+    """The shared sheet's address. It changes with the sheet, so that after an
+    update the browser doesn't show new pages with the sheet it kept."""
+    return f"/static/soccer-cam.css?v={zlib.crc32(_shared_css().encode()):08x}"
+
+
+#: For pages with a closed ``<details id=...>``: it stays open over a reload (Status
+#: reloads itself), and opens when a link leads to something in it.
+KEEP_OPEN_JS = """
+(function () {
+  const key = (d) => "open:" + location.pathname + "#" + d.id;
+  document.querySelectorAll("details[id]").forEach((d) => {
+    if (sessionStorage.getItem(key(d))) d.open = true;
+    d.addEventListener("toggle", () => {
+      if (d.open) { sessionStorage.setItem(key(d), "1"); return; }
+      sessionStorage.removeItem(key(d));
+      history.replaceState(null, "", location.pathname + location.search);
+    });
+  });
+  const reveal = () => {
+    const target = document.getElementById(decodeURIComponent(location.hash.slice(1)));
+    const around = target && target.closest("details[id]");
+    if (around && !around.open) { around.open = true; target.scrollIntoView(); }
+  };
+  addEventListener("hashchange", reveal);
+  reveal();
+})();
+"""
 
 
 def page(

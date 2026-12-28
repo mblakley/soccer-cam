@@ -15,7 +15,13 @@ from video_grouper.utils.locking import FileLock
 from video_grouper.utils.paths import get_camera_state_path
 
 from . import register_camera
-from .base import Camera, ConfigResult, DeviceInfo, describe_download_error
+from .base import (
+    Camera,
+    ConfigResult,
+    DeviceInfo,
+    SoundOutcome,
+    describe_download_error,
+)
 
 # Default timeout for camera HTTP requests (30 seconds connect, 60 seconds read)
 CAMERA_HTTP_TIMEOUT = httpx.Timeout(60.0, connect=30.0)
@@ -1068,6 +1074,29 @@ class DahuaCamera(Camera):
             )
 
         return results
+
+    async def read_settings(self) -> dict[str, dict[str, Any]]:
+        encode = await self._cgi_get_config("Encode")
+        if encode is None:
+            raise ConnectionError("no reply to Encode")
+        recorded = "Encode[0].MainFormat[0]."  # the stream that is recorded
+        blocks = {"Encode": {k: v for k, v in encode.items() if k.startswith(recorded)}}
+        for name in ("VideoColor", "VideoInSharpness"):
+            blocks[name] = await self._cgi_get_config(name) or {}
+        return {name: block for name, block in blocks.items() if block}
+
+    async def match_sound(self) -> SoundOutcome:
+        key = "Encode[0].MainFormat[0].AudioEnable"
+        chosen = "true" if self.config.record_sound else "false"
+        encode = await self._cgi_get_config("Encode")
+        if encode is None:
+            return "unreachable"
+        if encode.get(key) == chosen:
+            return "done"
+        if not await self._cgi_set_config(f"{key}={chosen}"):
+            return "failed"
+        encode = await self._cgi_get_config("Encode")
+        return "done" if encode and encode.get(key) == chosen else "failed"
 
     async def change_camera_password(
         self, current_password: str, new_password: str

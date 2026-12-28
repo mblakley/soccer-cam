@@ -139,15 +139,6 @@ def test_a_short_name_does_not_hide_a_program_folder():
     assert video_folder.refusal(short + r"\SoccerCam")
 
 
-def test_little_room_is_said_in_one_line(tmp_path, monkeypatch):
-    usage = type("Usage", (), {"free": 42 * 10**9})
-    monkeypatch.setattr(video_folder.shutil, "disk_usage", lambda path: usage)
-    note = video_folder.space_note(tmp_path / "new")
-    assert "roughly 30 GB" in note and "42 GB free" in note and "\n" not in note
-    usage.free = 500 * 10**9
-    assert video_folder.space_note(tmp_path) == ""
-
-
 # ---- The command ----------------------------------------------------------------
 
 
@@ -242,7 +233,108 @@ def test_no_page_shows_a_command():
     assert found == []
 
 
-def test_the_advice_never_starts_empty():
-    text = video_folder.advice(Path("games"), "")
-    assert text.startswith("Soccer-Cam can't save files in games.")
-    assert "Video folder..." in text
+@windows
+def test_the_advice_names_what_is_wrong(tmp_path, monkeypatch):
+    assert video_folder.advice(tmp_path).startswith(
+        f"Soccer-Cam can't save in {tmp_path}"
+    )
+    assert video_folder.advice(r"\\nas\games") == video_folder.NETWORK
+    monkeypatch.setattr(video_folder.os.path, "exists", lambda path: False)
+    assert "Can't find drive E:" in video_folder.advice("E:\\Games")
+
+
+# ---- Chosen in a web page --------------------------------------------------------
+
+
+@windows
+def test_a_chosen_folder_is_made_and_named(folder, records):
+    (folder / "holiday.jpg").touch()
+    own = folder / "Soccer-Cam"
+    assert video_folder.prepare(str(folder).replace("\\", "/")) == (str(own), "")
+    assert own.is_dir()
+    assert video_folder.prepare(str(folder), str(folder)) == (str(folder), "")
+
+
+@windows
+def test_a_folder_that_cannot_be_used_is_not_made(folder, records):
+    (folder / "file").touch()
+    chosen = str(folder / "file" / "games")
+    assert video_folder.prepare(chosen) == (chosen, video_folder.advice(chosen))
+    assert video_folder.prepare(r"\\nas\games")[1] == video_folder.NETWORK
+    assert video_folder.prepare("games")[1]
+
+
+# ---- New folders in the person's Videos ------------------------------------------
+
+
+def _entries(path):
+    """What the service's account is given in *path* itself."""
+    import win32security
+
+    dacl = win32security.GetNamedSecurityInfo(
+        str(path),
+        win32security.SE_FILE_OBJECT,
+        win32security.DACL_SECURITY_INFORMATION,
+    ).GetSecurityDescriptorDacl()
+    aces = [dacl.GetAce(i) for i in range(dacl.GetAceCount())]
+    return [
+        (ace[0][1], ace[1])
+        for ace in aces
+        if win32security.ConvertSidToStringSid(ace[2]) == service_access.ACCOUNT_SID
+    ]
+
+
+@windows
+def test_in_videos_the_service_may_make_folders_and_nothing_else(folder, records):
+    (folder / "old").mkdir()
+    for _ in range(2):  # an installer run again adds nothing
+        assert video_folder.command(["--allow-new-folders", f"{folder}\\."]) == 0
+    assert _entries(folder) == [(0, service_access.NEW_FOLDERS)]
+    (folder / "new").mkdir()
+    assert _entries(folder / "old") == _entries(folder / "new") == []
+    assert records == {"user-videos": str(folder)}
+    # An empty one is not used itself: the service could not save there.
+    assert video_folder.own_folder(folder / "") == folder / "Soccer-Cam"
+
+    video_folder.close_videos()
+    assert _entries(folder) == []
+
+
+@windows
+def test_only_a_persons_folder_can_be_opened_so(records):
+    windows_own = r"C:\Windows\System32\config\systemprofile\Videos"
+    assert video_folder.command(["--allow-new-folders", windows_own]) == 3
+    assert records == {}
+
+
+@windows
+def test_the_service_lets_itself_into_the_folder_it_made(folder, monkeypatch):
+    """Made in Videos, it does not let the service in by itself."""
+
+    def refused(path):
+        if not service_access.account_may_save_in(path):
+            raise PermissionError(13, "Access is denied")
+
+    monkeypatch.setattr(service_access, "_save_something", refused)
+    new = folder / "a" / "games"
+    assert service_access.cannot_save_in(new) == ""
+    assert not (folder / "a").exists()
+    service_access.make_folder(new)
+    assert service_access.account_may_save_in(new)
+    assert not service_access.account_may_save_in(folder)
+
+
+# ---- The first start -------------------------------------------------------------
+
+
+def test_finished_games_go_where_the_installer_was_told(tmp_path, records):
+    from video_grouper.utils.config import create_default_config, load_config
+
+    path = tmp_path / "config.ini"
+    create_default_config(path, str(tmp_path))
+    video_folder.take_over_recorded(path)
+    assert load_config(path).archive.after_upload == "keep"
+    records["archive"] = str(tmp_path / "season")
+    video_folder.take_over_recorded(path)
+    archive = load_config(path).archive
+    assert (archive.after_upload, archive.path) == ("move", str(tmp_path / "season"))

@@ -2,7 +2,10 @@
 
 import json
 import logging
+import re
+import sys
 import threading
+from fractions import Fraction
 
 import av
 import cv2
@@ -12,6 +15,7 @@ import pytest
 from video_grouper.pipeline.steps import render, render_stitch, render_video
 from video_grouper.pipeline.steps.render import RenderStepConfig
 from video_grouper.pipeline.steps.render_video import ReadAhead, warp_yuv, yuv_planes
+from video_grouper.utils import intel_video
 
 W, H = 640, 360
 
@@ -182,7 +186,7 @@ def _pts(path):
 
 
 def test_a_failing_graphics_chip_renders_on_the_cpu(tmp_path, monkeypatch, caplog):
-    want = _render(tmp_path, "cpu.mp4")
+    want = _render(tmp_path, "cpu.mp4", render_encoder="software")
     opened = []
     real = render.open_render_source
 
@@ -194,6 +198,7 @@ def test_a_failing_graphics_chip_renders_on_the_cpu(tmp_path, monkeypatch, caplo
             raise av.error.ValueError(22, "no such device")
         return container
 
+    monkeypatch.setattr(render, "intel_decode_suitable", lambda path: False)
     monkeypatch.setattr(render, "hardware_decode_available", lambda: True)
     monkeypatch.setattr(render, "open_render_source", failing)
     got = _render(tmp_path, "fallback.mp4", render_decoder="hardware")
@@ -210,12 +215,13 @@ def test_a_decoder_that_drops_frames_is_not_trusted(tmp_path, monkeypatch, caplo
         dropping["on"] = hardware
         return real_open(path, False)
 
-    def frames(packet, path):
-        for frame in real_frames(packet, path):
+    def frames(packet, path, decoder=None):
+        for frame in real_frames(packet, path, decoder):
             if dropping["on"] and frame.pts == _pts(tmp_path / "in.mp4")[5]:
                 continue
             yield frame
 
+    monkeypatch.setattr(render, "intel_decode_suitable", lambda path: False)
     monkeypatch.setattr(render, "hardware_decode_available", lambda: True)
     monkeypatch.setattr(render, "open_render_source", opened)
     monkeypatch.setattr(render, "native_frames", frames)
@@ -239,7 +245,7 @@ def test_hardware_decode_refuses_a_rotated_source(tmp_path, monkeypatch):
 
     _clip(tmp_path / "in.mp4")
 
-    def tagged(packet, path):
+    def tagged(packet, path, decoder=None):
         for _frame in packet.decode():
             refuse_rotated(SimpleNamespace(rotation=-180), path)
             yield _frame
@@ -268,6 +274,319 @@ def test_tagged_colours_are_not_decoded_on_the_chip(tmp_path):
     assert render_video.hardware_decode_suitable(str(tmp_path / "plain.mp4"))
 
 
+@pytest.fixture(autouse=True)
+def fresh_encoder_trial():
+    render_video.intel_encode_available.cache_clear()
+    yield
+    render_video.intel_encode_available.cache_clear()
+
+
+def _stand_in_chip(monkeypatch):
+    """Let FFmpeg's own H.264 decoder and libx264 play Intel's, so this runs on any
+    computer."""
+    monkeypatch.setattr(render_video.sys, "platform", "win32")
+    monkeypatch.setattr(intel_video, "DECODERS", {"h264": "h264"})
+    monkeypatch.setattr(render_video, "_INTEL_ENCODER", "libx264")
+    monkeypatch.setattr(render_video, "_INTEL_ENCODER_OPTIONS", {})
+
+
+def test_an_intel_decoder_is_used_and_gives_every_picture(
+    tmp_path, monkeypatch, caplog
+):
+    caplog.set_level(logging.INFO)
+    _render(tmp_path, "cpu.mp4", render_decoder="software", render_encoder="software")
+    assert "on the graphics chip" not in caplog.text
+    _stand_in_chip(monkeypatch)
+    out = _render(tmp_path, "chip.mp4")
+    assert "decoding on the graphics chip (h264)" in caplog.text
+    assert "encoding on the graphics chip" in caplog.text
+    assert "starting again" not in caplog.text
+    assert _pts(out) == _pts(tmp_path / "in.mp4")
+
+
+def test_after_a_standstill_the_film_is_made_without_the_chip(
+    tmp_path, monkeypatch, caplog
+):
+    caplog.set_level(logging.INFO)
+    _stand_in_chip(monkeypatch)
+    monkeypatch.setattr(intel_video, "chip_allowed", False)
+    _render(tmp_path, "cpu.mp4", render_decoder="hardware", render_encoder="hardware")
+    assert "on the graphics chip" not in caplog.text
+    assert "starting again" not in caplog.text
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="a Windows library")
+def test_d3d12_stays_loaded_once_the_chip_is_used():
+    """Unloading it when Intel's decoder closed could wait forever."""
+    import ctypes
+    import subprocess
+
+    code = (
+        "import ctypes; from video_grouper.utils import intel_video as v; "
+        "v.keep_d3d12_loaded(); f = ctypes.WinDLL('kernel32').GetModuleHandleW; "
+        "f.restype = ctypes.c_void_p; print(bool(f('d3d12.dll')))"
+    )
+    try:
+        ctypes.WinDLL("d3d12.dll")
+    except OSError:
+        pytest.skip("no d3d12.dll here")
+    shown = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True)
+    assert shown.stdout.strip() == "True"
+
+
+def test_an_intel_decoder_keeps_the_source_clock_to_the_last_picture(
+    tmp_path, monkeypatch
+):
+    """The pictures it still holds at the end come without a packet."""
+    _clip(tmp_path / "in.mp4")
+    _stand_in_chip(monkeypatch)
+    with av.open(str(tmp_path / "in.mp4")) as media:
+        video = media.streams.video[0]
+        decoder = intel_video.IntelDecoder(video)
+        got = [
+            (frame.pts, frame.time_base)
+            for packet in media.demux(video)
+            for frame in render_video.native_frames(packet, "in.mp4", decoder)
+        ]
+        assert got == [(pts, video.time_base) for pts in _pts(tmp_path / "in.mp4")]
+
+
+def test_a_computer_without_the_intel_chip_decodes_on_the_cpu(tmp_path, monkeypatch):
+    source = str(tmp_path / "in.mp4")
+    _clip(source)
+    _stand_in_chip(monkeypatch)
+    assert render_video.intel_decode_suitable(source)
+
+    def missing(self, packet):  # no chip, or a driver that is too old
+        raise av.error.ExternalError(-1, "no such device")
+
+    with monkeypatch.context() as patched:
+        patched.setattr(intel_video.IntelDecoder, "decode", missing)
+        assert not render_video.intel_decode_suitable(source)
+    with monkeypatch.context() as patched:
+        patched.setattr(intel_video, "DECODERS", {"h264": "no_such_decoder"})
+        assert not render_video.intel_decode_suitable(source)
+    monkeypatch.setattr(render_video.sys, "platform", "linux")
+    assert not render_video.intel_decode_suitable(source)
+
+
+@pytest.mark.parametrize(
+    ("encoder", "options"),
+    [
+        ("no_such_encoder", {}),  # a build or a computer without it
+        ("libx264", {"preset": "no such preset"}),  # a driver that refuses the options
+        ("libx264", {"qp": "51"}),  # a driver that writes unusable pictures
+    ],
+)
+def test_an_encoder_that_fails_its_trial_is_not_used(
+    tmp_path, monkeypatch, caplog, encoder, options
+):
+    caplog.set_level(logging.INFO)
+    _stand_in_chip(monkeypatch)
+    assert render_video.intel_encode_available()
+    render_video.intel_encode_available.cache_clear()
+    monkeypatch.setattr(render_video, "_INTEL_ENCODER", encoder)
+    monkeypatch.setattr(render_video, "_INTEL_ENCODER_OPTIONS", options)
+    assert not render_video.intel_encode_available()
+    out = _render(tmp_path, "out.mp4")
+    assert "encoding on the graphics chip" not in caplog.text
+    assert "starting again" not in caplog.text
+    assert _pts(out) == _pts(tmp_path / "in.mp4")
+
+
+@pytest.mark.parametrize("part", ["decoder", "encoder"])
+def test_a_chip_that_fails_in_mid_film_is_replaced_by_the_cpu(
+    tmp_path, monkeypatch, caplog, part
+):
+    _stand_in_chip(monkeypatch)
+    failed = []
+
+    def lost(*args):
+        failed.append(part)
+        raise av.error.ExternalError(-1, "device lost")
+
+    if part == "decoder":
+        real_frames = render.native_frames
+
+        def frames(packet, path, decoder=None):
+            for frame in real_frames(packet, path, decoder):
+                if decoder is not None and frame.pts >= half:
+                    lost()
+                yield frame
+
+        monkeypatch.setattr(render, "native_frames", frames)
+    else:
+        real_stream = render.add_render_stream
+
+        class Failing:
+            def __init__(self, stream):
+                self.stream, self.pictures = stream, 0
+
+            def __getattr__(self, name):
+                return getattr(self.stream, name)
+
+            def encode(self, *frame):
+                self.pictures += 1
+                return lost() if self.pictures > 6 else self.stream.encode(*frame)
+
+        def stream(*args):
+            made = real_stream(*args)
+            return Failing(made) if args[-1] else made
+
+        monkeypatch.setattr(render, "add_render_stream", stream)
+    _clip(tmp_path / "in.mp4")
+    (tmp_path / "path.json").write_text(
+        json.dumps({"g_start": 0, "frames": [[W / 2, H / 2, 60.0]] * 12}),
+        encoding="utf-8",
+    )
+    source = _pts(tmp_path / "in.mp4")
+    half = source[6]
+    out = _render(tmp_path, "out.mp4")
+    assert failed == [part]
+    assert "starting again on the CPU" in caplog.text
+    assert re.search(r"stopped after \d+ pictures, at 0\.\d\d s", caplog.text)
+    assert _pts(out) == source
+
+
+def _camera_clip(path, frames):
+    """Like a camera's: sound, uneven steps, and here and there a picture left out."""
+    steps = [4500, 4590, 4410, 9000, 4590, 4500, 4500, 2250, 9090]
+    pts = [0]
+    while len(pts) < frames:
+        pts.append(pts[-1] + steps[len(pts) % len(steps)])
+    with av.open(str(path), "w") as out:
+        video = out.add_stream("libx264", rate=20, options={"bf": "0"})
+        video.width, video.height, video.pix_fmt = W, H, "yuv420p"
+        video.codec_context.time_base = Fraction(1, 90000)
+        sound = out.add_stream("aac", rate=16000)
+        for i, at in enumerate(pts):
+            shown = np.roll(_scene(), 5 * i, axis=1)
+            frame = av.VideoFrame.from_ndarray(shown, format="rgb24")
+            frame.pts, frame.time_base = at, Fraction(1, 90000)
+            out.mux(video.encode(frame))
+        out.mux(video.encode())
+        for i in range(pts[-1] * 16000 // 90000 // 1024):
+            noise = np.random.default_rng(i).normal(0, 0.1, (1, 1024))
+            heard = av.AudioFrame.from_ndarray(noise.astype(np.float32), "fltp", "mono")
+            heard.rate, heard.pts = 16000, i * 1024
+            out.mux(sound.encode(heard))
+        out.mux(sound.encode())
+
+
+def _packets(path, kind):
+    with av.open(str(path)) as media:
+        stream = next(s for s in media.streams if s.type == kind)
+        return [
+            (float(p.pts * p.time_base), float(p.dts * p.time_base), p.size)
+            for p in media.demux(stream)
+            if p.size
+        ]
+
+
+@pytest.mark.parametrize("between", ["0", "3"])  # with and without B-pictures
+def test_an_encoder_whose_decode_times_go_back_does_not_stop_the_film(
+    tmp_path, monkeypatch, caplog, between
+):
+    """Intel's did, by 33 ticks, after a picture that the camera had left out."""
+    frames = 90
+    _camera_clip(tmp_path / "in.mp4", frames)
+    (tmp_path / "path.json").write_text(
+        json.dumps({"g_start": 0, "frames": [[W / 2, H / 2, 60.0]] * frames}),
+        encoding="utf-8",
+    )
+    _stand_in_chip(monkeypatch)
+    monkeypatch.setattr(render_video, "_INTEL_ENCODER_OPTIONS", {"bf": between})
+    real_stream = render.add_render_stream
+
+    class Estimating:
+        def __init__(self, stream):
+            self.stream, self.last = stream, None
+
+        def __getattr__(self, name):
+            return getattr(self.stream, name)
+
+        def encode(self, *frame):
+            packets = self.stream.encode(*frame)
+            for packet in packets:
+                if self.last is not None:
+                    packet.dts = self.last - 33
+                self.last = packet.dts
+            return packets
+
+    monkeypatch.setattr(
+        render, "add_render_stream", lambda *args: Estimating(real_stream(*args))
+    )
+    out = _render(tmp_path, "out.mp4")
+    assert "starting again" not in caplog.text
+    assert _pts(out) == _pts(tmp_path / "in.mp4")
+    assert _packets(out, "audio") == _packets(tmp_path / "in.mp4", "audio")
+    pictures = _packets(out, "video")
+    assert len(pictures) == frames
+    assert (sorted(pictures) != pictures) == (between != "0")
+    decode = [dts for _, dts, _ in pictures]
+    assert all(a < b for a, b in zip(decode, decode[1:], strict=False))
+    assert all(dts <= pts for pts, dts, _ in pictures)
+
+
+def test_decode_times_rise_over_a_left_out_picture_and_never_pass_the_picture():
+    """The pictures' times, and the order in the file, around such a gap."""
+    shown = [0, 4500, 9090, 13500, 22500, 27090, 31590, 36090, 40590]
+    in_file = [0, 22500, 9090, 4500, 13500, 40590, 31590, 27090, 36090]
+    times = render_video.DecodeTimes(Fraction(20), Fraction(1, 90000))
+    for pts in shown:
+        times.picture(pts)
+    got = []
+    for pts in in_file:
+        packet = av.Packet(1)
+        packet.pts = pts
+        times.stamp(packet)
+        assert packet.dts <= pts
+        got.append(packet.dts)
+    assert got == [-9000, -4500, *shown[:-2]]
+
+
+@pytest.mark.parametrize("missing", [0, 5, 11])
+def test_a_picture_the_chip_leaves_out_is_noticed(tmp_path, monkeypatch, missing):
+    _clip(tmp_path / "in.mp4")
+    _stand_in_chip(monkeypatch)
+    pts = _pts(tmp_path / "in.mp4")
+    with av.open(str(tmp_path / "in.mp4")) as media:
+        chip = intel_video.IntelDecoder(media.streams.video[0])
+        real = chip._context
+
+        class Leaky:
+            def decode(self, packet):
+                return [f for f in real.decode(packet) if f.pts != pts[missing]]
+
+        chip._context = Leaky()
+        got = []
+        with pytest.raises(intel_video.IntelDecodeError, match="left out"):
+            for packet in media.demux(video=0):
+                for frame in chip.decode(packet):
+                    got.append(frame.pts)  # noqa: PERF401 - keep those before the error
+    assert got == pts[:missing]
+
+
+def test_a_chip_with_other_pixels_is_not_used(tmp_path, monkeypatch):
+    source = str(tmp_path / "in.mp4")
+    _clip(source)
+    _stand_in_chip(monkeypatch)
+    real = render_video.native_frames
+
+    def off_by_one(packet, path, decoder=None):
+        for frame in real(packet, path, decoder):
+            if decoder is not None:
+                pixels = frame.to_ndarray()
+                pixels[0, 0] ^= 1
+                changed = av.VideoFrame.from_ndarray(pixels, format="yuv420p")
+                changed.pts = frame.pts
+                frame = changed
+            yield frame
+
+    monkeypatch.setattr(render_video, "native_frames", off_by_one)
+    assert not render_video.intel_decode_suitable(source)
+
+
 def test_input_faults_are_not_retried_on_the_cpu(tmp_path, monkeypatch):
     calls = []
 
@@ -277,7 +596,7 @@ def test_input_faults_are_not_retried_on_the_cpu(tmp_path, monkeypatch):
 
     monkeypatch.setattr(render, "hardware_encode_available", lambda: True)
     monkeypatch.setattr(render, "_render_once", once)
-    cfg = RenderStepConfig(render_encoder="hardware")
+    cfg = RenderStepConfig(render_decoder="software", render_encoder="hardware")
     with pytest.raises(ValueError, match="render motion"):
         render._render_video("in.mp4", "out.mp4", "path.json", None, cfg)
     assert calls == [True]
@@ -299,6 +618,7 @@ def test_a_retried_pass_logs_each_viewport_once(tmp_path, monkeypatch):
             raise av.error.ValueError(22, "device lost")
         return container
 
+    monkeypatch.setattr(render, "intel_decode_suitable", lambda path: False)
     monkeypatch.setattr(render, "hardware_decode_available", lambda: True)
     monkeypatch.setattr(render, "open_render_source", failing)
     try:

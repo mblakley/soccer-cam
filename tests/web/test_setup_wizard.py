@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
 import pytest
@@ -33,8 +34,33 @@ _SAME_ORIGIN = {"origin": "http://localhost:8765"}
 def usable_folders(monkeypatch):
     """The tests' folders ("/data/games") count as usable, and are not made."""
     monkeypatch.setattr(
-        "video_grouper.web.setup.router.cannot_save_in", lambda path: ""
+        "video_grouper.utils.video_folder.prepare",
+        lambda chosen, in_use="": (chosen, ""),
     )
+
+
+@pytest.fixture(autouse=True)
+def cameras_answer(monkeypatch):
+    """No test asks the real network: a Dahua answers at .50, a Reolink elsewhere."""
+    from video_grouper.cameras import discovery
+
+    async def identify(ip, username, password):
+        make = "dahua" if ip.endswith(".50") else "reolink"
+        return make, discovery.DiscoveredCamera(
+            ip=ip,
+            name="",
+            model="",
+            mac="",
+            firmware="",
+            serial="",
+            manufacturer=make.title(),
+        )
+
+    async def yes(address):
+        return True
+
+    monkeypatch.setattr(discovery, "identify_camera", identify)
+    monkeypatch.setattr(discovery, "anything_answers", yes)
 
 
 @pytest.fixture
@@ -183,6 +209,49 @@ def test_wizard_sign_in_replaces_expired_session_in_the_chosen_storage(
     assert json.loads(chosen_session.read_text())["refresh_token"] == "new-refresh"
     assert not service_session.is_file()
     assert "Authorized Team" in client.get("/setup/ttt").text
+
+
+def test_archived_team_is_only_offered_while_this_camera_uses_it(
+    client, config_path, tmp_path, monkeypatch
+):
+    _write_test_sign_in(tmp_path)
+    archived = {"team-1": False}
+    monkeypatch.setattr(
+        TTTApiClient,
+        "get_team_assignments",
+        lambda _: [
+            {"team_id": "team-1", "team_name": "Used", "archived": archived["team-1"]},
+            {"team_id": "team-2", "team_name": "Last Year", "archived": True},
+            # A server that doesn't say so.
+            {"team_id": "team-3", "team_name": "This Year"},
+        ],
+    )
+    client.get("/setup/welcome")
+    client.post("/setup/storage", data={"storage_path": str(tmp_path)})
+    client.post("/setup/camera/skip")
+    page = client.get("/setup/ttt").text
+    assert "Used" in page and "This Year" in page
+    assert "Last Year" not in page
+    assert client.post("/setup/ttt", data={"team_id": "team-2"}).status_code == 422
+    client.post("/setup/ttt", data={"team_id": "team-1"})
+    archived["team-1"] = True
+    # Archived after it was chosen: setup still finishes, and Settings keeps it.
+    client.post("/setup/finish", follow_redirects=False)
+    assert load_config(config_path).ttt.team_id == "team-1"
+    page = client.get("/setup/ttt/team").text
+    assert 'value="team-1" selected' in page
+    assert "Last Year" not in page
+    # Setup run again starts from the saved team.
+    client.get("/setup/welcome")
+    assert 'value="team-1" selected' in client.get("/setup/ttt").text
+    shared = client.post(
+        "/setup/ttt/shared-teams", data={"team_ids": ["team-2", "team-3"]}
+    )
+    assert shared.status_code == 422
+
+    client.post("/setup/ttt/team", data={"team_id": "team-3"})
+    assert load_config(config_path).ttt.team_id == "team-3"
+    assert "Used" not in client.get("/setup/ttt/team").text
 
 
 def test_wizard_claims_camera_manager_when_sign_in_claim_failed(
@@ -890,7 +959,8 @@ def test_add_a_camera_adds_rather_than_replacing_a_configured_one(
     assert resp.status_code == 303, resp.text
 
     cams = {c.name: c for c in load_config(config_path).cameras}
-    assert set(cams) == {"default", name}
+    assert name == "Camera 2"
+    assert set(cams) == {"default", "camera2"}
     old = cams["default"]
     assert (old.type, old.device_ip, old.password, old.enabled) == (
         "dahua",
@@ -898,13 +968,151 @@ def test_add_a_camera_adds_rather_than_replacing_a_configured_one(
         "old",
         False,
     )
-    assert cams[name].device_ip == "10.0.0.9"
+    assert cams["camera2"].device_ip == "10.0.0.9"
+
+
+def _finished_install(tmp_path, config_path, *, connected=True, uploads=False):
+    """A finished setup, as someone left it."""
+    from video_grouper.utils.config import save_config
+    from video_grouper.web.setup.router import _build_config
+
+    class _Finished(_State):
+        storage_path = str(tmp_path)
+
+    config = _build_config(_Finished())
+    config.youtube.enabled = uploads
+    if connected:
+        _connect_youtube(tmp_path)
+    save_config(config, config_path)
+    return config
+
+
+def _connect_youtube(tmp_path):
+    token = tmp_path / "youtube" / "token.json"
+    token.parent.mkdir(exist_ok=True)
+    token.write_text("{}", encoding="utf-8")
+
+
+def _enter_new_camera(client, name):
+    client.post(
+        "/setup/camera",
+        data={
+            "camera_type": "reolink",
+            "camera_name": name,
+            "camera_ip": "10.0.0.9",
+            "camera_username": "admin",
+            "camera_password": "new",
+            "anyway": "true",
+        },
+    )
+
+
+@pytest.fixture
+def youtube_ready(monkeypatch):
+    """A YouTube sign-in, once there is one, has its upload allowance."""
+    monkeypatch.setattr(
+        "video_grouper.web.youtube_connect.youtube_connection",
+        lambda storage: {
+            "available": True,
+            "connected": (Path(storage) / "youtube" / "token.json").exists(),
+            "quota_project": "p",
+        },
+    )
+
+
+def test_adding_a_camera_leaves_uploads_turned_off(
+    client, config_path, tmp_path, youtube_ready
+):
+    _finished_install(tmp_path, config_path)
+    _enter_new_camera(
+        client, _camera_name_field(client.get("/setup/camera?add=1").text)
+    )
+
+    summary = client.get("/setup/summary").text
+    assert "Connected, but uploads are off" in summary
+    assert "uploads your finished games" not in summary
+    assert client.post("/setup/finish", follow_redirects=False).status_code == 303
+
+    after = load_config(config_path)
+    assert len(after.cameras) == 2
+    assert after.youtube.enabled is False
+
+
+@pytest.mark.parametrize("connected", [True, False])
+def test_adding_a_camera_leaves_uploads_turned_on(
+    client, config_path, tmp_path, connected
+):
+    """Also when the YouTube sign-in is gone for now."""
+    _finished_install(tmp_path, config_path, connected=connected, uploads=True)
+    _enter_new_camera(
+        client, _camera_name_field(client.get("/setup/camera?add=1").text)
+    )
+    client.post("/setup/finish")
+    assert load_config(config_path).youtube.enabled is True
+
+
+def test_connecting_youtube_in_setup_later_turns_uploads_on(
+    client, config_path, tmp_path, youtube_ready
+):
+    _finished_install(tmp_path, config_path, connected=False)
+    client.get("/setup/youtube")
+    client.post("/setup/camera/skip")
+    _connect_youtube(tmp_path)  # Google's answer came in
+    assert "Finished games upload automatically" in client.get("/setup/summary").text
+    client.post("/setup/finish")
+    assert load_config(config_path).youtube.enabled is True
+
+
+def test_setting_up_a_known_camera_again_keeps_what_setup_does_not_ask(
+    client, config_path, tmp_path
+):
+    from video_grouper.utils.config import save_config
+
+    config = _finished_install(tmp_path, config_path)
+    camera = config.cameras[0]
+    camera.channel, camera.http_port, camera.baichuan_port = 1, 8080, 9001
+    camera.download_protocol, camera.record_sound = "baichuan", False
+    save_config(config, config_path)
+
+    client.get("/setup/camera")
+    _enter_new_camera(client, "field")
+    client.post("/setup/finish")
+
+    (after,) = load_config(config_path).cameras
+    assert (after.device_ip, after.password) == ("10.0.0.9", "new")
+    assert (after.channel, after.http_port, after.baichuan_port) == (1, 8080, 9001)
+    assert (after.download_protocol, after.record_sound) == ("baichuan", False)
+
+
+@pytest.mark.parametrize(
+    ("picked", "shared"), [("team-1", ["team-1", "team-2"]), ("team-2", [])]
+)
+def test_going_on_with_the_same_team_keeps_the_shared_teams(picked, shared):
+    from video_grouper.web.setup.router import _build_config
+
+    class Picked(_State):
+        ttt_team_id = picked
+
+    existing = _configured()
+    existing.ttt.team_id = "team-1"
+    existing.ttt.shared_team_ids = ["team-1", "team-2"]
+    merged = _build_config(Picked(), existing)
+    assert merged.ttt.team_id == picked
+    assert merged.ttt.shared_team_ids == shared
 
 
 def test_the_dashboard_link_opens_the_camera_step_to_add(tmp_path):
     from video_grouper.web.auth_server import _render_cameras_section
 
     assert 'href="/setup/camera?add=1"' in _render_cameras_section({"cameras": []})
+
+
+def test_the_status_page_names_the_line_up_page_as_the_page_does():
+    from video_grouper.web.auth_server import _render_cameras_section
+
+    section = _render_cameras_section({"cameras": [{"name": "field"}]})
+    assert 'href="/stitch">Line up the picture</a>' in section
+    assert "If the camera was bumped or mounted again." in section
 
 
 def test_testing_a_camera_ends_its_session(client, monkeypatch):
@@ -966,7 +1174,7 @@ def _results(statuses):
             if statuses.get(g) == "refused"
             else "",
         )
-        for g in ("encoder", "recording", "time", "image", "network")
+        for g in ("encoder", "sound", "recording", "time", "image", "network")
     ]
 
 
@@ -980,7 +1188,14 @@ def fake_reolink(monkeypatch):
     plan = {"statuses": {}}
 
     async def configure(camera, *, apply, groups=setup.GROUP_ORDER, firmware=None):
-        calls.append({"apply": apply, "groups": tuple(groups), "ip": camera.device_ip})
+        calls.append(
+            {
+                "apply": apply,
+                "groups": tuple(groups),
+                "ip": camera.device_ip,
+                "sound": camera.config.record_sound,
+            }
+        )
         statuses = plan["statuses"] if not apply else dict.fromkeys(groups, "applied")
         return [r for r in _results(statuses) if r.group in groups]
 
@@ -1004,7 +1219,7 @@ def _to_camera_step(client, camera_type="reolink", name="field"):
         data={
             "camera_type": camera_type,
             "camera_name": name,
-            "camera_ip": "192.168.1.60",
+            "camera_ip": "192.168.1.50" if camera_type == "dahua" else "192.168.1.60",
             "camera_username": "admin",
             "camera_password": "pw",
         },
@@ -1029,8 +1244,9 @@ def test_the_plan_shows_each_group_and_writes_nothing(client, fake_reolink):
     assert calls == [
         {
             "apply": False,
-            "groups": ("encoder", "recording", "time", "image", "network"),
+            "groups": ("encoder", "sound", "recording", "time", "image", "network"),
             "ip": "192.168.1.60",
+            "sound": True,
         }
     ]
     for label in ("Video quality", "Recording", "Clock", "Picture", "Network address"):
@@ -1057,11 +1273,11 @@ def test_applying_reports_each_group_and_feeds_the_summary(
     page = client.post("/setup/camera/configure", data={"image": "1"}).text
     applied = [c for c in calls if c["apply"]][-1]
     assert "image" in applied["groups"]
-    assert page.count(">Done<") == 4
+    assert page.count(">Done<") == 5
     # the address is left as the router gives it unless the owner ticked it
     assert "network" not in applied["groups"]
     # still read (not written), to report what the camera has
-    assert calls[-1] == {"apply": False, "groups": ("network",), "ip": "192.168.1.60"}
+    assert (calls[-1]["apply"], calls[-1]["groups"]) == (False, ("network",))
     assert "Left as is" in page and "soccer-cam finds the camera again" in page
     assert 'href="/setup/tracking">Continue' in page
 
@@ -1102,7 +1318,7 @@ def test_a_refusal_shows_the_cameras_reason_and_offers_to_try_again(
 def test_an_unreachable_camera_can_be_retried_or_left_for_later(client, fake_reolink):
     _, plan = fake_reolink
     plan["statuses"] = dict.fromkeys(
-        ("encoder", "recording", "time", "image", "network"), "unreachable"
+        ("encoder", "sound", "recording", "time", "image", "network"), "unreachable"
     )
     _to_camera_step(client)
     page = client.get("/setup/camera/configure").text
@@ -1133,6 +1349,7 @@ def test_a_camera_setup_already_knows_is_updated_not_added(
                     username="admin",
                     password="pw",
                     serial="SN-777",
+                    record_sound=False,
                 )
             ],
         ),
@@ -1140,11 +1357,13 @@ def test_a_camera_setup_already_knows_is_updated_not_added(
     )
     _to_camera_step(client, name="camera2")  # e.g. from the dashboard's "Add a camera"
     page = client.get("/setup/camera/configure").text
-    assert "This is your camera" in page and "field" in page
+    assert "This camera is already added as" in page and "field" in page
     client.post("/setup/camera/configure", data={"image": "1"})
+    assert fake_reolink[0][-1]["sound"] is False  # as chosen for it
     client.post("/setup/youtube/skip")
     client.post("/setup/finish")
     cams = load_config(config_path).cameras
+    assert cams[0].record_sound is False
     assert [(c.name, c.device_ip) for c in cams] == [("field", "192.168.1.60")]
 
 
@@ -1159,7 +1378,7 @@ def test_the_owner_can_opt_in_to_a_fixed_address(client, fake_reolink):
 def test_a_camera_that_is_already_set_up_needs_no_apply(client, fake_reolink):
     _, plan = fake_reolink
     plan["statuses"] = dict.fromkeys(
-        ("encoder", "recording", "time", "image", "network"), "already set"
+        ("encoder", "sound", "recording", "time", "image", "network"), "already set"
     )
     _to_camera_step(client)
     page = client.get("/setup/camera/configure").text
@@ -1177,7 +1396,7 @@ def test_a_postponed_setting_is_not_ready(client, fake_reolink, skipped, ready):
     camera that switches it by itself."""
     _, plan = fake_reolink
     plan["statuses"] = dict.fromkeys(
-        ("encoder", "recording", "time", "image", "network"), "already set"
+        ("encoder", "sound", "recording", "time", "image", "network"), "already set"
     ) | {skipped: "skipped"}
     _to_camera_step(client)
     page = client.get("/setup/camera/configure").text
@@ -1187,7 +1406,7 @@ def test_a_postponed_setting_is_not_ready(client, fake_reolink, skipped, ready):
 def test_a_ready_camera_can_still_get_a_fixed_address(client, fake_reolink):
     calls, plan = fake_reolink
     plan["statuses"] = dict.fromkeys(
-        ("encoder", "recording", "time", "image"), "already set"
+        ("encoder", "sound", "recording", "time", "image"), "already set"
     ) | {"network": "would apply"}
     _to_camera_step(client)
     page = client.get("/setup/camera/configure").text
@@ -1246,25 +1465,23 @@ def test_a_picture_already_set_still_gets_its_card_after_apply(client, fake_reol
     assert "Picture" in page
 
 
-@pytest.mark.skipif(os.name != "nt", reason="the Windows service's account")
 def test_a_folder_the_service_cannot_use_is_refused(client, monkeypatch):
     monkeypatch.setattr(
-        "video_grouper.web.setup.router.cannot_save_in", lambda path: f"No: {path}"
+        "video_grouper.utils.video_folder.prepare",
+        lambda chosen, in_use="": (chosen, f"No: {chosen}"),
     )
     client.get("/setup/welcome")
     resp = client.post("/setup/storage", data={"storage_path": r"E:\Games & more"})
     assert resp.status_code == 422
     assert "No: E:" in resp.text and "Games &amp; more" in resp.text
-    assert "Video folder..." in resp.text and "icacls" not in resp.text
 
 
-@pytest.mark.skipif(os.name != "nt", reason="the tray is Windows'")
-def test_a_folder_chosen_in_the_tray_is_the_one_setup_shows(client, config_path):
+def test_a_folder_chosen_in_settings_is_the_one_setup_shows(client, config_path):
     """Also after the restart of the service that follows, and until the step is
     answered with another."""
     client.get("/setup/welcome")
     client.post("/setup/storage", data={"storage_path": str(config_path.parent)})
-    chosen = str(config_path.parent / "chosen in the tray")
+    chosen = str(config_path.parent / "chosen in settings")
     create_default_config(config_path, chosen)
     assert chosen in client.get("/setup/storage").text
     discard(client.cookies.get(cookie_name()))
@@ -1334,7 +1551,9 @@ def _press_test(client, ip="192.168.1.60", username="admin", password=""):
     return resp.json()
 
 
-def _enter_camera(client, ip="192.168.1.60", username="admin", password="right"):
+def _enter_camera(
+    client, ip="192.168.1.60", username="admin", password="right", **more
+):
     client.get("/setup/welcome")
     client.post("/setup/storage", data={"storage_path": "/data/games"})
     return client.post(
@@ -1345,6 +1564,7 @@ def _enter_camera(client, ip="192.168.1.60", username="admin", password="right")
             "camera_ip": ip,
             "camera_username": username,
             "camera_password": password,
+            **more,
         },
         follow_redirects=False,
     )
@@ -1380,19 +1600,51 @@ def test_a_failure_nobody_foresaw_still_has_words(client, camera_at, monkeypatch
 
 def test_the_page_has_words_for_an_answer_without_any(client):
     page = client.get("/setup/camera").text
-    assert "The test didn't finish. Try again." in page
+    assert "Couldn't finish the test. Try again." in page
 
 
 def test_going_back_keeps_the_password_and_never_shows_it(client, camera_at):
     _enter_camera(client)
     page = client.get("/setup/camera").text
-    assert "Password kept. Leave empty to use it." in page
+    assert "Password saved. Leave blank to keep it." in page
     assert "right" not in page.split('id="camera-password"')[1].split(">")[0]
     assert _press_test(client)["ok"]
-    assert camera_at == [("192.168.1.60", "admin", "right")]
     resp = _enter_camera(client, password="")
-    assert resp.headers["location"] == "/setup/tracking"
+    assert resp.headers["location"] == "/setup/camera/configure"
     assert _press_test(client)["ok"]
+    assert camera_at == [("192.168.1.60", "admin", "right")] * 4
+
+
+@pytest.mark.parametrize("make", ["dahua", "reolink"])
+def test_next_stops_at_an_address_where_nothing_answers(client, monkeypatch, make):
+    from video_grouper.cameras import discovery
+
+    async def no(address):
+        return False
+
+    monkeypatch.setattr(discovery, "anything_answers", no)
+    resp = _enter_camera(client, camera_type=make)
+    assert resp.status_code == 422
+    assert "No response from 192.168.1.60." in resp.text
+    assert "Continue anyway" in resp.text
+    assert 'value="192.168.1.60"' in resp.text  # what was typed stays
+    # It needs no password again, and goes on without asking the camera.
+    resp = _enter_camera(client, camera_type=make, password="", anyway="1")
+    assert resp.headers["location"] == "/setup/tracking"
+    assert f"{make.title()} camera at" in client.get("/setup/summary").text
+
+
+def test_next_stops_at_a_wrong_password(client, camera_at):
+    resp = _enter_camera(client, password="wrong")
+    assert resp.status_code == 422
+    assert "The camera rejected the sign-in." in resp.text
+    assert "wrong" not in resp.text.split('id="camera-password"')[1].split(">")[0]
+
+
+def test_next_uses_the_make_the_camera_says_it_is(client, camera_at):
+    resp = _enter_camera(client, camera_type="dahua")
+    assert resp.headers["location"] == "/setup/camera/configure"
+    assert "Continue anyway" not in client.get("/setup/camera").text
 
 
 @pytest.mark.parametrize(
@@ -1405,11 +1657,11 @@ def test_a_kept_password_is_never_sent_to_another_device(client, camera_at, chan
     assert resp.status_code == 422
     assert "Enter the camera&#x27;s password first." in resp.text
     assert next(iter(changed.values())) in resp.text  # what was typed stays
-    assert "Password kept" not in resp.text
+    assert "Password saved" not in resp.text
     # A second try with the same new details is no way round it.
     assert "password first" in _press_test(client, **changed)["message"]
     assert _enter_camera(client, password="", **changed).status_code == 422
-    assert camera_at == []
+    assert camera_at == [("192.168.1.60", "admin", "right")]  # only the first camera
 
 
 def test_the_result_is_logged_without_the_password(client, camera_at, caplog):
@@ -1420,7 +1672,7 @@ def test_the_result_is_logged_without_the_password(client, camera_at, caplog):
         r.getMessage() for r in caplog.records if "onnection test" in r.getMessage()
     ]
     assert len(said) == 2
-    assert "Connected to" in said[0] and "refused the sign-in" in said[1]
+    assert "Connected to" in said[0] and "rejected the sign-in" in said[1]
     assert "right" not in caplog.text and "wrong-secret" not in caplog.text
 
 
@@ -1453,7 +1705,7 @@ def test_the_review_says_what_happens_next(client):
     ("connection", "says"),
     [
         ({"connected": True, "quota_project": "p"}, "Finished games upload"),
-        ({"connected": True, "quota_project": None}, "Uploads wait"),
+        ({"connected": True, "quota_project": None}, "Uploads won&rsquo;t start"),
         ({"connected": False, "quota_project": None}, "Not set up"),
     ],
 )

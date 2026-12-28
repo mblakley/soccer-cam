@@ -341,13 +341,13 @@ class TestSetupSaysWhatAnswered:
             server.close()
         result = response.json()
         assert result["ok"] is False
-        assert address in result["message"] or "refused" in result["message"]
+        assert address in result["message"] or "rejected" in result["message"]
         return result["message"]
 
     @pytest.mark.asyncio
     async def test_nothing_at_the_address(self):
         message = await self._press_test(None)
-        assert message.startswith("Nothing answered at ")
+        assert message.startswith("No response from ")
         assert "password" not in message
 
     @pytest.mark.asyncio
@@ -357,7 +357,7 @@ class TestSetupSaysWhatAnswered:
             b'nonce="1", qop="auth"\r\nContent-Length: 0\r\nConnection: close\r\n\r\n'
         )
         assert message == (
-            "The camera refused the sign-in. Check the user name and password. "
+            "The camera rejected the sign-in. Check the username and password. "
             "After several wrong tries, wait 5 minutes."
         )
 

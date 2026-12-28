@@ -535,7 +535,7 @@ class QuotaProjectProvisioner:
         States are not monotonic (E1.6 saw service_disabled -> no_access ->
         service_disabled), so a single answer never decides.
         """
-        self._set(Phase.VERIFYING, "Checking YouTube can bill your project.")
+        self._set(Phase.VERIFYING, "Checking that YouTube accepts your project.")
         deadline = self._clock() + self.visible_timeout
         last: ProbeState | None = None
         streak = 0

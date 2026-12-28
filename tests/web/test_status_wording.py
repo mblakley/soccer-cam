@@ -40,7 +40,3 @@ def test_nothing_is_billed_to_anyone(tmp_path, monkeypatch):
     )
     out = auth_server._render_youtube_section(tmp_path)
     assert "Uploads use your free Google project" in out and "billed" not in out
-
-
-def test_status_says_what_it_shows():
-    assert "What Soccer-Cam is doing now." in auth_server._DASHBOARD_BODY

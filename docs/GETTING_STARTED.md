@@ -57,16 +57,17 @@ There is nothing to change in your router or in the camera's network settings.
 **Reolink:** soccer-cam's setup (Step 3) configures the camera for you, through the camera's own settings, right after you pick it. It shows what it will set, you press **Apply**, and it shows what the camera reports for each setting afterwards:
 
 1. **Video quality** -- the highest bitrate and frame rate the camera offers, a keyframe every 2 seconds, High profile.
-2. **Recording** -- on stock firmware, always on: the camera then records whenever it has power, whatever the network, and overwrites the oldest recording when the card is full. On [custom firmware](CUSTOM_FIRMWARE.md) builds that manage recording themselves, the camera records by itself whenever it is not on your home network and does not record at home, so setup leaves recording alone; other builds get the always-on schedule.
-3. **Clock** -- the camera keeps its time from the internet, in your computer's time zone, with daylight saving.
-4. **Picture** -- an outdoor-field picture profile (you can untick it).
-5. **Network address** -- left as your router gives it; there is nothing to set. If the router later gives the camera a new address, soccer-cam finds it again by itself within about an hour. (Setup offers to keep the address fixed instead, an advanced option that is off by default and needs a matching setting in your router; most people should leave it off.)
+2. **Sound** -- on. Soccer-Cam turns it back on if it is ever switched off in the camera. To record without sound, turn off **Record sound** under **Settings → Camera → Camera settings**.
+3. **Recording** -- on stock firmware, always on: the camera then records whenever it has power, whatever the network, and overwrites the oldest recording when the card is full. On [custom firmware](CUSTOM_FIRMWARE.md) builds that manage recording themselves, the camera records by itself whenever it is not on your home network and does not record at home, so setup leaves recording alone; other builds get the always-on schedule.
+4. **Clock** -- the camera keeps its time from the internet, in your computer's time zone, with daylight saving.
+5. **Picture** -- an outdoor-field picture profile (you can untick it).
+6. **Network address** -- left as your router gives it; there is nothing to set. If the router later gives the camera a new address, soccer-cam finds it again by itself within about an hour. (Setup offers to keep the address fixed instead, an advanced option that is off by default and needs a matching setting in your router; most people should leave it off.)
 
 At a game: power the camera off, carry it to the field, set it up, and power it on. It records, with or without a network at the field.
 
-On stock firmware the always-on schedule records at home too; the oldest footage is overwritten when the card is full. If you pause it at home (the tray's **Pause Recording** on Windows), switch it back on before every game and check in the Reolink app or on the camera's web page that recording is on before you leave. [Custom firmware](CUSTOM_FIRMWARE.md) made with the recommended builder does this by itself: off on your home network, on anywhere else.
+On stock firmware the always-on schedule records at home too; the oldest footage is overwritten when the card is full. If you pause it at home (the tray's **Pause Recording** on Windows), switch it back on before every game, while the camera is still plugged in at home. While recording is paused, the tray icon has a red pause sign and its menu says Resume Recording. [Custom firmware](CUSTOM_FIRMWARE.md) made with the recommended builder does this by itself: off on your home network, on anywhere else.
 
-**Dahua / EmpireTech:** setup finds the camera, checks its login and saves it, and soccer-cam finds it again if its address changes. Setup does not change this camera's own settings yet, so in the camera's web page (the address setup shows, e.g. `http://192.168.1.50`) turn on recording at power-on and pick the highest bit rate and frame rate.
+**Dahua / EmpireTech:** setup finds the camera, checks its login and saves it, and soccer-cam finds it again if its address changes. Soccer-Cam turns the camera's sound on. It does not change this camera's other settings yet, so in the camera's web page (the address setup shows, e.g. `http://192.168.1.50`) turn on recording at power-on and pick the highest bit rate and frame rate.
 
 On either make, **disable AI features** (motion detection, face detection, etc.) if they reduce the frame rate.
 
@@ -164,10 +165,18 @@ has reached the camera. An install that was already downloading from a camera is
 ### Try a Test Recording First
 
 After the first setup save, Soccer-Cam opens an illustrated guide to making a short
-test recording at home: unplug the camera's home-network cable while it keeps its
-power source, wait for Status to show it as not connected, record, reconnect, and follow
-the video through processing. To
-open it again, go to **Setup** and choose **First recording guide**.
+test recording at home:
+
+1. Turn the camera's power off, then unplug the home-network cable that comes from your
+   router. With a PoE injector (the small power box between the router and the camera),
+   unplug only the cable from the router and leave the camera's cable in.
+2. Wait until **Status** in Soccer-Cam shows the camera as not connected.
+3. Turn the camera's power on and let it record for a few minutes.
+4. Turn the power off, plug the home-network cable back in, then turn the power on again.
+5. Wait until **Status** shows the camera as connected, then watch the test video appear
+   and finish processing.
+
+To open the guide again, go to **Setup** and choose **First recording guide**.
 
 ### At the Field
 
@@ -195,42 +204,54 @@ Camera detected --> Files downloaded --> Videos combined --> Game trimmed --> Up
 
 ---
 
-## Step 5: Identify the Game (Optional but Recommended)
+## Step 5: Tell Soccer-Cam Which Game It Was
 
-After the video is combined, soccer-cam needs to know when the actual game started and ended (since the camera records warm-ups too). There are three ways this happens:
+After a recording is downloaded and joined into one video, Soccer-Cam needs to know who played
+and where the game starts. Until then, it shows **Waiting for game details** on the Status page and
+stays on your computer. Soccer-Cam won't follow the ball or upload it yet.
 
-### Automatic (TeamSnap / PlayMetrics)
+### On the Status Page
 
-If you enable TeamSnap or PlayMetrics integration, soccer-cam looks up your team's schedule and auto-populates:
-- Your team name
-- Opponent team name
-- Game location
-- Approximate start/end times
+Soccer-Cam notifies you once when a recording is waiting for details. Click the notification, or open
+**Status** and choose **Process this game** beside the recording:
 
-Configure in your `config.ini` or via the tray app settings.
+1. Enter your team and the opponent, and choose Home or Away.
+2. Enter the kickoff time if you know it, using the time of day (for example, 10:00). The video
+   starts one minute before kickoff. Leave it empty to process the whole recording.
+3. Select **Process this game**.
 
-### Semi-Automatic (NTFY Push Notifications)
+Soccer-Cam keeps what you enter, even if a schedule or phone reply comes in later. For a camera test
+with no game, choose **Process as a test** instead.
 
-If you enable NTFY integration:
-1. You'll get a push notification on your phone with a screenshot from the video
-2. Tap "Yes" if the game has started, or "No" to skip ahead 5 minutes
-3. Once you confirm the start, the same process finds the end
-4. The video is automatically trimmed
+If several teams share the camera through Team Tech Tools, choose the game under **Choose game**
+instead (see Step 6).
 
-Set up NTFY:
-1. Install the [NTFY app](https://ntfy.sh) on your phone
-2. Subscribe to a unique topic (e.g., `my-soccer-team-2026`)
-3. Add to config: `[NTFY] enabled = true` and `topic = my-soccer-team-2026`
+### From Your Schedule
 
-### Manual
+**TeamSnap, PlayMetrics or a calendar** fills in your team, the opponent and the location. It
+doesn't say where the game starts in the video, so choose **Process this game** to enter the
+kickoff time or leave it empty. With phone notifications on, you can answer on your phone instead.
+A game that is canceled or has no time yet in TeamSnap or PlayMetrics isn't used.
 
-Edit the `match_info.ini` file in the video's directory:
-```ini
-start_time_offset = 03:45
-my_team_name = Eagles
-opponent_team_name = Falcons
-location = home
-```
+**Team Tech Tools** doesn't need an answer from you: when phone notifications (NTFY) are off and the
+recording overlaps exactly one scheduled game, Soccer-Cam processes the whole recording as that game.
+
+Set up your schedule in **Settings** or in your `config.ini` file.
+
+### On Your Phone (NTFY Notifications)
+
+If you turn on NTFY notifications, Soccer-Cam asks you on your phone where the game starts:
+1. You get a notification with a picture from the video.
+2. Tap **Yes** if the game has started, or **No** to skip ahead 5 minutes.
+3. Once you confirm the start, Soccer-Cam trims and processes the video.
+
+With a Reolink camera, Soccer-Cam first listens for the kickoff whistle and asks only when it
+isn't sure.
+
+To set up NTFY:
+1. Install the [NTFY app](https://ntfy.sh) on your phone.
+2. Subscribe to a unique topic (for example, `my-soccer-team-2026`).
+3. Add `[NTFY] enabled = true` and `topic = my-soccer-team-2026` to your `config.ini` file.
 
 ---
 
@@ -242,9 +263,40 @@ Once the game is trimmed:
 - **Team Tech Tools** (if connected): Soccer Cam reports each registered recording's YouTube videos to its team. If Team Tech Tools is temporarily unavailable or you've signed out, Soccer Cam retries the saved report when the connection is back. The existing videos stay on YouTube throughout the retry.
   Open **Settings → TTT → Recording team** to change the team for new recordings. Recordings already registered with Team Tech Tools stay with their original team. Accounts with one managed team can use it automatically.
   If several teams share this installation, select their teams under **Share this camera across teams**. A recording uploads automatically when its footage overlaps one scheduled game across the selected teams. When several games fit, open **Choose game** beside the recording on the Soccer Cam status page. If a schedule is unavailable, the recording stays on the computer while Soccer Cam waits for all selected schedules.
-  When NTFY is off and the footage overlaps exactly one scheduled Team Tech Tools game, Soccer Cam keeps the full capture and uses that game. A playlist is optional for this workflow. Footage without a unique scheduled match stays on the computer.
+  When NTFY is off and the footage overlaps exactly one scheduled Team Tech Tools game, Soccer Cam keeps the full capture and uses that game. A playlist is optional for this workflow. Footage without a unique scheduled match waits for its details (see Step 5).
   If that game is canceled, postponed, or removed before the videos attach, open **Camera Manager → Recording History** in Team Tech Tools. Open the recording and choose the game to attach any available Tracked and Full field views.
 - **Local files**: Combined and trimmed videos are saved in your storage directory, organized by date.
+
+### Tags at the Right Spot
+
+While the camera is recording, ask everyone who tags in Moment Tagger to stand next to it and tap **Sync** once.
+Within two seconds, their phone plays a short tune. If Soccer-Cam finds it in the recording, their clips show
+the right moment, even when the camera's clock is a few minutes off.
+
+- Everyone can do it, one after another or at the same time. Each phone has its own tune and waits a brief,
+  random moment before it plays.
+- If someone doesn't tap Sync, or their tune isn't found, Soccer-Cam goes by the other people's tunes. If it
+  finds none at all, it goes by the clocks.
+- The camera has to record sound. The sound stays on your computer.
+
+### Clips From a Tag File
+
+Someone at the game can tag moments in Moment Tagger and send you the tags as a small file. You don't
+need an account, and nothing leaves your computer.
+
+1. On the **Status** page, under Games, choose **Clips from a tag file** and open the file.
+2. Check that Soccer-Cam found the right recording.
+3. Move the slider to where one of the tags happened. Soccer-Cam finds the others from there.
+4. Leave out the tags you don't want, and choose **Make clips**.
+
+Each clip starts 15 seconds before the tag and ends 15 seconds after it. They use the video that
+follows the ball if it's ready, otherwise the full-field video. They're saved in the recording's `clips`
+folder, named by their time in the video, the tag and the player.
+
+- To find them, right-click the Soccer-Cam icon by the clock, choose **Open video folder**, and open the game's folder, then `clips`.
+- Clips that are already there aren't made again. To make one again, delete it from the folder first.
+- If Soccer-Cam restarts before you choose **Make clips**, open the file again. After that, it finishes on its own.
+- Soccer-Cam can't make clips from a game that isn't trimmed yet or whose videos are in your archive.
 
 ---
 
@@ -259,25 +311,27 @@ Soccer-cam has two components that run on your Windows PC:
 - Handles all the heavy lifting: polling the camera, downloading files, combining videos, uploading to YouTube
 - You never need to interact with it directly
 
-### The Tray App (Control Panel)
+### The Tray App
 
 - Shows as an icon in your system tray (bottom-right of your screen)
 - Right-click to access:
-  - **Settings** -- change camera, storage, YouTube, and team settings
-  - **Service control** -- start, stop, or restart the background service
-  - **Queue status** -- see what's downloading, processing, or uploading
-  - **Connection history** -- see when the camera was detected
-- The tray app does NOT run the pipeline -- it's just a window into what the service is doing
+  - **Open Dashboard** or **Configuration** -- see what Soccer-Cam is doing and change settings in your browser
+  - **Open video folder** -- see, rename or delete your games in File Explorer
+  - **Change video folder...** -- choose where videos are saved
+  - **Restart Service** -- restart the background service
+  - **Pause Recording** -- pause or resume recording (Reolink cameras only). While it is paused, the tray icon has a red pause sign
+  - **Install Update** -- shown when an update is ready to install
+  - **Exit** -- close the tray app. The service keeps running, but AutoCam videos wait until you open it again
 
 ### How They Work Together
 
 ```
 Windows Service (background)          Tray App (system tray icon)
    |                                      |
-   |-- Polls camera every 60s             |-- Shows queue status
-   |-- Downloads .dav files               |-- Lets you change settings
-   |-- Combines into MP4                  |-- Start/stop service
-   |-- Sends NTFY notifications           |-- YouTube re-authentication
+   |-- Polls camera every 60s             |-- Opens the dashboard
+   |-- Downloads .dav files               |-- Restarts the service
+   |-- Combines into MP4                  |-- Changes the video folder
+   |-- Sends NTFY notifications           |-- Pauses recording
    |-- Uploads to YouTube                 |
    |                                      |
    +-------- shared config.ini -----------+
@@ -302,7 +356,7 @@ See [TROUBLESHOOTING.md](TROUBLESHOOTING.md) for help with common issues like:
 
 ## Next Steps
 
-- **Enable YouTube uploads** -- see the YouTube section in your config or tray settings
+- **Enable YouTube uploads** -- connect YouTube on the dashboard
 - **Enable TeamSnap/PlayMetrics** -- auto-populate game info from your team schedule
 - **Enable NTFY notifications** -- get push notifications to identify game start/end times
 - **Set up for multiple cameras** -- add `[CAMERA.cam2]` sections to your config

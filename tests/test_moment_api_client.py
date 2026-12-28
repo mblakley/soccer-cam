@@ -137,6 +137,40 @@ class TestGetPendingTags:
 # ---------------------------------------------------------------------------
 
 
+class TestSyncPresses:
+    @pytest.mark.asyncio
+    async def test_returns_the_presses_of_the_recording(self, client):
+        client._client.get.return_value = _ok_response([{"id": "a1"}])
+        assert await client.get_sync_presses("gs1") == [{"id": "a1"}]
+        client._client.get.assert_awaited_once_with(
+            "/api/internal/sync-anchors", params={"game_session_id": "gs1"}
+        )
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("status_code", [403, 404, 405])
+    async def test_a_server_without_the_route_has_none(self, client, status_code):
+        client._client.get.return_value = _error_response(status_code)
+        assert await client.get_sync_presses("gs1") == []
+        assert client.error_count == 0
+
+    @pytest.mark.asyncio
+    async def test_an_error_is_counted(self, client):
+        client._client.get.return_value = _error_response(500)
+        assert await client.get_sync_presses("gs1") == []
+        assert client.error_count == 1
+
+    @pytest.mark.asyncio
+    async def test_saves_only_what_it_is_given(self, client):
+        client._client.patch.return_value = _ok_response({})
+        assert await client.update_sync_press("a1", status="failed")
+        client._client.patch.assert_awaited_once_with(
+            "/api/internal/sync-anchors/a1", json={"status": "failed"}
+        )
+        client._client.patch.return_value = _error_response(500)
+        assert not await client.update_sync_press("a1", status="failed")
+        assert client.error_count == 1
+
+
 class TestUpdateTagOffset:
     @pytest.mark.asyncio
     async def test_updates_both_offsets(self, client):

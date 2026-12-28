@@ -194,11 +194,54 @@ def _camera_settings_samples():
     return plan, done
 
 
+def _tag_pages() -> dict[str, str]:
+    from datetime import UTC, datetime
+
+    from video_grouper.task_processors.tag_clip_processor import NOT_READY, Recording
+    from video_grouper.utils.tag_file import Tag, TagFile
+    from video_grouper.web import tag_clips
+
+    at = datetime(2026, 8, 22, 14, 0, tzinfo=UTC)
+    tags = [
+        Tag("a" * 10, at, "Goal", "Sam", True),
+        Tag("b" * 10, at, "Save", "", False),
+        Tag("c" * 10, at, "", "Alex", False),
+    ]
+    end = datetime(2026, 8, 22, 11, 5)
+    folder = r"D:\Soccer-Cam\2026.08.22-09.30.00\clips"
+    return {
+        "tags.html": tag_clips.render_open(),
+        "tags-recording.html": tag_clips.render_recordings(
+            "/tags/x",
+            TagFile("vs Rovers", tags),
+            [
+                Recording("2026.08.22-09.30.00", end, 3, ""),
+                Recording("2026.08.22-11.10.00", end, 1, NOT_READY),
+            ],
+        ),
+        "tags-when.html": tag_clips.render_when("/tags/x", tags[0], 0, 3, 0),
+        "tags-clips.html": tag_clips.render_clips(
+            "/tags/x",
+            [(tags[0], 761.0, False), (tags[1], 1502.0, False), (tags[2], 90.0, True)],
+            1,
+            folder,
+            60.0,
+            120.0,
+        ),
+        "tags-making.html": tag_clips.render_open("", 2, 1, folder),
+    }
+
+
 def render_all() -> dict[str, str]:
     """Return ``{filename: html}``: every served page, plus notable states
     and the four tally swatches. See ``_GROUPS`` for which is which."""
     from video_grouper.task_processors.update_check_processor import UpdateStatus
-    from video_grouper.web import auth_server, config_editor, stitch_calibration
+    from video_grouper.web import (
+        auth_server,
+        config_editor,
+        overview,
+        stitch_calibration,
+    )
     from video_grouper.web.setup import router as setup_router
 
     update_status = UpdateStatus(
@@ -210,26 +253,40 @@ def render_all() -> dict[str, str]:
         last_check_at=1764766800.0,
         last_check_outcome="up to date",
     )
-    dash = auth_server._DASHBOARD_BODY
-    for placeholder, value in {
-        "__AUTH_FLAGS_BANNER__": "",
-        "__DETECTION_CPU_BANNER__": "",
-        "__TEAM_GAME_NOTICE__": "",
-        "__FLASH_BANNER__": "",
-        "__STUCK_BLOCK__": auth_server._render_stuck_downloads_section(_STUCK),
-        "__AUTH_BLOCK__": '<p><span class="status-dot on"></span>'
-        "Signed in as coach@example.com</p>",
-        "__YOUTUBE_BLOCK__": '<p class="muted">Connected. Uploads go to '
-        "&ldquo;Rochester Flash 2013&rdquo;.</p>",
-        "__TRAY_BLOCK__": '<p><span class="status-dot on"></span>'
-        "Running &mdash; AutoCam parented.</p>",
-        "__UPDATES_BLOCK__": auth_server._render_updates_section(update_status),
-        "__QUEUES_BLOCK__": auth_server._render_queues_section(_STATUS),
-        "__CAMERAS_BLOCK__": auth_server._render_cameras_section(_STATUS)
-        + auth_server._render_older_recordings_link(_OLDER),
-        "__GAMES_BLOCK__": auth_server._render_games_section(_GAMES),
-    }.items():
-        dash = dash.replace(placeholder, value)
+    needs = [
+        overview.Need("A recording won't download.", "#downloads", "Show it"),
+    ]
+    dash = auth_server._fill_dashboard(
+        {
+            "OVERVIEW": overview.render(
+                [
+                    overview.camera([{"name": "Field cam", "connected": True}]),
+                    overview.last_game(_GAMES, True, {}),
+                    overview.needs_me(needs),
+                ],
+                needs,
+            ),
+            "AUTH_FLAGS_BANNER": "",
+            "DETECTION_CPU_BANNER": "",
+            "TEAM_GAME_NOTICE": "",
+            "FLASH_BANNER": "",
+            "AUTH_BLOCK": '<p><span class="status-dot on"></span>'
+            "Signed in as coach@example.com</p>",
+            "YOUTUBE_BLOCK": '<p class="muted">Connected. Uploads go to '
+            "&ldquo;Rochester Flash 2013&rdquo;.</p>",
+            "TRAY_BLOCK": '<p><span class="status-dot on"></span>'
+            "Running &mdash; AutoCam parented.</p>",
+            "UPDATES_BLOCK": auth_server._render_updates_section(update_status),
+            "QUEUES_BLOCK": auth_server._render_queues_section(_STATUS),
+            "CAMERAS_BLOCK": auth_server._render_cameras_section(_STATUS)
+            + auth_server._render_older_recordings_link(_OLDER),
+            "GAMES_LIST": overview.games_list(
+                _GAMES, auth_server.GROUP_STATUS_LABELS, {}
+            ),
+            "GAMES_BLOCK": auth_server._render_games_section(_GAMES),
+        },
+        _STUCK,
+    )
 
     recording_config = _sample_config()
     recording_config.cameras.append(
@@ -247,13 +304,14 @@ def render_all() -> dict[str, str]:
         dash,
         active="/",
         capture_state=auth_server._capture_state(_STATUS),
+        extra_js=chrome.KEEP_OPEN_JS,
     )
     pages = {
         "dashboard.html": dashboard,
         "config.html": config_editor._render_page(_sample_config(), ""),
         "config-error.html": config_editor._render_page(
             _sample_config(),
-            '<div class="banner banner--bad"><strong>Validation failed:</strong>'
+            '<div class="banner banner--bad"><strong>Not saved. Please check:</strong>'
             "<ul><li>RECORDING.min_duration: must be a positive integer</li></ul>"
             "</div>",
         ),
@@ -276,6 +334,7 @@ def render_all() -> dict[str, str]:
         # layout is real.
         "stitch.html": stitch_calibration._render_page({"errors": []}),
         "older-recordings.html": auth_server._render_older_recordings_page(_OLDER),
+        **_tag_pages(),
         "skip-download.html": auth_server._render_skip_confirm_page(_STUCK[0]),
     }
 
@@ -327,12 +386,11 @@ def render_all() -> dict[str, str]:
         setup_router._camera_settings_body(ready, plan=True),
     )
     # Examples: this computer's own drives make no difference.
-    refused = r"Soccer-Cam can't save files in D:\Games (Access is denied)."
     pages["waiting-for-drive.html"] = waiting_page.render(
-        Path("S:/Soccer-Cam"), "The drive is not there.", connected=False
+        Path("S:/Soccer-Cam"), connected=False
     )
     pages["waiting-for-access.html"] = waiting_page.render(
-        Path("D:/Games"), refused, connected=True
+        Path("D:/Games"), connected=True
     )
 
     # The YouTube step: before connecting, the last step, and done.
@@ -445,7 +503,8 @@ _GROUPS: list[tuple[str, str, list[tuple[str, str, str]]]] = [
                 "/recordings/2026.08.22-09.30.00/game",
             ),
             ("older-recordings.html", "Older recordings", "/older-recordings"),
-            ("stitch.html", "Seam calibration", "/stitch"),
+            ("stitch.html", "Line up the picture", "/stitch"),
+            ("tags.html", "Clips from a tag file", "/tags"),
             ("signed-in.html", "Signed in", "after OAuth"),
         ],
     ),
@@ -464,6 +523,10 @@ _GROUPS: list[tuple[str, str, list[tuple[str, str, str]]]] = [
             ),
             ("setup-tracking-autocam.html", "Ball tracking — AutoCam missing", ""),
             ("skip-download.html", "Skip a failing download — confirm", ""),
+            ("tags-recording.html", "Tag file — which recording", ""),
+            ("tags-when.html", "Tag file — where it happened", ""),
+            ("tags-clips.html", "Tag file — which clips", ""),
+            ("tags-making.html", "Tag file — making the clips", ""),
         ],
     ),
     (
@@ -533,12 +596,13 @@ def write_to(out: Path) -> Path:
     pages["index.html"] = _index(list(pages))
     for name, html in pages.items():
         # Rewrite the absolute stylesheet path for file/static serving, and
-        # drop auto-refresh so pages hold still while you look at them.
-        html = html.replace("/static/soccer-cam.css", "soccer-cam.css")
+        # drop auto-refresh so pages hold still while you look at them, and with
+        # it the check that Soccer-Cam answers (nothing does here).
+        html = html.replace(chrome.sheet_url(), "soccer-cam.css")
         html = html.replace("/static/first-recording/", "first-recording/")
         html = html.replace("/static/fonts/", "fonts/")
         html = html.replace('href="/#games"', 'href="dashboard.html#games"')
-        html = html.replace('<meta http-equiv="refresh" content="10">', "")
+        html = html.replace(chrome.away(10), "").replace(chrome.away(), "")
         # Point the topbar at the rendered files so the preview is browsable
         # -- otherwise every page's nav 404s on a static server, which is
         # exactly where you notice it: on a phone.

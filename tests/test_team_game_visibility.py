@@ -381,12 +381,12 @@ def test_the_notice_matches_a_private_choice(tmp_path):
     with client:
         page = client.get("/").text
     assert "Team games now upload to YouTube as Private" in page
-    assert "teammates can't play them" in page
+    assert "teammates can't watch them" in page
 
 
 def test_the_youtube_step_explains_who_can_watch():
     unlisted = team_sharing_note()
-    assert "Finished games upload by themselves." in unlisted
+    assert "Finished games upload automatically." in unlisted
     assert "Team games are Unlisted: anyone with the link can watch." in unlisted
     assert "Others are Private." in unlisted
     private = team_sharing_note("private", "private")
@@ -401,7 +401,7 @@ def test_the_youtube_step_explains_who_can_watch():
 
 def test_signing_in_says_what_it_does():
     body = _render_ttt_body({"authenticated": False}, None, "")
-    assert "Signing in makes you camera manager for your teams." in body
+    assert "Signing in makes you a camera manager for your teams." in body
     assert "YouTube" not in body
     # Changing the team later changes who can watch, so it is said there too.
     choices = {"team-1": "Flash"}

@@ -5,6 +5,7 @@ import shutil
 from collections.abc import Callable
 from contextlib import AbstractAsyncContextManager, nullcontext
 from fractions import Fraction
+from io import BytesIO
 from math import ceil
 
 from .recording_timeline import (
@@ -13,6 +14,7 @@ from .recording_timeline import (
     save_media_spans,
     trim_media_spans,
 )
+from .settings_note import add_joined_note, add_trimmed_note
 
 
 # ``av`` is loaded lazily via the proxy below. The tray PyInstaller
@@ -47,6 +49,9 @@ FFMPEG_TIMEOUT = 1800
 # thread can't kill the underlying C call since Python threads are unkillable.
 AV_IO_TIMEOUT = 30.0
 CLIP_VIDEO_TIME_BASE = Fraction(1, 90000)
+# Cutting 15 seconds of a 7680x2160 recording took 44-50 s with "veryfast" and 107 s
+# with "fast" (laptop, normal priority). It looks the same; the file is 6% bigger.
+CLIP_X264_OPTIONS = {"preset": "veryfast", "crf": "18"}
 
 # Audio/video sync guards for the combine step (see _combine_copy and
 # detect_audio_video_gaps). Cameras occasionally drop audio for part of a
@@ -192,6 +197,16 @@ async def _run_in_thread_with_timeout(func, *args, timeout=FFMPEG_TIMEOUT):
     finishes in background (acceptable because timeouts rarely fire).
     """
     return await asyncio.wait_for(asyncio.to_thread(func, *args), timeout=timeout)
+
+
+async def _run_in_child_with_timeout(func, *args, timeout=FFMPEG_TIMEOUT):
+    """Run a synchronous function that uses every core in a process of lower
+    priority, so the computer and the service's page stay usable meanwhile. On
+    timeout the process is ended."""
+    from video_grouper.pipeline.step_process import StepProcess
+
+    async with StepProcess() as process:
+        return await asyncio.wait_for(process.run_function(func, *args), timeout)
 
 
 def get_default_date_format():
@@ -813,6 +828,11 @@ async def trim_video(
             timeline_bounds,
         )
         if result:
+            if len(timeline_bounds) == 3:
+                origin, _, end = timeline_bounds
+                await asyncio.to_thread(
+                    add_trimmed_note, input_path, temp_output, origin, end
+                )
             async with (
                 replacing(temp_output, output_path) if replacing else nullcontext()
             ):
@@ -1357,6 +1377,7 @@ async def combine_videos(
     camera_name: str | None = None,
     camera_type: str | None = None,
     corrupt_starts: dict[str, float] | None = None,
+    settings_note: bool = False,
 ) -> bool:
     """Combines multiple video files into a single MP4 using PyAV.
 
@@ -1372,6 +1393,8 @@ async def combine_videos(
             becomes undecodable (from :func:`detect_video_decode_corruption`).
             Each such segment's video is cut at that point so the dead region is
             dropped rather than muxed as garbage.
+        settings_note: The files are a game's recordings: keep the camera settings
+            they carry, as one note for the game (utils/settings_note.py).
     """
     logger.info(
         f"Combining {len(file_paths)} videos to {os.path.basename(output_path)}"
@@ -1391,6 +1414,10 @@ async def combine_videos(
             timeout=timeout,
         )
         if result:
+            if settings_note:
+                await asyncio.to_thread(
+                    add_joined_note, file_paths, timeline, temp_output
+                )
             os.replace(temp_output, output_path)
             save_media_spans(output_path, timeline)
             logger.info(
@@ -1409,13 +1436,76 @@ async def combine_videos(
         return False
 
 
+def _key_pictures_only(path: str, start: float, end: float) -> bool:
+    """Whether the recording has a full picture at least every two seconds between
+    *start* and *end*, so that the others needn't be read."""
+    with av_open_read(path) as container:
+        stream = container.streams.video[0]
+        container.seek(int(start / stream.time_base), stream=stream)
+        last = start
+        for packet in container.demux(stream):
+            if packet.pts is None:
+                continue
+            at = float(packet.pts * packet.time_base)
+            if at > end:
+                break
+            if packet.is_keyframe and at >= start:
+                if at - last > 2:
+                    return False
+                last = at
+    return end - last <= 2
+
+
+def _stills_sync(
+    path: str, start_sec: float, end_sec: float, width: int
+) -> list[tuple[float, bytes]]:
+    with av_open_read(path) as container:
+        stream = container.streams.video[0]
+        origin = float((stream.start_time or 0) * stream.time_base)
+        start, end = origin + start_sec, origin + end_sec
+        stream.thread_type = "AUTO"
+        if _key_pictures_only(path, start, end):
+            stream.codec_context.skip_frame = "NONKEY"
+        container.seek(int(start / stream.time_base), stream=stream)
+        stills: list[tuple[float, bytes]] = []
+        for frame in container.decode(stream):
+            if frame.time is None or frame.time < start:
+                continue
+            if frame.time > end:
+                break
+            at = frame.time - origin
+            if at < start_sec + len(stills) - 0.05:
+                continue
+            small = min(width, frame.width)
+            height = round(frame.height * small / frame.width)
+            picture = BytesIO()
+            frame.reformat(small, height).to_image().save(picture, "JPEG", quality=80)
+            stills.append((at, picture.getvalue()))
+    return stills
+
+
+async def stills(
+    path: str, start_sec: float, end_sec: float, width: int = 1920
+) -> list[tuple[float, bytes]]:
+    """Pictures of a video about a second apart, as (position in seconds, JPEG)."""
+    return await _run_in_child_with_timeout(
+        _stills_sync, path, start_sec, end_sec, width, timeout=300
+    )
+
+
 def _extract_clip_reencode_sync(
-    input_path: str, start_sec: float, end_sec: float, output_path: str
+    input_path: str,
+    start_sec: float,
+    end_sec: float,
+    output_path: str,
+    max_width: int | None = None,
+    max_mbit: int | None = None,
 ) -> bool:
     """Decode from the preceding keyframe, then encode the requested range."""
     with av_open_read(input_path) as input_container:
         with av_open_write(output_path) as output_container:
             in_video = input_container.streams.video[0]
+            in_video.thread_type = "AUTO"  # else one core reads the whole picture
             in_audio = None
             for stream in input_container.streams:
                 if stream.type == "audio":
@@ -1426,10 +1516,20 @@ def _extract_clip_reencode_sync(
             frame_rate = in_video.average_rate or in_video.base_rate or 30
             out_video = output_container.add_stream("libx264", rate=frame_rate)
             out_video.codec_context.time_base = CLIP_VIDEO_TIME_BASE
-            out_video.width = in_video.width
-            out_video.height = in_video.height
+            smaller = max_width is not None and in_video.width > max_width
+            width, height = in_video.width, in_video.height
+            if max_width is not None and smaller:
+                width, height = max_width, round(height * max_width / width / 2) * 2
+            out_video.width = width
+            out_video.height = height
             out_video.pix_fmt = "yuv420p"
-            out_video.options = {"preset": "fast", "crf": "18"}
+            out_video.options = CLIP_X264_OPTIONS
+            if max_mbit:
+                out_video.options = {
+                    **CLIP_X264_OPTIONS,
+                    "maxrate": f"{max_mbit}M",
+                    "bufsize": f"{2 * max_mbit}M",
+                }
 
             out_audio = None
             if in_audio:
@@ -1473,6 +1573,8 @@ def _extract_clip_reencode_sync(
                             (frame_time - range_start) / CLIP_VIDEO_TIME_BASE
                         )
                         frame.time_base = CLIP_VIDEO_TIME_BASE
+                        if smaller:
+                            frame = frame.reformat(width, height, "yuv420p")
                         for out_packet in out_video.encode(frame):
                             output_container.mux(out_packet)
                 elif packet.stream == in_audio and out_audio and not audio_done:
@@ -1537,11 +1639,15 @@ async def extract_clip(
     end_sec: float,
     output_path: str,
     timeout: int = FFMPEG_TIMEOUT,
+    *,
+    max_width: int | None = None,
+    max_mbit: int | None = None,
 ) -> str:
     """Extract a clip from a video file.
 
     Re-encodes to cut at the requested game-clock boundaries, even if they
-    fall between keyframes.
+    fall between keyframes. A video wider than *max_width* is made smaller;
+    *max_mbit* limits the clip's size (megabits per second).
 
     Returns:
         The output_path on success.
@@ -1552,12 +1658,14 @@ async def extract_clip(
     duration = end_sec - start_sec
 
     try:
-        await _run_in_thread_with_timeout(
+        await _run_in_child_with_timeout(
             _extract_clip_reencode_sync,
             input_path,
             start_sec,
             end_sec,
             output_path,
+            max_width,
+            max_mbit,
             timeout=timeout,
         )
     except Exception as exc:
@@ -1589,7 +1697,7 @@ def _compile_clips_sync(clip_paths: list[str], output_path: str) -> bool:
             out_video.width = in_video.width
             out_video.height = in_video.height
             out_video.pix_fmt = "yuv420p"
-            out_video.options = {"preset": "fast", "crf": "18"}
+            out_video.options = CLIP_X264_OPTIONS
 
             if in_audio:
                 out_audio = output_container.add_stream(
@@ -1603,6 +1711,7 @@ def _compile_clips_sync(clip_paths: list[str], output_path: str) -> bool:
         for clip_path in clip_paths:
             with av_open_read(clip_path) as input_container:
                 clip_video = input_container.streams.video[0]
+                clip_video.thread_type = "AUTO"
                 if not clip_video.duration:
                     raise ValueError("Clip is missing a video duration")
                 streams_to_decode = [clip_video]
@@ -1674,7 +1783,7 @@ async def compile_clips(
         return output_path
 
     try:
-        await _run_in_thread_with_timeout(
+        await _run_in_child_with_timeout(
             _compile_clips_sync, clip_paths, output_path, timeout=timeout
         )
     except Exception as e:

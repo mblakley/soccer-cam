@@ -222,3 +222,43 @@ def test_plan_clip_puts_the_arc_in_the_track_and_keeps_the_camera_on_the_fill():
     assert off[1]["flight_arc_frames"] == 0
     np.testing.assert_allclose(np.asarray(on[2]["ball_xy"])[gap], arc, atol=1e-6)
     np.testing.assert_allclose(np.asarray(off[2]["ball_xy"])[gap], chord, atol=1e-6)
+
+
+@pytest.mark.parametrize(("depth", "near"), [(0.0, True), (58.0, False)])
+def test_the_closer_view_holds_far_play_in_the_middle_and_a_near_ball_low(depth, near):
+    """A still ball near the camera or far from it: where in the picture is it?"""
+    pytest.importorskip("scipy")
+    from video_grouper.inference.experiment_framer import PathConfig, plan_clip
+    from video_grouper.inference.field_size import FieldSize
+    from video_grouper.pipeline.steps.clip_framer import CLOSER_VIEW, WIDER_VIEW
+
+    cam = PanoramaCamera()
+    ground = _touchline_world_points(LENGTH, WIDTH)
+    polygon = cam.pixels(np.column_stack([ground, np.zeros(len(ground))]))
+    ball = cam.pixels(_ground([(LENGTH / 2, depth)]))[0]
+    frames = list(range(0, 84, 4))
+    row = [ball[0] / W_PX, ball[1] / H_PX, 0.9, 0.003, 0.0]
+    obs = {
+        "frames": frames,
+        "times": [f / 20.0 for f in frames],
+        "balls": [[row] for _ in frames],
+        "player_boxes": [[] for _ in frames],
+        "field": (polygon / [W_PX, H_PX]).tolist(),
+        "width": W_PX,
+        "height": H_PX,
+    }
+
+    def place(view):
+        """The view's width, and the ball's height in it: -1 the top edge, 1 the bottom."""
+        size = FieldSize(LENGTH, WIDTH, "prior:11v11")
+        cfg = PathConfig(relax_caps_on_failure=True, **view)
+        plan = plan_clip(obs, None, 0, 81, hybrid=False, field_size=size, path_cfg=cfg)
+        _, y, lens = plan[0][40]
+        return lens, (ball[1] - y) / (lens / 2 * 9 / 16 * W_PX / 180)
+
+    lens, low = place(CLOSER_VIEW)
+    assert lens < place(WIDER_VIEW)[0]
+    if near:  # players behind the ball stay in view
+        assert lens >= 1.5 * CLOSER_VIEW["lens_min_deg"] and 0.14 <= low <= 0.36
+    else:
+        assert abs(low) <= 0.11

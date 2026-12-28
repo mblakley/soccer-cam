@@ -25,7 +25,7 @@ CHOICES = (
     (
         HOMEGROWN,
         "Built in (free)",
-        "Soccer-Cam follows the ball itself, on this computer. No account is needed.",
+        "Soccer-Cam follows the ball right on this computer. No account needed.",
     ),
     (
         AUTOCAM,

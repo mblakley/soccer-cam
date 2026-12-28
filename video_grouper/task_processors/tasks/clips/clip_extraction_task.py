@@ -6,10 +6,10 @@ import logging
 import os
 from dataclasses import dataclass, field
 from pathlib import Path
-from tempfile import TemporaryDirectory
 from typing import Any
 
 from video_grouper.utils.ffmpeg_utils import extract_clip
+from video_grouper.utils.game_files import scratch_folder
 
 from ...queue_type import QueueType
 from ..base_task import BaseTask
@@ -82,8 +82,8 @@ class ClipExtractionTask(BaseTask):
 
         try:
             output.parent.mkdir(parents=True, exist_ok=True)
-            with TemporaryDirectory(dir=output.parent, prefix=".moment-") as scratch:
-                staged = Path(scratch) / output.name
+            with scratch_folder(output.parent, ".moment-") as scratch:
+                staged = scratch / output.name
                 await extract_clip(
                     self.trimmed_video_path, self.clip_start, self.clip_end, str(staged)
                 )

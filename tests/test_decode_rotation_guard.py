@@ -69,6 +69,7 @@ DECODE_PATHS: dict[str, str] = {
     "training/data_prep/phase_detect.py": "autodetect",
     # no-pixels
     "video_grouper/task_processors/phase_game_start.py": "no-pixels",
+    "video_grouper/task_processors/services/sync_tunes.py": "no-pixels",
     "video_grouper/task_processors/video_processor.py": "no-pixels",
     "video_grouper/utils/youtube_upload.py": "no-pixels",
     "video_grouper/utils/ffmpeg_utils.py": "no-pixels",

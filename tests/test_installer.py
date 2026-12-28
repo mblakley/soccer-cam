@@ -183,13 +183,14 @@ def test_the_video_folder_page_leaves_an_existing_install_alone():
     assert "Abort" not in macro
 
 
-def test_the_video_folder_page_and_the_tray_say_the_same_about_room():
+def test_the_video_folder_page_asks_for_both_folders():
     from video_grouper.utils import video_folder
 
     page = (NSI.parent / "video_folder_page.nsh").read_text(encoding="utf-8")
     assert f"roughly {video_folder.GAME_GB} GB" in page
-    assert f"$0 < {video_folder.LOW_SPACE_GB}" in page
     assert video_folder.COMMAND_INSIDE + " videos" in page
+    assert video_folder.COMMAND_INSIDE + " archive" in page
+    assert video_folder.COMMAND_VIDEOS + ' "$0' in page
 
 
 def test_the_uninstaller_removes_the_install_directory():

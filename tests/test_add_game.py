@@ -238,3 +238,19 @@ def test_a_folder_without_segments_is_refused(tmp_path, game):
     args[1] = str(other)
     with pytest.raises(SystemExit, match="segments"):
         add_game.main(args)
+
+
+def test_the_camera_settings_kept_with_the_recordings_go_in(game):
+    folder, _, args = game
+    one, two = sorted(p.name for p in folder.glob("*.mp4"))
+    settings = {"version": 1, "source": "read_when_fetched", "blocks": {"Enc": {}}}
+    files = {
+        rf"D:\games\{NAME}\{one}": {"metadata": {"camera_settings": settings}},
+        f"/games/{two}": {"metadata": {"camera_settings": dict(settings)}},
+        "/games/other.mp4": {"metadata": None},
+    }
+    (folder / "state.json").write_text(json.dumps({"files": files}))
+    add_game.main(args)
+    record = json.loads((folder / "game.json").read_text())
+    stems = [one.removesuffix(".mp4"), two.removesuffix(".mp4")]
+    assert record["camera_settings"] == [{"segments": stems, **settings}]

@@ -1,6 +1,7 @@
 import logging
 import os
 from datetime import datetime
+from pathlib import Path
 
 from video_grouper.cameras.base import Camera, CameraUnreachableError
 from video_grouper.integrations.recordings import IRecordingSink, StepReport
@@ -10,6 +11,7 @@ from video_grouper.models.directory_state import SKIPPED_FILE_STATUS
 from video_grouper.task_processors.video_processor import VideoProcessor
 from video_grouper.utils.config import Config
 from video_grouper.utils.disk_space import check_disk_space
+from video_grouper.utils.settings_note import read_settings_note
 
 from .base_queue_processor import QueueProcessor
 from .queue_type import QueueType
@@ -63,6 +65,30 @@ def _camera_failure_reason(camera: Camera) -> str:
     if isinstance(reason, str) and reason.strip():
         return reason.strip()
     return NO_FAILURE_REASON
+
+
+async def _keep_settings_note(dir_state: DirectoryState, file_path: str) -> None:
+    """Keep the settings the recording carries itself, before joining drops
+    them. Without a note, or with one that can't be read, nothing changes."""
+    try:
+        note = read_settings_note(file_path)
+        known = dir_state.get_file_by_path(file_path)
+        if not note or known is None:
+            return
+        kept = (known.metadata or {}).get("camera_settings") or {"version": 1}
+        await dir_state.update_file_state(
+            file_path,
+            metadata={
+                **(known.metadata or {}),
+                "camera_settings": {**kept, "recorded": note},
+            },
+        )
+    except Exception as e:
+        logger.warning(
+            "DOWNLOAD: Could not read the settings in %s: %s",
+            os.path.basename(file_path),
+            type(e).__name__,
+        )
 
 
 class DownloadProcessor(QueueProcessor):
@@ -122,8 +148,14 @@ class DownloadProcessor(QueueProcessor):
         """
         file_path = item.file_path
         group_dir = os.path.dirname(file_path)
-        dir_state = DirectoryState(group_dir)
         file_name = os.path.basename(file_path)
+        if self._game_is_gone(group_dir):
+            logger.info(
+                f"DOWNLOAD: Not downloading {file_name} - its folder was deleted "
+                "or renamed"
+            )
+            return
+        dir_state = DirectoryState(group_dir)
 
         # Defense-in-depth: skip download if group has already progressed
         # past the download stage to avoid overwriting during combining.
@@ -178,6 +210,7 @@ class DownloadProcessor(QueueProcessor):
                     f"{expected_size / 1024 / 1024:.1f}MB)"
                 )
                 await dir_state.update_file_state(file_path, status="downloaded")
+                await _keep_settings_note(dir_state, file_path)
                 if dir_state.is_ready_for_combining() and self.video_processor:
                     combine_task = CombineTask(group_dir=group_dir)
                     add_work_result = self.video_processor.add_work(combine_task)
@@ -292,6 +325,7 @@ class DownloadProcessor(QueueProcessor):
                     await self.add_work(item)
                     return
 
+                await _keep_settings_note(dir_state, file_path)
                 await self.recordings.progress(
                     dir_state.directory_path,
                     StepReport(
@@ -408,6 +442,16 @@ class DownloadProcessor(QueueProcessor):
             if self.error_tracker:
                 self.error_tracker.record("download", str(e), {"file": file_name})
             raise
+
+    def _game_is_gone(self, group_dir: str) -> bool:
+        """The game's folder was deleted or renamed since this file was queued. A
+        download would make it again without its state.json, and the game would never
+        be finished. The camera poller starts a game that isn't settled afresh."""
+        return (
+            Path(os.path.dirname(group_dir)) == Path(self.storage_path)
+            and not os.path.isdir(group_dir)
+            and os.path.isdir(self.storage_path)
+        )
 
     async def on_item_permanently_failed(self, item: RecordingFile) -> None:
         """Abandon a download only when the camera confirms the file is gone.

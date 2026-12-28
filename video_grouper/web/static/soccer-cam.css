@@ -493,6 +493,54 @@ h3 {
   border-left: 3px solid var(--color-danger);
 }
 
+/* The answers at the top of Status */
+.glances {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  gap: 16px;
+  margin-bottom: 24px;
+}
+
+.glances .panel {
+  margin-bottom: 0;
+}
+
+.glance > h2 {
+  font-size: 16px;
+  color: var(--color-text-secondary);
+  margin-bottom: 8px;
+}
+
+.glance p {
+  margin: 0 0 8px;
+}
+
+.glance ul {
+  margin: 0;
+  padding-left: 18px;
+}
+
+.glance-answer {
+  font-family: var(--font-headline);
+  font-size: 24px;
+  font-weight: 700;
+}
+
+/* What few people need, closed at first */
+.advanced {
+  scroll-margin-top: 80px;
+  margin: 32px 0;
+  border-top: 1px solid var(--color-border);
+}
+
+.advanced > summary {
+  padding: 16px 0;
+  font-family: var(--font-headline);
+  font-size: 20px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
 /* Section eyebrow — the small tracked label above a group */
 .eyebrow {
   font-family: var(--font-mono);
@@ -657,6 +705,7 @@ h3 {
 }
 
 .btn-sm {
+  white-space: nowrap;
   padding: 6px 12px;
   font-size: 13px;
 }
@@ -695,6 +744,7 @@ input[type='number'],
 input[type='email'],
 input[type='url'],
 input[type='search'],
+input[type='time'],
 select,
 textarea,
 .field-control {
@@ -717,6 +767,7 @@ input[type='number']:focus,
 input[type='email']:focus,
 input[type='url']:focus,
 input[type='search']:focus,
+input[type='time']:focus,
 select:focus,
 textarea:focus {
   outline: none;
@@ -923,8 +974,7 @@ tbody tr:hover {
 /* ------------------------------------------------------------ code, data -- */
 
 code,
-kbd,
-.path-chip {
+kbd {
   font-family: var(--font-mono);
   font-size: 12px;
   padding: 2px 6px;
@@ -970,13 +1020,78 @@ pre code {
   background: none;
 }
 
+/* Choosing a folder (web/folder_list.py): its path, and the list of folders */
+.folder {
+  display: flex;
+  gap: 8px;
+  max-width: 580px;
+}
+
+.folder input {
+  flex: 1;
+  min-width: 0;
+  max-width: none;
+  font-family: var(--font-mono);
+}
+
+.folder .btn {
+  flex: none;
+}
+
+.folder-list {
+  max-width: 580px;
+  margin-top: 8px;
+}
+
+.folder + .err {
+  max-width: 580px;
+  overflow-wrap: anywhere;
+}
+
+.folder-list + .row {
+  margin-top: 16px;
+}
+
+.folder-list .row {
+  margin-bottom: 12px;
+}
+
+/* On its own line, the buttons below it */
+.folder-list strong {
+  flex: 1 0 100%;
+  overflow-wrap: anywhere;
+}
+
 .path-list {
-  list-style: none;
-  padding: 0;
-  margin: 0;
   display: flex;
   flex-direction: column;
   gap: 4px;
+  max-height: 280px;
+  overflow-y: auto;
+}
+
+.path-chip {
+  display: flex;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 8px 12px;
+  text-align: left;
+  font-family: var(--font-mono);
+  font-size: 12px;
+  color: var(--color-text-primary);
+  background: var(--color-bg-input);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-sm);
+  cursor: pointer;
+}
+
+.path-chip:hover {
+  background: var(--color-bg-hover);
+  border-color: var(--color-accent);
+}
+
+.path-chip small {
+  color: var(--color-text-secondary);
 }
 
 /* Key/value pairs — the dominant shape on status pages */
@@ -996,12 +1111,34 @@ pre code {
   font-size: 13px;
 }
 
+/* Over the page while Soccer-Cam restarts (chrome.away) */
+.away {
+  position: fixed;
+  inset: 0;
+  z-index: var(--z-modal);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 24px;
+  background: rgba(0, 0, 0, 0.8);
+}
+
+.away p {
+  max-width: 440px;
+  margin: 0;
+  padding: 24px;
+  font-size: 18px;
+  background: var(--color-bg-secondary);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-sm);
+}
+
 /* ------------------------------------------------------------ responsive -- */
 
 @media (max-width: 900px) {
   .shell,
   .shell--rail {
-    grid-template-columns: 1fr;
+    grid-template-columns: minmax(0, 1fr);
     gap: 16px;
     padding: 20px 16px 64px;
   }
@@ -1083,6 +1220,26 @@ pre code {
 }
 
 @media (max-width: 767px) {
+  /* A table with controls in it: each cell on its own line */
+  .stack th {
+    display: none;
+  }
+
+  .stack td {
+    display: block;
+    border-bottom: 0;
+    overflow-wrap: anywhere;
+  }
+
+  .stack tr {
+    display: block;
+    border-bottom: 1px solid var(--color-border-light);
+  }
+
+  .stack select {
+    max-width: 100%;
+  }
+
   .btn {
     min-height: 44px;
     font-size: 16px;
@@ -1093,6 +1250,7 @@ pre code {
   input[type='number'],
   input[type='email'],
   input[type='url'],
+  input[type='time'],
   select,
   textarea {
     min-height: 44px;

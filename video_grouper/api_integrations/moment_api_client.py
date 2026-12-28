@@ -160,6 +160,45 @@ class MomentApiClient:
             return None
 
     # ------------------------------------------------------------------
+    # Sync presses (a phone played its tune next to the camera)
+    # ------------------------------------------------------------------
+
+    async def get_sync_presses(self, game_session_id: str) -> list[dict[str, Any]]:
+        """The Sync presses of everyone who tagged this recording.
+
+        Each has ``id``, ``chirp_pattern`` (the tune), ``device_timestamp``,
+        ``device_clock_offset_ms`` and ``status``. Empty from an older server.
+        """
+        try:
+            resp = await self._client.get(
+                "/api/internal/sync-anchors",
+                params={"game_session_id": game_session_id},
+            )
+            if resp.status_code in (403, 404, 405):
+                return []
+            resp.raise_for_status()
+            return resp.json()
+        except httpx.HTTPError as exc:
+            self.error_count += 1
+            logger.error(
+                "Failed to get sync presses for session %s: %s", game_session_id, exc
+            )
+            return []
+
+    async def update_sync_press(self, anchor_id: str, **result: Any) -> bool:
+        """Save whether and where a press's tune was found in the recording."""
+        try:
+            resp = await self._client.patch(
+                f"/api/internal/sync-anchors/{anchor_id}", json=result
+            )
+            resp.raise_for_status()
+            return True
+        except httpx.HTTPError as exc:
+            self.error_count += 1
+            logger.error("Failed to save sync press %s: %s", anchor_id, exc)
+            return False
+
+    # ------------------------------------------------------------------
     # Moment clips
     # ------------------------------------------------------------------
 

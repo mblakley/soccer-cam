@@ -39,7 +39,8 @@ The app monitors available disk space to prevent running out of storage mid-down
   ```
 - Each game recording is typically 5-15 GB depending on duration and camera resolution.
 - **To free up space:**
-  - Delete old processed videos that have already been uploaded.
+  - Delete old games that have already been uploaded: right-click the Soccer-Cam icon by the clock, choose **Open video folder** and delete the game's folder. Other Windows users than the one who installed Soccer-Cam need an administrator for this.
+  - Don't delete or rename a game while Soccer-Cam is working on it. One that is still downloading starts over from the camera.
   - Empty your recycle bin (deleted files still consume disk space until the bin is emptied).
   - Move completed recordings to an external drive.
   - Increase the `min_free_gb` threshold if you want a larger safety margin.
@@ -60,8 +61,9 @@ The app monitors available disk space to prevent running out of storage mid-down
 Several things can cause upload failures:
 
 - **Quota exceeded:** YouTube refuses further uploads once you hit its limit. The app detects this, holds the upload, and re-probes every 30 minutes (`quota_retry_minutes`) until the limit frees. It deliberately does not wait for a fixed reset time: the limit that usually bites is an account-level one that rolls off on its own schedule -- measured at 75-90 minutes in one test, and observed still rejecting 3h39m after midnight Pacific in another. No action is needed on your part.
-- **Token expired:** If your YouTube authentication has expired, re-authenticate through the tray app's YouTube settings. The app sends an NTFY notification when this happens so you know to take action.
-- **"No Google Cloud quota project is set up":** You connected YouTube through Team Tech Tools but the quota step didn't finish. Open the dashboard's YouTube section and click **Set up YouTube quota**. Uploads stay paused until it's done -- on purpose, so they never draw on a shared allowance.
+- **Token expired:** If your YouTube authentication has expired, connect YouTube again on the dashboard. The app sends an NTFY notification when this happens so you know to take action.
+- **A permission is missing after Google's page:** Google leaves every permission box empty. Soccer-Cam names the one it needs; click **Try again**, check every box, then **Continue**.
+- **"No Google Cloud quota project is set up":** You connected YouTube but the quota step didn't finish. Open the dashboard's YouTube section and click **Set up YouTube quota**. Uploads stay paused until it's done -- on purpose, so they never draw on a shared allowance.
 - **"This Google account has no YouTube channel yet":** The account you picked can't receive uploads until it has a channel. Create one at youtube.com/create_channel; nothing else needs redoing.
 - **"Soccer-cam's Google sign-in app is missing a setting":** A problem on the app's side, not yours. Report it.
 - **Missing credentials (own Google Cloud client only):** If you use your own OAuth client instead of Connect YouTube, make sure `client_secret.json` is present in your `youtube/` directory.
@@ -162,7 +164,7 @@ Common startup issues and their fixes:
   - The storage path must point to a directory that either exists or can be created by the app.
   - The camera IP must be a valid, reachable address.
 - The app validates the storage path on startup and logs a clear error if it cannot write to the configured location.
-- **"Soccer-Cam can't save files in ..." on Windows:** click the Soccer-Cam icon by the clock, choose **Video folder...** and pick the folder again, or another one. Windows may ask once whether Soccer-Cam may make changes: choose Yes. The service runs under a Windows account of its own, which can use only folders it was given. Network folders usually don't work; choose a drive in or plugged into the computer.
+- **"Soccer-Cam can't save in ..." on Windows:** click the Soccer-Cam icon by the clock, choose **Change video folder...** and pick another drive or folder. If the drive isn't plugged in, plug it in; Soccer-Cam goes on by itself. The service runs under a Windows account of its own: it can use folders it makes on your drives or in your Videos folder, not other people's folders. Network folders can't be used; choose a drive in or plugged into the computer.
 - If the app closes immediately with no visible error, try running it from a terminal (`uv run python run.py`) to see the full error output.
 
 

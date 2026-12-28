@@ -95,6 +95,9 @@ class VideoProcessor(QueueProcessor):
             item: BaseFfmpegTask to process
         """
         try:
+            if item.task_type == "trim" and self._already_cut(item.get_item_path()):
+                logger.info(f"VIDEO: {item} is done already; leaving it")
+                return
             if (
                 item.task_type == "trim"
                 and full_field_lock(item.get_item_path(), self.storage_path).locked()
@@ -211,6 +214,18 @@ class VideoProcessor(QueueProcessor):
 
         except Exception as e:
             logger.error(f"VIDEO: Error processing task {item}: {e}")
+
+    def _already_cut(self, group_dir: str) -> bool:
+        """A game whose details were entered on the status page is cut once: a
+        schedule or phone answer that was on its way then can ask for it again.
+        Restarting it from Trim sets it back to "combined" first."""
+        from video_grouper.models import DirectoryState
+        from video_grouper.models.match_info import details_entered
+
+        group_dir = str(resolve_path(group_dir, self.storage_path))
+        return details_entered(group_dir) and DirectoryState(
+            group_dir, self.storage_path
+        ).status not in ("combined", "trim_failed")
 
     async def _on_combine_complete(
         self, group_dir: str, *, periodic: bool = False
