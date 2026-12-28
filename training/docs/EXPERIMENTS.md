@@ -2,6 +2,45 @@
 
 Each experiment has: hypothesis, method, result, conclusion. Failures are as valuable as successes.
 
+## 2026-12-27 — Result: the frozen product on the unseen game, Lakefront Sullivan 06.06, misses five of its six lines
+
+Counted once, by rule 8d8458f8, which was committed while the game's folder was empty. Run: product 7120a0eb, `b-hare2s-prev`, RTX 4070 laptop, 97,040 frames, 12,130 looks. **Every path was chosen on the MacBook** with the product's chooser at 7120a0eb; counts at 7c775d64.
+
+**Marks: 176 in play decide (78 near, 98 far), not the 183 expected.** Settled before any path was judged: 183 is every mark in the two halves. Seven fall out by the rule used on the judged games, because they lie in runs of marks outside the field's outline longer than 4 s: far 26572, 26684, 27316, 27480; near 42516, 42684, 42832. The same lines with all 183 stand beside; no verdict changes.
+
+**The primary: the plain product**
+
+| line | goal | 176 in play | verdict | all 183 |
+|---|---|---|---|---|
+| ball in the picture | 95% | 165 (93.75%) | **missed**, by 3 marks | 171 (93.4%) |
+| losses of 5 s or more, agreed times alone | at most 4 | 3 | met, not final (2.) | 3 |
+| losses over 8 s, agreed times alone | 0 | 2: 30.1 s (75184), 10.6 s (45016) | **missed** | 2 |
+| within 3 widths, near | 85% | 60 of 78 (76.9%) | **missed** | 61 of 81 (75.3%) |
+| within 3 widths, far | 70% | 51 of 98 (52.0%) | **missed** | 51 of 102 (50.0%) |
+| within 3 widths, all marks | 85% | 111 (63.1%) | **missed** | 112 (61.2%) |
+
+Right: 122 of 176 (69.3%).
+
+**Beside it, with no say in the verdict** (176 marks; losses: agreed times of 5 s or more, over 8 s, longest)
+
+| way | in the picture | right | within 3 widths: near, far, all | losses | disputed over 8 s |
+|---|---|---|---|---|---|
+| the product, plain (primary) | 165 (93.8%) | 122 | 60, 51, 111 | 3, 2, 30.1 s | 19 |
+| with confirming, a late way | 166 (94.3%) | 121 | 60, 49, 109 | 3, 2, 30.1 s | 10 |
+| with the hold, a late way, research code | 167 (94.9%) | 122 | 60, 51, 111 | 3, 2, 30.1 s | 20 |
+| with both, late ways, research code | 166 (94.3%) | 121 | 60, 49, 109 | 3, 2, 30.1 s | 10 |
+| positions between looks (`+window`), primary's path | as the primary | 122 | 60, 56, 116 (65.9%) | as the primary | |
+| the reference product's own camera, our picture's size | 153 (86.9%) | 63 | 2, 0, 2 | not counted | |
+| the same, 1.25 times wider | 158 (89.8%) | 63 | 2, 0, 2 | not counted | |
+| the strong path (Detector B on every tile), our camera | 167 (94.9%) | 137 | all 126 (71.6%) | it is one of the two references | |
+| `b-hare1s-prev-fill`, a late way | not delivered yet | | | | |
+
+1. No way beside the primary meets the 95% either, nor does the strong path, which searches the whole field: 167, where 168 are needed.
+2. The loss lines are not final. 19 disputed times over 8 s (8.1 to 30.5 s) wait for the blind reader; each that proves to be a loss adds to the 3. Seven disputed times of 5 to 8 s are not read: 12816, 24608, 30312, 32808, 38160, 64888, 86200. That the line "none over 8 s" is missed stands by the rule already, since agreed times count whether they are read or not.
+3. The game is harder for the product than the three known ones: its path lies near the strong one at 59.0% of the looks (Lakefront 75.4%, Fairport 05.30 67.3%, 05.28 63.2%). At 7 of the 11 marks out of the picture the path has no position. Why is not examined.
+4. Against the reference product's camera, marks in the picture at our size: won 19, lost 7, net 12 [0.9, 24.9]; with its picture 1.25 times wider won 14, lost 7, net 7 [-3.3, 19.1]. Its start shift, -5 frames, was found without a mark (correlation 0.87).
+5. The research code chooses the primary's path at every look (0 differ). Nothing was tuned or run again. The small model of the `+window` rows is the judged games' (38d13148), not the product's.
+
 ## 2026-12-27 — Fixed before the unseen game is opened: how Lakefront Sullivan 06.06 is counted, once
 
 Frozen at 6:31 PM by the ball-tracker lead: the plain product, way `b-hare2s-prev`, commit 7120a0eb, scorer a8367f79, small model a8dda930, confirming and holding off, players in tiles. Written while the game's folder on the MacBook was still empty.
