@@ -2,6 +2,41 @@
 
 Each experiment has: hypothesis, method, result, conclusion. Failures are as valuable as successes.
 
+## 2026-12-28 — Result, second part: the unseen game with the reader's positions and the fill run; five of six lines missed, the sixth not proven
+
+Rule 8d8458f8; the first part is the entry of 2026-12-27. **Every path was chosen on the MacBook**, product 7120a0eb, counts 7c775d64. The reader did not know what any way or camera did. The script that judges the positions was finished, and gave the known results on the three judged games, before a row was read.
+
+**The primary, 176 marks in play**
+
+| line | goal | result | verdict |
+|---|---|---|---|
+| ball in the picture | 95% | 165 (93.75%) | **missed** |
+| losses of 5 s or more | at most 4 | 4 confirmed: 3 agreed and 1 by the reader; at most 22 | **not proven**: met only if none of the 18 open times is a loss |
+| losses over 8 s | 0 | 3: 30.1 s (75184), 10.6 s (45016), 9.1 s (6562, by the reader) | **missed** |
+| within 3 widths, near | 85% | 60 of 78 (76.9%) | **missed** |
+| within 3 widths, far | 70% | 51 of 98 (52.0%) | **missed** |
+| within 3 widths, all | 85% | 111 (63.1%) | **missed** |
+
+**Beside it, no say in the verdict.** Losses: agreed and by the reader together, of 5 s or more, over 8 s, longest.
+
+| way | in the picture | right | within 3 widths: near, far, all | losses | still open: over 8 s, 5 to 8 s |
+|---|---|---|---|---|---|
+| the product, plain (primary) | 165 (93.8%) | 122 | 60, 51, 111 | 4, 3, 30.1 s | 12, 6 |
+| with confirming, a late way | 166 (94.3%) | 121 | 60, 49, 109 | 5, 3, 30.1 s | 6, 10 |
+| with the hold, a late way, research code | 167 (94.9%) | 122 | 60, 51, 111 | 4, 3, 30.1 s | 13, 6 |
+| with both, late ways, research code | 166 (94.3%) | 121 | 60, 49, 109 | 5, 3, 30.1 s | 6, 9 |
+| `b-hare1s-prev-fill`, a late way | 163 (92.6%) | 124 | 58, 52, 110 | **11, 7, 22.0 s** | 13, 13 |
+
+The rows of the reference product's camera, of the strong path and of `+window` are those of the first part. The fill run was made on a GTX 1060; an earlier start was refused by the product's own check of the video, because of a staging fault.
+
+**What could not be read.** The reader passed once over all 22 places of the primary; the closer second look was then dropped to save effort. Twelve disputed times over 8 s have a position at fewer than half of their frames and stay open: 5280, 7288, 25288, 26848, 31400, 34968, 44048, 55056, 62128, 86824, 91760, 93664. At seven places (17024, 36632, 44048, 62128, 86824, 91760, 93664) parts were seen only on small sheets, so "cannot tell" there does not mean the ball cannot be found. Not read: the six disputed times of 5 to 8 s (12816, 24608, 30312, 32808, 38160, 86200) and most places that only the ways beside the primary have.
+
+**Where the primary lost the ball, by the reader's words.** Of the 11 marks out of the picture 6 are near and 5 far. The 30.1 s begin in open play toward the left corner; the ball goes out by the spectators, is fetched and thrown in, and a scramble follows; hard to see for players in front, spectators and a spare goal. The 10.6 s are open play on the far side, left of the middle, with a high kick; a small far ball before a bench and spectators. The 9.1 s follow an attack on the far-left goal: play is stopped, for what looks like a free kick, and the ball lies there. Most of the open places are open play on the far side with a small ball before the crowd. At three throw-ins on the near side (41488, 65096, 87536) the ball of the restart was in the picture, so the clock stood. The reader names glare nowhere.
+
+1. The clock never stops for a dead ball that lies on the field, so the 9.1 s count in full.
+2. By the reader's positions alone the 30.1 s would be 21.3 s and the 10.6 s 8.6 s; both stay over 8 s.
+3. For the 30.1 s the clock does not stop at the throw-in: its ball was not in the picture.
+
 ## 2026-12-28 — Result: on the unseen game the extra lost marks sit mostly at the pointer; the two longest losses sit at the chooser
 
 Rule 22871556 and 3ffbf7a6. The plain product 7120a0eb on four games, paths chosen on the MacBook; nothing searched or chosen anew. It judges no way. "On the ball" is within 3 ball widths.
