@@ -2,6 +2,52 @@
 
 Each experiment has: hypothesis, method, result, conclusion. Failures are as valuable as successes.
 
+## 2026-12-28 — Result: on the unseen game the extra lost marks sit mostly at the pointer; the two longest losses sit at the chooser
+
+Rule 22871556 and 3ffbf7a6. The plain product 7120a0eb on four games, paths chosen on the MacBook; nothing searched or chosen anew. It judges no way. "On the ball" is within 3 ball widths.
+
+| marks in play | n | slow way has a find | a tile holds it | fast way has a find | path on it | path without position |
+|---|---|---|---|---|---|---|
+| **Sullivan 06.06 (unseen)** | 176 | 155 (88.1%) | 144 (81.8%) | 125 (71.0%) | 111 (63.1%) | 36 (20.5%) |
+| Lakefront 06.07 | 504 | 489 (97.0%) | 474 (94.0%) | 417 (82.7%) | 371 (73.6%) | 32 (6.3%) |
+| Fairport 05.28 | 90 | 82 (91.1%) | 82 (91.1%) | 77 (85.6%) | 74 (82.2%) | 5 (5.6%) |
+| Fairport 05.30 | 280 | 253 (90.4%) | 253 (90.4%) | 234 (83.6%) | 193 (68.9%) | 45 (16.1%) |
+
+| lost at | pointer: no tile there | detector: a tile, no find | chooser: a find, no position | chooser: a find, path elsewhere | episodes, with a loss |
+|---|---|---|---|---|---|
+| **Sullivan** all | **30 (17.0%)** | 18 (10.2%) | 6 (3.4%) | 11 (6.2%) | 125, 59 |
+| near, 78 | 7 (9.0%) | 6 (7.7%) | 3 (3.8%) | 2 (2.6%) | 43, 14 |
+| far, 98 | **23 (23.5%)** | 12 (12.2%) | 3 (3.1%) | 9 (9.2%) | 86, 46 |
+| Lakefront all | 30 (6.0%) | 52 (10.3%) | 7 (1.4%) | 44 (8.7%) | 162, 56 |
+| near, 98 | 3 (3.1%) | 0 | 3 (3.1%) | 2 (2.0%) | 42, 8 |
+| far, 406 | 27 (6.7%) | 52 (12.8%) | 4 (1.0%) | 42 (10.3%) | 126, 50 |
+| Fairport 05.28 all | 7 (7.8%) | 5 (5.6%) | 0 | 4 (4.4%) | 42, 12 |
+| near, 67 | 6 (9.0%) | 1 (1.5%) | 0 | 1 (1.5%) | 24, 5 |
+| far, 23 | 1 (4.3%) | 4 (17.4%) | 0 | 3 (13.0%) | 21, 8 |
+| Fairport 05.30 all | 26 (9.3%) | 19 (6.8%) | 21 (7.5%) | 21 (7.5%) | 156, 53 |
+| near, 70 | 3 (4.3%) | 0 | 3 (4.3%) | 1 (1.4%) | 44, 7 |
+| far, 210 | 23 (11.0%) | 19 (9.0%) | 18 (8.6%) | 20 (9.5%) | 119, 47 |
+
+| marks out of the picture | n | pointer | detector | chooser, no position | chooser, elsewhere | on the ball but not framed |
+|---|---|---|---|---|---|---|
+| Sullivan | 11 | 5 | 3 | 2 | 1 | 0 |
+| Lakefront | 15 | 6 | 4 | 2 | 3 | 0 |
+| Fairport 05.28 | 0 | | | | | 0 |
+| Fairport 05.30 | 15 | 5 | 2 | 8 | 0 | 0 |
+
+| the reverse, and the detector | slow has it, fast not | fast has it, slow not | lost at the pointer, slow has it | lost at the detector, slow has it |
+|---|---|---|---|---|
+| Sullivan | 31 | 1 | 19 of 30 | 9 of 18 |
+| Lakefront | 76 | 4 | 22 of 30 | 50 of 52 |
+| Fairport 05.28 | 7 | 2 | 4 of 7 | 2 of 5 |
+| Fairport 05.30 | 32 | 13 | 14 of 26 | 17 of 19 |
+
+1. At the marks the unseen game loses about twice the share at the pointer: 17.0% against 6.0 to 9.3%, and on the far side 23.5% against 4.3 to 11.0%. At a look alone, the stricter reading, 13.7% against 5.6 to 7.4%. By episodes, 28 of 125 (22%) against 17 of 162, 5 of 42 and 19 of 156 (10 to 12%).
+2. The detector and the chooser lose no larger share there than on the other games. But the slow way too finds less, 88.1% against 90.4 to 97.0%: the ball itself is harder to find on this game.
+3. No mark on any game is on the path and out of the picture. The camera's framing loses none.
+4. The two longest losses are another matter. At the reader's positions outside the picture a find lay near the ball at 18 of 36 (the 30.1 s) and 11 of 15 (the 10.6 s), while the path was far away, or nowhere, at 35 of 36 and 15 of 15. There the chooser held on to a wrong object. (Here "near" is wider than 3 widths, by 60 px and the looks on both sides.)
+5. The stages are not independent: the pointer also sends tiles to where the ball was last found, so a ball once lost makes the pointer miss. Lakefront's tiles are those of the live research run; 60 of the product's finds at the marks' looks lie outside them.
+
 ## 2026-12-27 — Planned: at which stage the product loses the ball, mark by mark, on all four games. Written before it was counted
 
 Asked for by the ball-tracker lead. It judges no way, chooses nothing and searches nothing: it reads the plain product's runs, their paths and Detector B's rows on every tile, as they are. It is read after the reader's part of the unseen game is counted. The unseen game is a development game from then on.
