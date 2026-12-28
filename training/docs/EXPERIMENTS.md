@@ -2,6 +2,26 @@
 
 Each experiment has: hypothesis, method, result, conclusion. Failures are as valuable as successes.
 
+## 2026-12-28 — Planned: how the exit-tile runs and the closer reading of the unseen game are counted
+
+Written before a count of the exit-tile runs or a row of the closer reading was seen.
+
+**A. The exit tile** (way and pass conditions: EXP-HARE-EXIT-TILE, commit 948fc7ef on `experiment/hare-branches`, fixed 2026-12-27 before any run). A late way; the judged games are development evidence for it, whatever comes out.
+
+1. Beside it stands the plain product 7120a0eb on the same game, as frozen. Both paths are chosen by the product's own chooser at 7120a0eb on the MacBook, both new settings off, with the saved players of the plain run. Counts: 7c775d64, with the marks, the clock stops (`stops-3.csv`) and the reader's rows used for the plain product before.
+2. A counted loss is a time out of the picture of 5 s or more on which both references agree, after the clock stops, or one that the reader's saved rows confirm by rule ca556b3e; one that is both counts once.
+3. A loss over 8 s is *removed* if no time out of the picture over 8 s of the exit way, agreed or disputed, overlaps it. One is *added* if a counted loss over 8 s of the exit way overlaps none of the plain way's.
+4. Disputed times over 8 s that only the exit way has and nobody read are named; they are not counted, and a pass with any of them is said to be a pass with that open.
+5. Pass, all of: at least one loss over 8 s removed on some game and none added on any; on each game at most 2 marks newly missed, no fewer marks in the picture net, and no more agreed losses of 5 s or more; tiles a look at most 0.2 higher. Tiles a look are the run's own, with and without the tiles the rule added.
+6. Fairport 05.30 is reported apart and has no part in the verdict, because the run gave other finds on the same tiles at 8,520 of 10,345 looks; only if the runner explains that as harmless does it join. The same number is given for the other games. The verdict then rests on Lakefront 06.07 and Fairport 05.28.
+
+**B. The closer reading of the unseen game's 18 open times** (12 over 8 s and 6 of 5 to 8 s), for the line "at most 4 losses" of the plain product only.
+
+1. The order is by length, longest first: 5280, 34968, 55056, 7288, 31400, 26848, 93664, 86824, 44048, 25288, 91760, 62128, 32808, 38160, 30312, 24608, 86200, 12816. The reader does not know the way's picture, nor what the reading is for.
+2. Frames, clock stops and the judging are those of rules ca556b3e and 170dd369. Where a frame was read twice the closer reading stands; first-pass positions the closer reading does not touch stay.
+3. The reading stops at the first confirmed loss of 5 s or more. The line is then missed, with 5 confirmed. It is met only if all 18 are readable and none is a loss. Otherwise it stays not proven, with its bounds.
+4. Nothing else about the unseen game is counted again. If a confirmed loss is over 8 s that is said, but the line "none over 8 s" is missed already.
+
 ## 2026-12-28 — Result, second part: the unseen game with the reader's positions and the fill run; five of six lines missed, the sixth not proven
 
 Rule 8d8458f8; the first part is the entry of 2026-12-27. **Every path was chosen on the MacBook**, product 7120a0eb, counts 7c775d64. The reader did not know what any way or camera did. The script that judges the positions was finished, and gave the known results on the three judged games, before a row was read.
