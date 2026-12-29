@@ -445,6 +445,13 @@ class TestProviderSelection:
         _patch_providers(monkeypatch, ["CPUExecutionProvider"])
         assert sl._select_providers() == ["CPUExecutionProvider"]
 
+    def test_core_ml_only_in_the_built_mac_app(self, monkeypatch):
+        have = ["CoreMLExecutionProvider", "CPUExecutionProvider"]
+        _patch_providers(monkeypatch, have)
+        for allowed, chosen in ((True, have), (False, have[1:])):
+            monkeypatch.setattr(sl.memory_model_mac, "allowed", lambda a=allowed: a)
+            assert sl._select_providers() == chosen
+
     def test_returns_cpu_when_provider_list_is_empty(self, monkeypatch):
         _patch_providers(monkeypatch, [])
         assert sl._select_providers() == ["CPUExecutionProvider"]

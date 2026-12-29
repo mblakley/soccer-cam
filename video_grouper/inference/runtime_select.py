@@ -1,6 +1,6 @@
 """Choose which ONNX Runtime build this process imports, before anything imports it.
 
-The installed service carries two builds of ONNX Runtime. Both are imported as
+The installed Windows service carries two builds of ONNX Runtime. Both are imported as
 ``onnxruntime`` (and both ship ``onnxruntime_providers_shared.dll``), so a
 process can use only one of them:
 
@@ -432,6 +432,15 @@ def cpu_name() -> str | None:
             ) as key:
                 return str(winreg.QueryValueEx(key, "ProcessorNameString")[0]).strip()
         except OSError:
+            return None
+    if sys.platform == "darwin":
+        command = ["/usr/sbin/sysctl", "-n", "machdep.cpu.brand_string"]
+        try:
+            done = subprocess.run(
+                command, capture_output=True, text=True, timeout=5, check=True
+            )
+            return done.stdout.strip() or None
+        except (OSError, subprocess.SubprocessError):
             return None
     import platform
 

@@ -686,9 +686,12 @@ class _Child:
         return await asyncio.to_thread(call["function"], *call["args"])
 
 
-def _linux_setup() -> None:
+def _posix_setup() -> None:
     """End with the service, and leave it processor time (as on Windows, see
-    ``_start_child``)."""
+    ``_start_child``). A Mac has no way to ask for the first: there the child ends
+    when it reads that the pipe was closed."""
+    if sys.platform == "darwin":
+        os.nice(5)
     if sys.platform == "linux":
         import ctypes
 
@@ -701,7 +704,7 @@ def _linux_setup() -> None:
 def command(argv: list[str]) -> int:
     """Entry for ``--processing-worker <pipe handle>``."""
     try:
-        _linux_setup()
+        _posix_setup()
         # Ctrl+C in a console reaches the child too; the service ends it.
         signal.signal(signal.SIGINT, signal.SIG_IGN)
         handle = int(argv[1])

@@ -3,6 +3,7 @@
 import asyncio
 import logging
 import math
+import sys
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
 from fractions import Fraction
@@ -270,11 +271,12 @@ def analyze_motion(
 ) -> RenderMotion:
     """Decode every frame once, recording the measured clock with each correction.
 
-    With ``hardware_decode`` an Intel graphics chip decodes where there is one. A
-    chip that fails in the middle costs the time spent: the CPU starts again."""
+    With ``hardware_decode`` an Intel graphics chip or a Mac's video decoder decodes
+    where there is one. A chip that fails in the middle costs the time spent: the CPU starts again."""
     import av
 
     from video_grouper.inference.ball_detector import (
+        HARDWARE_DECODER,
         ChipDecodeError,
         HardwareBgr,
         hardware_bgr_for,
@@ -289,8 +291,14 @@ def analyze_motion(
             source.seek(0)
             return av.open(source, mode="r")
 
-        def open_chip() -> IntelContainer:
-            return IntelContainer(open_source())
+        def open_chip() -> Any:
+            if sys.platform != "darwin":
+                return IntelContainer(open_source())
+            from av.codec.hwaccel import HWAccel
+
+            source.seek(0)
+            apple = HWAccel(HARDWARE_DECODER, allow_software_fallback=False)
+            return av.open(source, mode="r", hwaccel=apple)
 
         def measure(chip: HardwareBgr | None) -> RenderMotion:
             with (

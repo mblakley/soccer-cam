@@ -1,5 +1,19 @@
 # Current Status
 
+## 2026-12-28 — Soccer-Cam runs as a Mac app
+
+- `Soccer-Cam.app` for Macs with an Apple chip and macOS 14 or later: a menu-bar icon that runs the service, the
+  setup and the ball-following film. Built and checked by `build-mac-app.yml`; how it is made is in
+  `docs/DEVELOPMENT.md`, why in DECISIONS, same date.
+- Run on an M5 from the disk image, with a simulated Reolink camera and 82 s of real footage: setup, download,
+  joining, trimming, finding the ball and the film all finished. The film has every frame and the sound.
+- The Mac's video encoder at 125% of the bitrate matches libx264: PSNR 39.9 against 40.1 dB and SSIM 0.983 for
+  both, measured against a 120 Mbit/s film of the same camera path.
+- Speed: the M5 was shared with other work and took 16 minutes to find the ball in those 82 s. An earlier
+  measurement by the same route on a quiet M5 comes to about 9 hours for a 90-minute game.
+- Not tried: a real camera, the questions macOS asks a person (Open Anyway, local network), a YouTube upload
+  from the app, and a Mac other than the M5 and GitHub's.
+
 ## 2026-12-28 — The fast ball search is on by default where it can be used
 
 - Where Soccer-Cam comes with the small model, a recording is searched the fast way without any setting:

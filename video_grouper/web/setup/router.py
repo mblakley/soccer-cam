@@ -7,6 +7,7 @@ import html
 import json
 import logging
 import os
+import sys
 from dataclasses import replace
 from pathlib import Path
 
@@ -209,6 +210,15 @@ __BODY__
 </html>
 """
 
+# macOS asks at the first scan, and nothing is found until the person has answered.
+_NONE_ANSWERED = (
+    "No cameras answered. If macOS asked whether Soccer-Cam may find devices on your "
+    "local network, click Allow and scan again."
+    if sys.platform == "darwin"
+    else "No cameras answered. They may be on another network, or blocked by this "
+    "machine's firewall."
+)
+
 _CAMERA_SCAN_JS = """
 <script>
 (function () {
@@ -284,8 +294,7 @@ _CAMERA_SCAN_JS = """
     hideProgress();
     if (devices.length === 0) {
       out.textContent =
-        "No cameras answered. They may be on another network, or blocked by " +
-        "this machine's firewall. Enter the camera manually below.";
+        "NONE_ANSWERED Enter the camera manually below.";
       const manual = document.querySelector("details.panel");
       if (manual) manual.open = true;
     } else {
@@ -359,7 +368,7 @@ _CAMERA_SCAN_JS = """
 
 })();
 </script>
-"""
+""".replace("NONE_ANSWERED", _NONE_ANSWERED)
 
 CAMERA_TEST_JS = """
 <script>
@@ -420,6 +429,7 @@ def _default_storage_path() -> str:
 
     Windows: the folder chosen in the installer, else a path under %ProgramData%, which the installer opened to the
     service's limited account.
+    Mac: a folder in the person's Movies.
     Other platforms (Linux/Docker mostly) keep the historical
     /shared_data convention since that's the documented in-container
     mount point.
@@ -430,6 +440,8 @@ def _default_storage_path() -> str:
             return chosen
         program_data = os.environ.get("ProgramData", r"C:\ProgramData")
         return os.path.join(program_data, "SoccerCam", "storage")
+    if sys.platform == "darwin":
+        return str(Path.home() / "Movies" / "Soccer-Cam")
     return "/shared_data"
 
 
@@ -1263,7 +1275,7 @@ def build_router(
         space = folder_list.free_space(path)
         if space:
             space = f" {html.escape(Path(path).drive or path)} has {space}."
-        if os.name == "nt":
+        if os.name == "nt" or sys.platform == "darwin":
             help_html = "Games can take tens of GB. If you choose a USB drive, keep it plugged in."
         else:
             help_html = (
@@ -2372,7 +2384,7 @@ def _upsert_camera(cameras: list[dict], state) -> list[dict]:
 
 def _tracking_body(choice: str, autocam_path: str, message: str = "") -> str:
     """The ball-tracking step: one choice, plus where AutoCam is."""
-    options = list(tracking_choice.CHOICES)
+    options = tracking_choice.offered(choice)
     if choice == tracking_choice.CUSTOM:
         options.append(
             (

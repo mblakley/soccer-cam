@@ -308,6 +308,13 @@ class TestUpgradeQuiescence:
         assert reason is None
 
     @pytest.mark.asyncio
+    async def test_an_open_question_defers_an_upgrade_but_is_no_work(self):
+        """The answer can take days: a Mac is not kept awake for it."""
+        app = self._make_app(ntfy_busy="GameStartTask(2026.07.06-17.50.05)")
+        assert (await app._update_quiescence_check())[0] is False
+        assert await app.has_work() is False
+
+    @pytest.mark.asyncio
     async def test_busy_when_upload_is_in_flight_with_empty_queue(self):
         """The exact failure: queue=0, upload running."""
         app = self._make_app(

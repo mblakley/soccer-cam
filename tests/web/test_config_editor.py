@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import subprocess
 import sys
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
@@ -815,6 +816,17 @@ def test_finished_games_move_to_a_folder_of_their_own(client, config_path):
     assert (archive.after_upload, archive.path) == ("keep", "/data/season")
 
 
+@pytest.mark.skipif(sys.platform != "darwin", reason="Mac folders")
+def test_the_list_on_a_mac_shows_movies_and_the_mac(client, tmp_path, monkeypatch):
+    monkeypatch.setattr(Path, "home", lambda: tmp_path)
+    (tmp_path / "Movies" / "Trip").mkdir(parents=True)
+    top = client.get("/api/folders").text
+    assert "<span>Movies</span>" in top and "<span>This Mac</span>" in top
+    inside = client.get("/api/folders", params={"at": str(tmp_path / "Movies")}).text
+    assert "Trip" in inside
+
+
+@pytest.mark.skipif(sys.platform == "darwin", reason="a Mac has its own list")
 def test_the_list_shows_videos_and_the_drives(client, tmp_path, monkeypatch):
     videos = tmp_path / "Videos"
     (videos / "Trip & more").mkdir(parents=True)

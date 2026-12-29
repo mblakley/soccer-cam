@@ -1,5 +1,7 @@
 """Whether the camera records, for the tray's Pause / Resume Recording."""
 
+import sys
+
 import httpx
 from PyQt6.QtGui import QColor, QIcon, QPainter
 
@@ -8,10 +10,12 @@ from video_grouper.utils.config import CameraConfig
 # The menu waits for the answer, so a camera that is switched off must not take long.
 TIMEOUT = httpx.Timeout(10.0, connect=5.0)
 
+# How the icon's menu is opened.
+CLICK = "click" if sys.platform == "darwin" else "right-click"
 TOOLTIP = "Soccer-Cam: recording is paused"
 PAUSED = (
     "Recording is paused",
-    "The camera won't record your next game. Before the game, right-click the "
+    f"The camera won't record your next game. Before the game, {CLICK} the "
     "Soccer-Cam icon and click Resume Recording.",
 )
 # Of the menu item, by what the camera answered; None before its first answer.

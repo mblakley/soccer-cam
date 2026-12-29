@@ -71,7 +71,10 @@ def installs_on_this_platform() -> bool:
 
 #: What a non-Windows install is told when a newer release exists.
 UPDATE_ELSEWHERE_HINT = (
-    "Update your Docker image (docker pull) or source checkout (git pull) to get it."
+    "Download it from github.com/mblakley/soccer-cam/releases, quit Soccer-Cam, and "
+    "put the new one in Applications."
+    if sys.platform == "darwin" and getattr(sys, "frozen", False)
+    else "Update your Docker image (docker pull) or source checkout (git pull) to get it."
 )
 
 logger = logging.getLogger(__name__)

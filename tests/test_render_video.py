@@ -285,6 +285,8 @@ def _stand_in_chip(monkeypatch):
     """Let FFmpeg's own H.264 decoder and libx264 play Intel's, so this runs on any
     computer."""
     monkeypatch.setattr(render_video.sys, "platform", "win32")
+    for module in (render, render_video):  # a Mac has a chip of its own
+        monkeypatch.setattr(module, "APPLE", False)
     monkeypatch.setattr(intel_video, "DECODERS", {"h264": "h264"})
     monkeypatch.setattr(render_video, "_INTEL_ENCODER", "libx264")
     monkeypatch.setattr(render_video, "_INTEL_ENCODER_OPTIONS", {})

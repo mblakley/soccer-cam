@@ -672,7 +672,8 @@ def _render_folders(config: Config, problems: dict[str, str]) -> str:
 def _render_tracking(config: Config) -> str:
     """The ball-tracking choice setup asked about, as one setting."""
     current = tracking_choice.current_choice(config.pipeline)
-    choices = [(value, name) for value, name, _ in tracking_choice.CHOICES]
+    offered = tracking_choice.offered(current)
+    choices = [(value, name) for value, name, _ in offered]
     if current == tracking_choice.CUSTOM:
         choices.append((current, "Your own processing steps"))
     options = "".join(
@@ -682,7 +683,14 @@ def _render_tracking(config: Config) -> str:
     )
     meanings = "".join(
         f'<p class="hint">{html.escape(name)}: {html.escape(meaning)}</p>'
-        for _, name, meaning in tracking_choice.CHOICES
+        for _, name, meaning in offered
+    )
+    about_autocam = (
+        '<p class="hint">After choosing AutoCam, sign out of Windows and sign back in once. '
+        "If Soccer-Cam can&rsquo;t find it, enter its location under "
+        '<a href="#sec-autocam">Advanced</a>.</p>'
+        if any(value == tracking_choice.AUTOCAM for value, _ in choices)
+        else ""
     )
     warning = ""
     if current == tracking_choice.AUTOCAM:
@@ -699,10 +707,7 @@ def _render_tracking(config: Config) -> str:
         '<label class="cfg-field-label" for="tracking">Follow the ball with</label>'
         '<div class="cfg-field-control">'
         f'<select id="tracking" name="tracking">{options}</select>'
-        f"{meanings}{warning}"
-        '<p class="hint">After choosing AutoCam, sign out of Windows and sign back in once. '
-        "If Soccer-Cam can&rsquo;t find it, enter its location under "
-        '<a href="#sec-autocam">Advanced</a>.</p>'
+        f"{meanings}{warning}{about_autocam}"
         "</div></div></section>"
     )
 

@@ -33,8 +33,9 @@ The pipeline is fully automatic after initial setup. It recovers from crashes, r
 - **NTFY push notifications** -- asks you to identify game start/end times from your phone
 - **YouTube upload** -- automatic upload with playlist organization and quota handling
 - **Crash recovery** -- persistent state means nothing is lost on restart
-- **Web dashboard, config editor, and onboarding wizard** -- runs on loopback at `http://localhost:8765`; same UI on Windows, Linux, and Docker
+- **Web dashboard, config editor, and onboarding wizard** -- runs on loopback at `http://localhost:8765`; same UI on Windows, macOS, Linux, and Docker
 - **Windows service + minimal tray** -- background service plus a tray icon for AutoCam and dashboard shortcuts
+- **Mac app** -- one app with a menu-bar icon that does the work in the background, and uses the Mac's graphics chip to find the ball and make the film
 - **Docker support** -- run on Linux with Docker Compose; full UI via the loopback web app
 - **Modular camera system** -- add support for new cameras by implementing a simple interface
 
@@ -46,7 +47,15 @@ The pipeline is fully automatic after initial setup. It recovers from crashes, r
 2. Run the installer. If Windows shows a blue box that says "Windows protected your PC", click **More info**, then **Run anyway**. Windows shows it for apps it does not recognize yet. Only do this for a file you downloaded from the Releases page above.
 3. The service starts automatically. Open `http://localhost:8765` in your browser, complete the onboarding wizard at `/setup`, and adjust settings later from `/config`. The tray icon's "Open Dashboard" item points at the same URL.
 
-### Option 2: From Source
+### Option 2: Mac App
+
+For a Mac with an Apple chip and macOS 14 or later.
+
+1. Download `Soccer-Cam-<version>.dmg` from the [Releases](https://github.com/mblakley/soccer-cam/releases) page, open it, and drag Soccer-Cam to Applications.
+2. Open it. The first time, macOS says it cannot check the app: click **Done**, then **Open Anyway** in **System Settings → Privacy & Security**. Only do this for a file you downloaded from the Releases page above.
+3. Setup opens in your browser. Afterwards use the soccer-cam icon in the menu bar. [Getting started](docs/GETTING_STARTED.md#option-b-mac-app) has the details.
+
+### Option 3: From Source
 
 ```bash
 git clone https://github.com/mblakley/soccer-cam.git
@@ -68,7 +77,7 @@ cp video_grouper/config.ini.dist shared_data/config.ini
 uv run python run.py
 ```
 
-### Option 3: Docker
+### Option 4: Docker
 
 ```bash
 docker compose build
@@ -207,14 +216,15 @@ soccer-cam/
 │   ├── task_processors/       # Pipeline processors and task system
 │   ├── web/                   # FastAPI app: dashboard, /config editor, /setup wizard
 │   ├── worker/                # Distributed worker entry point (phase 6)
-│   ├── tray/                  # Windows tray icon + AutoCam plumbing (PyQt6)
+│   ├── tray/                  # Tray and menu-bar icon + AutoCam plumbing (PyQt6)
+│   ├── mac/                   # Mac app: its start and its background service
 │   ├── service/               # Windows service wrapper
 │   ├── utils/                 # Config, FFmpeg, YouTube upload, etc.
 │   └── video_grouper_app.py   # Main application orchestrator
 ├── tests/                     # Unit, integration, and E2E tests
 ├── docs/                      # User and developer documentation
 ├── simulator/                 # Camera simulators for testing
-└── .github/workflows/         # CI/CD (Docker, Windows, Release)
+└── .github/workflows/         # CI/CD (Docker, Windows, Mac, Release)
 ```
 
 For detailed architecture documentation, see [video_grouper/docs/README.md](video_grouper/docs/README.md).
@@ -223,6 +233,7 @@ For detailed architecture documentation, see [video_grouper/docs/README.md](vide
 
 - **Docker Build**: Builds and pushes Docker images on code changes
 - **Windows Build**: Creates service and tray executables via PyInstaller
+- **Mac Build**: Creates `Soccer-Cam.app` and its disk image, and checks the installed app
 - **Release**: Publishes installers when tags are created
 - **Pre-commit.ci**: Automated linting and formatting
 
@@ -236,7 +247,7 @@ are built and signed.
 ## Privacy
 
 The Windows installer asks whether soccer-cam should check GitHub for updates.
-Docker, source and silent (`/S`) installs check by default; set
+The Mac app and Docker, source and silent (`/S`) installs check by default; set
 `[APP] auto_update = false` to stop it. With it off, the dashboard's **Check
 for updates now** button still runs one check when you press it. On Windows the
 service runs under a limited account of its own; see

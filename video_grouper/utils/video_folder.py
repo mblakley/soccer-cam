@@ -77,13 +77,14 @@ def advice(folder: str | Path) -> str:
 def prepare(chosen: str, in_use: str = "") -> tuple[str, str]:
     """The folder to save in when *chosen* was picked in a web page, made if it is
     new, and what to tell the person ("" when it can be used)."""
-    if os.name != "nt" or not chosen:
+    if (os.name != "nt" and sys.platform != "darwin") or not chosen:
         return chosen, ""
     path = Path(os.path.normpath(chosen))
     if is_network(path):
         return chosen, NETWORK
     if not path.is_absolute():
-        return chosen, "Choose a folder on a drive, like D:\\Soccer-Cam."
+        example = "D:\\Soccer-Cam" if os.name == "nt" else "/Volumes/Games/Soccer-Cam"
+        return chosen, f"Choose a folder on a drive, like {example}."
     folder = own_folder(path, in_use)
     try:
         if service_access.cannot_save_in(folder):

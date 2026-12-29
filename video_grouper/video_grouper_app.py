@@ -1118,6 +1118,10 @@ class SoccerCamApp:
                 continue
         return total
 
+    def request_shutdown(self) -> None:
+        """Let :meth:`run` stop everything and return. Call it on the event loop."""
+        self._shutdown_event.set()
+
     def _shutdown_for_upgrade(self) -> None:
         """Called by the update-check processor after a successful
         installer spawn. Signals a clean shutdown so the FastAPI
@@ -1151,7 +1155,15 @@ class SoccerCamApp:
         schedule = getattr(self, "_schedule_service", None)
         return bool(schedule is not None and schedule.in_game_window())
 
-    async def _update_quiescence_check(self) -> tuple[bool, str | None]:
+    async def has_work(self) -> bool:
+        """Something is downloading, processing or uploading, or waits for its turn.
+        Not a question on someone's phone: the answer can take days."""
+        idle, _ = await self._update_quiescence_check(ignore=("ntfy",))
+        return not idle
+
+    async def _update_quiescence_check(
+        self, ignore: tuple[str, ...] = ()
+    ) -> tuple[bool, str | None]:
         """Tell the auto-upgrade poller whether it's safe to apply.
 
         Returns ``(is_idle, busy_reason)``. Idle means: no processor
@@ -1197,7 +1209,7 @@ class SoccerCamApp:
 
         busy: list[str] = []
         for name, entry in self.get_queue_status_summary().items():
-            if not entry:
+            if not entry or name in ignore:
                 continue
             if name in parked:
                 logger.debug(
@@ -1362,6 +1374,9 @@ class SoccerCamApp:
         Without this, a clean exit leaves the service Stopped —
         recovery actions only fire on FAILURE. The 5s timeout gives
         our shutdown room to complete before the start fires.
+
+        Elsewhere whoever started this process starts it again: Docker, or on a
+        Mac the menu-bar app (``mac/service.py``).
         """
         if os.name != "nt":
             return

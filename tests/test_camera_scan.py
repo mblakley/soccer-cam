@@ -226,15 +226,40 @@ class TestLocalNetworks:
         """169.254/16 is unreachable, and sweeping it wastes the whole budget."""
         from video_grouper.cameras.discovery import local_ipv4_networks
 
-        with patch(
-            "video_grouper.cameras.discovery.socket.getaddrinfo",
-            return_value=[
-                (2, 1, 6, "", ("127.0.0.1", 0)),
-                (2, 1, 6, "", ("169.254.43.45", 0)),
-                (2, 1, 6, "", ("192.168.86.50", 0)),
-            ],
+        with (
+            patch(
+                "video_grouper.cameras.discovery.socket.getaddrinfo",
+                return_value=[
+                    (2, 1, 6, "", ("127.0.0.1", 0)),
+                    (2, 1, 6, "", ("169.254.43.45", 0)),
+                    (2, 1, 6, "", ("192.168.86.50", 0)),
+                ],
+            ),
+            patch("video_grouper.cameras.discovery.sys.platform", "win32"),
         ):
             nets = [str(n) for n in local_ipv4_networks()]
+        assert nets == ["192.168.86.0/24"]
+
+    def test_a_mac_searches_its_home_network_and_not_its_vpn(self):
+        """With a VPN on, only the VPN's network was searched for cameras."""
+        import socket
+        from types import SimpleNamespace
+
+        from video_grouper.cameras import discovery
+
+        def on(address, ptp=None, family=socket.AF_INET):
+            return SimpleNamespace(family=family, address=address, ptp=ptp)
+
+        interfaces = {
+            "lo0": [on("127.0.0.1")],
+            "en0": [on("fe80::1", family=socket.AF_INET6), on("192.168.86.24")],
+            "utun4": [on("10.8.0.2", ptp="10.8.0.1")],
+        }
+        with (
+            patch.object(discovery.sys, "platform", "darwin"),
+            patch("psutil.net_if_addrs", return_value=interfaces),
+        ):
+            nets = [str(n) for n in discovery.local_ipv4_networks()]
         assert nets == ["192.168.86.0/24"]
 
 

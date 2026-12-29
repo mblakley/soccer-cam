@@ -8,6 +8,7 @@ import logging
 import select
 import socket
 import struct
+import sys
 import time
 import uuid
 import xml.etree.ElementTree as ET
@@ -388,6 +389,19 @@ _CONNECT_TIMEOUT = 0.5
 _MIN_PREFIX = 22
 
 
+def _mac_addresses() -> list[str]:
+    """This Mac's addresses on real networks. Its own name can stand for its VPN
+    address alone, or for none, and a VPN (a link between two ends) has no camera."""
+    import psutil
+
+    return [
+        entry.address
+        for entries in psutil.net_if_addrs().values()
+        for entry in entries
+        if entry.family == socket.AF_INET and entry.ptp is None
+    ]
+
+
 def local_ipv4_networks() -> list[ipaddress.IPv4Network]:
     """Return the IPv4 networks this machine is directly attached to.
 
@@ -397,10 +411,13 @@ def local_ipv4_networks() -> list[ipaddress.IPv4Network]:
     empty subnet costs a few hundred milliseconds.
     """
     networks: list[ipaddress.IPv4Network] = []
-    for _family, _type, _proto, _canon, sockaddr in socket.getaddrinfo(
-        socket.gethostname(), None, socket.AF_INET
-    ):
-        addr = ipaddress.IPv4Address(sockaddr[0])
+    if sys.platform == "darwin":
+        found = _mac_addresses()
+    else:
+        named = socket.getaddrinfo(socket.gethostname(), None, socket.AF_INET)
+        found = [str(sockaddr[0]) for *_, sockaddr in named]
+    for address in found:
+        addr = ipaddress.IPv4Address(address)
         if addr.is_loopback or addr.is_link_local:
             continue
         # getaddrinfo does not give a netmask; assume the common /24, which is

@@ -3,8 +3,9 @@
 Two kinds of file go through here:
 
 - a **licensed** model's encrypted artifact (ciphertext only: it is decrypted in
-  memory on every run, exactly as when it is downloaded, so nothing plaintext of a
-  licensed model ever touches disk);
+  memory on every run, exactly as when it is downloaded; nothing plaintext of it is
+  kept here. A Mac needs it in a private folder while it is opened, see
+  :mod:`video_grouper.inference.memory_model_mac`);
 - a **public model**, a plaintext ``.onnx`` published openly as a soccer-cam
   release asset with a pinned sha256 (:func:`fetch_public_model`).
 

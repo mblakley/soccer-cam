@@ -394,7 +394,9 @@ async def test_stopping_ends_a_step_that_holds_the_interpreter(storage, group):
 
 
 def test_the_child_ends_when_the_service_is_killed(storage, group):
-    """Also while the child cannot notice it: it is holding the interpreter."""
+    """Also while the child cannot notice it: it is holding the interpreter. A Mac
+    cannot do that for us: there it ends as soon as the child can notice."""
+    held = 3 if sys.platform == "darwin" else 60
     code = f"""
 import asyncio, sys
 sys.path.insert(0, {str(Path(__file__).parents[1])!r})
@@ -405,7 +407,7 @@ storage, group = Path({str(storage)!r}), Path({str(group)!r})
 ctx = StepContext(group_dir=group, team_name=None, storage_path=storage)
 async def main():
     async with _process(storage) as process:
-        await process.run_step(_spec("hold", 60), _manifest(group), ctx)
+        await process.run_step(_spec("hold", {held}), _manifest(group), ctx)
 asyncio.run(main())
 """
     python = getattr(sys, "_base_executable", sys.executable)

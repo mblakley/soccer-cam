@@ -87,7 +87,21 @@ On either make, **disable AI features** (motion detection, face detection, etc.)
    - **Team Tech Tools** and **YouTube** -- optional; you can skip both and set them up later. If you manage several Team Tech Tools teams, select the team that should receive this installation's recordings and provide its game schedule.
 4. Click **Save and start**. You'll see a soccer-cam icon in your system tray -- right-click it to open the dashboard and monitor progress.
 
-### Option B: From Source (for developers)
+### Option B: Mac App
+
+For a Mac with an Apple chip (M1 or later) and macOS 14 or later.
+
+1. Download `Soccer-Cam-<version>.dmg` from the [Releases page](https://github.com/mblakley/soccer-cam/releases), open it, and drag **Soccer-Cam** to **Applications**.
+2. Open Soccer-Cam from Applications. The first time, macOS says it cannot check the app, because it is not registered with Apple. Click **Done**, open **System Settings → Privacy & Security**, scroll down, and click **Open Anyway** beside Soccer-Cam. Only do this for a file you downloaded from the Releases page above.
+3. A soccer-cam icon appears in the menu bar at the top of the screen, and setup opens in your browser. It asks for the same things as on Windows (step 3 above), except that AutoCam is only for Windows. Videos go to the `Soccer-Cam` folder in your **Movies** folder unless you choose another.
+4. If macOS asks whether Soccer-Cam may find devices on your local network, click **Allow**. Without it, it cannot reach the camera.
+5. Click **Save and start**.
+
+Soccer-Cam opens by itself when you log in; turn that off with **Open at login** in its menu. It works only while it is open, so leave it open, and leave the Mac on while a game is processed. A 90-minute game takes roughly 9 hours on an M5, and longer on older or smaller chips. It keeps the Mac from going to sleep by itself while it has work, but not when you close a laptop's lid.
+
+To update, download the new version, choose **Quit Soccer-Cam** in the menu, and drag the new one to Applications. Your settings and videos stay. To remove it, turn off **Open at login**, quit it, and drag it from Applications to the Trash. Your settings are in `~/Library/Application Support/Soccer-Cam`.
+
+### Option C: From Source (for developers)
 
 ```bash
 git clone https://github.com/mblakley/soccer-cam.git
@@ -302,7 +316,7 @@ folder, named by their time in the video, the tag and the player.
 
 ## What's Running on Your Computer
 
-Soccer-cam has two components that run on your Windows PC:
+Soccer-cam has two components that run on your Windows PC. On a Mac they are one app, described under [On a Mac](#on-a-mac).
 
 ### The Service (Background Processing)
 
@@ -340,6 +354,15 @@ Windows Service (background)          Tray App (system tray icon)
 ```
 
 They communicate through shared files on disk, not through direct connections. Both can run independently.
+
+### On a Mac
+
+The menu-bar icon has the same menu as the tray icon, with two differences:
+
+- **Open at login** -- whether Soccer-Cam opens by itself when you log in
+- **Quit Soccer-Cam** -- in place of **Exit**. It stops everything, the background work too. Work that was not finished goes on when you open Soccer-Cam again
+
+Opening Soccer-Cam again while it runs opens the dashboard.
 
 ---
 

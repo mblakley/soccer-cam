@@ -1,11 +1,19 @@
+import contextlib
+import shutil
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import Mock
 
+import numpy as np
 import pytest
 
 from training.tools import gpu_stage_bench
-from video_grouper.inference import ball_detector, detr_detector, ort_cuda
+from video_grouper.inference import (
+    ball_detector,
+    detr_detector,
+    memory_model_mac,
+    ort_cuda,
+)
 
 CUDA = "CUDAExecutionProvider"
 DML = "DmlExecutionProvider"
@@ -161,3 +169,152 @@ def test_windows_bench_checks_fallback_with_cuda_options(
         gpu_stage_bench.open_session(
             Path("model.onnx"), cpu=False, cuda_options={"use_tf32": "0"}
         )
+
+
+COREML = "CoreMLExecutionProvider"
+
+
+def _core_ml_ort(ours, theirs, opened):
+    """An ONNX Runtime whose Core ML gives *ours* and whose CPU gives *theirs*."""
+
+    def open_model(model, *, providers):
+        names = [p if isinstance(p, str) else p[0] for p in providers]
+        opened.append(providers)
+        value = SimpleNamespace(name="x", shape=[1, 4], type="tensor(float)")
+        return SimpleNamespace(
+            get_providers=lambda: names,
+            get_inputs=lambda: [value],
+            run=lambda wanted, feed: [ours if COREML in names else theirs],
+            end_profiling=lambda: None,
+        )
+
+    return SimpleNamespace(
+        __version__="1",
+        get_available_providers=lambda: [COREML, CPU],
+        InferenceSession=open_model,
+    )
+
+
+@pytest.mark.parametrize("right", [True, False])
+def test_core_ml_is_used_only_when_it_agrees_with_the_cpu(
+    tmp_path, monkeypatch, caplog, right
+):
+    monkeypatch.setattr(Path, "home", lambda: tmp_path)
+    monkeypatch.setattr(ort_cuda.platform, "mac_ver", lambda: ("27.0", (), ""))
+    theirs = np.arange(40, dtype=np.float32).reshape(1, 10, 4) + 1
+    ours = theirs.copy()
+    ours[0, :2] *= 2  # near-equal rows may change places
+    if not right:
+        ours[0, :6] *= 2
+    model = tmp_path / "model.onnx"
+    model.write_bytes(b"a model")
+    opened = []
+    ort = _core_ml_ort(ours, theirs, opened)
+
+    session = ort_cuda.create_ort_session(ort, str(model), providers=[COREML, CPU])
+
+    assert (COREML in session.get_providers()) is right
+    name, options = opened[0][0]
+    assert name == COREML
+    # Other settings were measured to give wrong player boxes without an error.
+    assert options["ModelFormat"] == "MLProgram"
+    assert options["MLComputeUnits"] == "CPUAndGPU"
+    assert Path(options["ModelCacheDirectory"]).is_dir() is right
+    assert ("Core ML" in caplog.text) is not right
+
+
+def _in_folder(monkeypatch, folder):
+    """A model from memory is opened in *folder*, on every system."""
+
+    @contextlib.contextmanager
+    def private_folder():
+        folder.mkdir()
+        yield folder
+        shutil.rmtree(folder)
+
+    monkeypatch.setattr(memory_model_mac, "private_folder", private_folder)
+
+
+@pytest.mark.parametrize("right", [True, False])
+def test_a_model_from_memory_leaves_no_copy(tmp_path, monkeypatch, right):
+    monkeypatch.setattr(Path, "home", lambda: tmp_path)
+    _in_folder(monkeypatch, tmp_path / "private")
+    result = np.ones((1, 10, 4), np.float32)
+    opened = []
+    ort = _core_ml_ort(result if right else result * 2, result, opened)
+    session = ort_cuda.create_ort_session(ort, b"a model", providers=[COREML, CPU])
+    assert (COREML in session.get_providers()) is right
+    used = Path(opened[0][0][1]["ModelCacheDirectory"])
+    assert used == tmp_path / "private" / "model"
+    assert not list(tmp_path.iterdir())
+
+
+def test_a_broken_compiled_copy_is_removed_and_the_model_opened_without(
+    tmp_path, monkeypatch
+):
+    monkeypatch.setattr(Path, "home", lambda: tmp_path)
+    monkeypatch.setattr(ort_cuda.platform, "mac_ver", lambda: ("27.0", (), ""))
+    result = np.ones((1, 10, 4), np.float32)
+    ort = _core_ml_ort(result, result, [])
+    working = ort.InferenceSession
+
+    def open_model(model, *, providers):
+        if any("ModelCacheDirectory" in p[1] for p in providers if len(p) == 2):
+            raise RuntimeError("half a model")
+        return working(model, providers=providers)
+
+    ort.InferenceSession = open_model
+    model = tmp_path / "model.onnx"
+    model.write_bytes(b"a model")
+    session = ort_cuda.create_ort_session(ort, str(model), providers=[COREML, CPU])
+    assert COREML in session.get_providers()
+    assert not list((tmp_path / "Library/Caches/Soccer-Cam/models").iterdir())
+
+
+def test_a_model_core_ml_cannot_compile_runs_on_the_cpu(tmp_path, monkeypatch):
+    _in_folder(monkeypatch, tmp_path / "private")
+    result = np.ones((1, 10, 4), np.float32)
+    ort = _core_ml_ort(result, result, [])
+    working = ort.InferenceSession
+
+    def open_model(model, *, providers):
+        if providers != [CPU]:
+            raise RuntimeError("Error compiling model")
+        return working(model, providers=providers)
+
+    ort.InferenceSession = open_model
+    session = ort_cuda.create_ort_session(ort, b"a model", providers=[COREML, CPU])
+    assert session.get_providers() == [CPU]
+
+
+def test_a_model_core_ml_cannot_run_runs_on_the_cpu(tmp_path, monkeypatch):
+    monkeypatch.setattr(Path, "home", lambda: tmp_path)
+    monkeypatch.setattr(ort_cuda.platform, "mac_ver", lambda: ("27.0", (), ""))
+    result = np.ones((1, 10, 4), np.float32)
+    ort = _core_ml_ort(result, result, [])
+    working = ort.InferenceSession
+
+    def open_model(model, *, providers):
+        session = working(model, providers=providers)
+        if providers != [CPU]:
+            session.run = Mock(side_effect=RuntimeError("prediction failed"))
+        return session
+
+    ort.InferenceSession = open_model
+    model = tmp_path / "model.onnx"
+    model.write_bytes(b"a model")
+    session = ort_cuda.create_ort_session(ort, str(model), providers=[COREML, CPU])
+    assert session.get_providers() == [CPU]
+    assert not list((tmp_path / "Library/Caches/Soccer-Cam/models").iterdir())
+
+
+@pytest.mark.parametrize("asked", [True, False])
+def test_the_cpu_is_a_fault_on_a_mac_only_when_core_ml_was_asked(monkeypatch, asked):
+    """A licensed model is not given to Core ML: nothing went wrong."""
+    monkeypatch.setattr(
+        ball_detector.ort, "get_available_providers", lambda: [COREML, CPU]
+    )
+    session = SimpleNamespace(get_providers=lambda: [CPU])
+    if asked:
+        session.core_ml_asked = True
+    assert ball_detector.execution_status(session)["gpu_fallback"] is asked

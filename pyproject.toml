@@ -15,7 +15,7 @@ dependencies = [
     "certifi>=2024.2.2",
     "aiofiles>=23.2.1",
     "pytz>=2024.1",
-    "pywinauto>=0.6.8",
+    "pywinauto>=0.6.8; sys_platform == 'win32'",
     "google-api-python-client>=2.100.0",
     "google-auth-oauthlib>=1.0.0",
     "requests>=2.31.0",
@@ -32,7 +32,9 @@ dependencies = [
     "opencv-python-headless>=4.13.0",
     # <1.25: 1.24.4 is verified on a GTX 1060 (Pascal). 1.32's CUDA extras bring CUDA 13,
     # which does not run there; 1.25-1.31 are untested (training/docs/DECISIONS.md, 2026-12-04).
-    "onnxruntime-gpu>=1.24.4,<1.25",
+    "onnxruntime-gpu>=1.24.4,<1.25; sys_platform != 'darwin'",
+    # The macOS build has no GPU variant: it carries Core ML, which runs models on Apple's chips.
+    "onnxruntime>=1.24.4,<1.25; sys_platform == 'darwin'",
     "uvicorn>=0.42.0",
     "fastapi>=0.135.2",
     "python-multipart>=0.0.9",
@@ -48,10 +50,10 @@ tray = [
     # The tray parents + monitors the AutoCam process (tray/autocam_automation.py imports
     # psutil at module top level), so psutil is a tray runtime dependency, not just metrics.
     "psutil>=5.9.0",
-    "pywin32>=306",
+    "pywin32>=306; sys_platform == 'win32'",
 ]
 service = [
-    "pywin32>=306",
+    "pywin32>=306; sys_platform == 'win32'",
 ]
 dev = [
     "pyqt6>=6.9.1",
@@ -76,8 +78,9 @@ render-gpu = [
 # the inference path (onnxruntime-gpu + opencv-python-headless + numpy + scipy +
 # av + pillow), so end-user installs don't need this.
 ml = [
-    "torch>=2.7.0",
-    "torchvision>=0.22.0",
+    # CUDA builds, from the index below: training does not run on a Mac.
+    "torch>=2.7.0; sys_platform != 'darwin'",
+    "torchvision>=0.22.0; sys_platform != 'darwin'",
     "ultralytics>=8.4.27",
     "supervision>=0.26.0",
     "lapx>=0.5.0",
@@ -369,7 +372,11 @@ asyncio_mode = "strict"
 
 [tool.uv]
 index-strategy = "unsafe-best-match"
-environments = ["sys_platform == 'win32'", "sys_platform == 'linux'"]
+environments = [
+    "sys_platform == 'win32' and platform_machine == 'AMD64'",
+    "sys_platform == 'linux' and platform_machine != 's390x'",
+    "sys_platform == 'darwin' and platform_machine == 'arm64'",
+]
 
 [[tool.uv.index]]
 name = "pytorch-cu126"

@@ -42,6 +42,11 @@ _AUTOCAM_STEP_TYPES = ("autocam", "autocam_cli")
 _AUTOCAM_PROGRAMS = ("AutocamGUI.exe", "GUI.exe")
 
 
+def offered(current: str = "") -> list[tuple[str, str, str]]:
+    """The answers to show: AutoCam only where it can run, or is already chosen."""
+    return [c for c in CHOICES if ON_WINDOWS or c[0] != AUTOCAM or current == AUTOCAM]
+
+
 def current_choice(pipeline: PipelineConfig) -> str:
     """Which answer the configured steps amount to."""
     if not pipeline.is_active():

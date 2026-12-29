@@ -8,6 +8,7 @@ import os
 import shutil
 import stat
 import string
+import sys
 from pathlib import Path
 
 from fastapi import APIRouter
@@ -94,6 +95,8 @@ def _top() -> str:
     videos = video_folder.recorded(video_folder.USER_VIDEOS)
     if videos and os.path.isdir(videos):
         rows += _button(videos, "Videos", videos)
+    if sys.platform == "darwin":
+        return _panel("Choose a drive or folder", "", _mac_places())
     if os.name == "nt":
         drives = [f"{letter}:\\" for letter in string.ascii_uppercase]
         drives = [d for d in drives if os.path.exists(d)]
@@ -103,6 +106,16 @@ def _top() -> str:
         _button(d, f"Drive {d[:2]}" if d != "/" else d, free_space(d)) for d in drives
     )
     return _panel("Choose a drive or folder", "", rows)
+
+
+def _mac_places() -> str:
+    movies = Path.home() / "Movies"
+    rows = _button(str(movies), "Movies", free_space(str(movies)))
+    for drive in sorted(Path("/Volumes").iterdir()):
+        # Not the link to the Mac's own disk, nor disk images and recovery disks.
+        if drive.is_mount() and not drive.is_symlink() and os.access(drive, os.W_OK):
+            rows += _button(str(drive), drive.name, free_space(str(drive)))
+    return rows + _button("/", "This Mac", free_space("/"))
 
 
 def free_space(path: str) -> str:

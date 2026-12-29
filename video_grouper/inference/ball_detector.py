@@ -112,7 +112,7 @@ def create_session(
     """Create an ONNX inference session.
 
     Provider order when ``use_gpu`` is True: CUDA (onnxruntime-gpu wheel), then
-    DirectML (onnxruntime-directml wheel), then CPU. Only providers the installed
+    DirectML (onnxruntime-directml wheel), then Core ML (macOS wheel), then CPU. Only providers the installed
     wheel actually offers are requested. ``sess_options`` from
     :func:`placement_session_options` turns on the profiling that
     :func:`node_placement` reads after the first inference.
@@ -141,7 +141,11 @@ def create_session(
     return sess
 
 
-GPU_PROVIDERS = ("CUDAExecutionProvider", "DmlExecutionProvider")
+GPU_PROVIDERS = (
+    "CUDAExecutionProvider",
+    "DmlExecutionProvider",
+    "CoreMLExecutionProvider",
+)
 PROFILE_DIR_PREFIX = "soccer-cam-ort-placement-"
 # Operators that carry a detector's compute. Shape and copy nodes on the CPU are
 # normal on a GPU run; these on the CPU are not.
@@ -272,6 +276,7 @@ def _device_name(provider: str | None) -> str | None:
         return _gpu_name()
     if provider == "DmlExecutionProvider":
         return runtime_select.directx_adapter_name(runtime_select.directml_device())
+    # Core ML too: a Mac's processor and graphics are one chip.
     return runtime_select.cpu_name()
 
 
@@ -339,6 +344,8 @@ def execution_status(
         if use_gpu
         else []
     )
+    if not getattr(session, "core_ml_asked", False):  # a licensed model on a Mac
+        requested = [p for p in requested if p != "CoreMLExecutionProvider"]
     get_providers = getattr(session, "get_providers", None)
     if get_providers is None:  # not an onnxruntime session (a test double)
         return {"providers": None, "requested_gpu": requested, "gpu_fallback": False}
@@ -369,6 +376,8 @@ def execution_status(
             "without support for this GPU (CUDA 13 and recent cuDNN releases fail "
             "on GTX 10-series / Pascal cards)"
             if cuda
+            else "Core ML failed or gave other results than the processor on this Mac"
+            if "CoreMLExecutionProvider" in requested
             else "usually a graphics driver without DirectX 12 support, or a "
             "DirectML runtime error on this GPU"
         )
@@ -810,15 +819,16 @@ def runs_on_gpu(session: object) -> bool:
     return bool(providers) and providers[0] in GPU_PROVIDERS
 
 
-#: Vendor-neutral Windows video decoder used for detection when the step asks for it.
-HARDWARE_DECODER = "d3d11va"
+#: The system's own video decoder, on Windows whatever the graphics chip, used for
+#: detection when the step asks for it.
+HARDWARE_DECODER = "videotoolbox" if sys.platform == "darwin" else "d3d11va"
 
 
 def hardware_decode_available() -> bool:
-    """True on Windows when PyAV is built with :data:`HARDWARE_DECODER` support.
+    """True on Windows and macOS when PyAV is built with :data:`HARDWARE_DECODER`.
     Whether a device exists is only known when :func:`hardware_bgr_for` opens the
     video on it."""
-    if sys.platform != "win32":
+    if sys.platform not in ("win32", "darwin"):
         return False
     from av.codec.hwaccel import hwdevices_available  # noqa: PLC0415
 
@@ -963,9 +973,10 @@ def chip_decoder(
     def open_intel() -> IntelContainer:
         return IntelContainer(open_video())
 
-    hardware = hardware_bgr_for(open_video, open_intel)
-    if hardware is not None:
-        return "Intel", hardware, open_intel
+    if sys.platform == "win32":
+        hardware = hardware_bgr_for(open_video, open_intel)
+        if hardware is not None:
+            return "Intel", hardware, open_intel
     hardware = hardware_bgr_for(open_video)
     if hardware is None:
         return None

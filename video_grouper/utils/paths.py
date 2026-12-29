@@ -31,6 +31,11 @@ def _get_storage_path_from_registry() -> Path | None:
         return None
 
 
+def mac_support_folder() -> Path:
+    """Where the Mac app keeps its settings."""
+    return Path.home() / "Library" / "Application Support" / "Soccer-Cam"
+
+
 def _get_storage_path_from_env() -> Path | None:
     """Read storage path from VIDEOGROUPER_CONFIG environment variable.
 
@@ -47,12 +52,18 @@ def _get_storage_path_from_env() -> Path | None:
 def get_shared_data_path() -> Path:
     """Returns the path to the shared_data directory.
 
-    Priority: VIDEOGROUPER_CONFIG env var > Windows registry > exe directory > project root.
+    Priority: VIDEOGROUPER_CONFIG env var > Windows registry > the installed app's
+    data folder (%PROGRAMDATA%, or Application Support on a Mac) > project root.
     """
     # Environment variable override (highest priority)
     env_path = _get_storage_path_from_env()
     if env_path:
         return env_path
+
+    if _is_pyinstaller() and sys.platform == "darwin":
+        folder = mac_support_folder()
+        folder.mkdir(parents=True, exist_ok=True)
+        return folder
 
     if _is_pyinstaller():
         # Try registry (set by NSIS installer)
