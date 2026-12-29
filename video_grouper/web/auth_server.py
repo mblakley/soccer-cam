@@ -148,7 +148,7 @@ __QUEUES_BLOCK__
 </section>
 
 <section class="panel" id="tray">
-<h2>The icon by the clock</h2>
+<h2>__TRAY_TITLE__</h2>
 __TRAY_BLOCK__
 </section>
 </details>
@@ -673,30 +673,34 @@ def _render_tray_section(storage: Path, running: bool | None) -> str:
     folder, or if it could not write there (it then logs under LOCALAPPDATA).
     """
     log_path = storage / "logs" / "video_grouper_tray.log"
+    icon = "The Soccer-Cam icon by the clock"
     start_it = (
         '<p class="muted">It starts when you sign in to Windows. To start it now, '
         "open Soccer-Cam from the Start menu.</p>"
     )
+    if sys.platform == "darwin":
+        icon = "The Soccer-Cam icon in the menu bar"
+        start_it = '<p class="muted">Open Soccer-Cam from Applications.</p>'
     if running:
         state = '<p><span class="status-dot on"></span>Running</p>'
     elif running is None:
         state = '<p><span class="status-dot off"></span>Last messages:</p>'
     else:
         state = (
-            '<p><span class="status-dot bad"></span>The Soccer-Cam icon by the clock '
+            f'<p><span class="status-dot bad"></span>{icon} '
             f"isn't running.</p>{start_it}"
         )
     if not log_path.exists():
         if running:
             return state
-        if sys.platform != "win32":
+        if sys.platform not in ("win32", "darwin"):
             return (
                 '<p class="muted">The Soccer-Cam icon by the clock is only for '
                 "Windows. Nothing is missing here.</p>"
             )
         return (
-            '<p><span class="status-dot off"></span>The Soccer-Cam icon by the '
-            f"clock hasn't started yet.</p>{start_it}"
+            f'<p><span class="status-dot off"></span>{icon} '
+            f"hasn't started yet.</p>{start_it}"
         )
     try:
         # Last 20 lines is enough to spot recent activity / errors
@@ -1963,6 +1967,9 @@ def create_app(
                 show_team_settings=config_path is not None,
             ),
             "YOUTUBE_BLOCK": youtube,
+            "TRAY_TITLE": "The icon in the menu bar"
+            if sys.platform == "darwin"
+            else "The icon by the clock",
             "TRAY_BLOCK": _render_tray_section(
                 storage,
                 tray_is_running(tray_lock_path(config_path)) if config_path else None,

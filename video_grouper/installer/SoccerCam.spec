@@ -9,6 +9,9 @@ compressed).  This spec runs one Analysis per entry point, MERGEs
 the shared bits, and emits a single COLLECT — so dist/SoccerCam/
 contains both .exes plus one shared _internal/.
 
+On a Mac it builds dist/Soccer-Cam.app instead: one program that is the
+menu-bar icon and, started again with an argument, the service (mac/main.py).
+
 Excludes drop the training-only ML stack (torch / ultralytics /
 matplotlib / sympy / networkx). The service bundles SciPy and HiGHS
 for the shared clip framer.
@@ -257,6 +260,8 @@ DIRECTML_DATAS = []
 if os.path.isfile(os.path.join(_DIRECTML, "onnxruntime", "__init__.py")):
     DIRECTML_DATAS.append((_DIRECTML, os.path.join("runtimes", "directml")))
     print(f"SoccerCam.spec: bundling the DirectML runtime from {_DIRECTML}")
+elif sys.platform == "darwin":
+    pass  # Core ML comes with the ONNX Runtime for the Mac
 elif os.environ.get("SOCCERCAM_ALLOW_NO_DIRECTML") == "1":
     print(f"SoccerCam.spec: building without the DirectML runtime ({_DIRECTML} absent)")
 else:
@@ -267,89 +272,150 @@ else:
         "SOCCERCAM_ALLOW_NO_DIRECTML=1 for a build that leaves it out."
     )
 
-a_service = Analysis(
-    [SERVICE_MAIN],
-    pathex=[],
-    binaries=[],
-    datas=PHASE_MODEL_DATAS + WEB_STATIC_DATAS + DIRECTML_DATAS,
-    hiddenimports=INTEGRATION_SOURCES
+SERVICE_DATAS = PHASE_MODEL_DATAS + WEB_STATIC_DATAS + DIRECTML_DATAS
+SERVICE_IMPORTS = (
+    INTEGRATION_SOURCES
     + SCHEDULE_SOURCES
     + STITCH_MODULES
     + CAMERA_ADDON_STDLIB
     + NATIVE_LOADER
     + SCIPY_MODULES
-    + TTT_BUILD_CONFIG,
-    hookspath=[],
-    hooksconfig={},
-    runtime_hooks=[],
-    excludes=TRAINING_EXCLUDES,
-    noarchive=False,
-    optimize=0,
+    + TTT_BUILD_CONFIG
 )
 
-a_tray = Analysis(
-    [TRAY_MAIN],
-    pathex=[],
-    binaries=[],
-    datas=[],
-    hiddenimports=[],
-    hookspath=[],
-    hooksconfig={},
-    runtime_hooks=[],
-    excludes=TRAY_EXCLUDES,
-    noarchive=False,
-    optimize=0,
-)
 
-# Deduplicate: tag every shared dep as belonging to the service so the
-# tray Analysis only carries what's exclusive to it.
-MERGE(
-    (a_service, "SoccerCamService", "SoccerCamService"),
-    (a_tray, "SoccerCamTray", "SoccerCamTray"),
-)
+def _build_mac_app() -> None:
+    icon = os.path.join(PROJECT_ROOT, "video_grouper", "icon.png")
+    analysis = Analysis(
+        [os.path.join(PROJECT_ROOT, "video_grouper", "mac", "main.py")],
+        pathex=[],
+        binaries=[],
+        datas=SERVICE_DATAS + [(icon, "video_grouper")],
+        hiddenimports=SERVICE_IMPORTS,
+        hookspath=[],
+        hooksconfig={},
+        runtime_hooks=[],
+        excludes=TRAINING_EXCLUDES,
+        noarchive=False,
+        optimize=0,
+    )
+    program = EXE(
+        PYZ(analysis.pure),
+        analysis.scripts,
+        [],
+        exclude_binaries=True,
+        name="Soccer-Cam",
+        console=False,
+        icon=icon,
+    )
+    files = COLLECT(program, analysis.binaries, analysis.datas, name="Soccer-Cam")
+    BUNDLE(
+        files,
+        name="Soccer-Cam.app",
+        icon=icon,
+        bundle_identifier="io.github.mblakley.soccer-cam",
+        version=VERSION,
+        info_plist={
+            "CFBundleDisplayName": "Soccer-Cam",
+            "CFBundleVersion": f"{VERSION}.{BUILD_NUMBER}",
+            # The oldest macOS the bundled ONNX Runtime runs on.
+            "LSMinimumSystemVersion": "14.0",
+            # In the menu bar only, not in the Dock.
+            "LSUIElement": True,
+            "NSHighResolutionCapable": True,
+            # macOS shows this when it asks to let the app reach the camera.
+            "NSLocalNetworkUsageDescription": (
+                "Soccer-Cam finds your camera on your network and downloads its "
+                "recordings."
+            ),
+        },
+    )
 
-pyz_service = PYZ(a_service.pure)
-pyz_tray = PYZ(a_tray.pure)
 
-exe_service = EXE(
-    pyz_service,
-    a_service.scripts,
-    [],
-    exclude_binaries=True,
-    name="SoccerCamService",
-    debug=False,
-    bootloader_ignore_signals=False,
-    strip=False,
-    upx=True,
-    console=False,
-    icon=ICON_PATH,
-    version=SERVICE_VERSION_FILE,
-)
+def _build_windows_programs() -> None:
+    a_service = Analysis(
+        [SERVICE_MAIN],
+        pathex=[],
+        binaries=[],
+        datas=SERVICE_DATAS,
+        hiddenimports=SERVICE_IMPORTS,
+        hookspath=[],
+        hooksconfig={},
+        runtime_hooks=[],
+        excludes=TRAINING_EXCLUDES,
+        noarchive=False,
+        optimize=0,
+    )
 
-exe_tray = EXE(
-    pyz_tray,
-    a_tray.scripts,
-    [],
-    exclude_binaries=True,
-    name="SoccerCamTray",
-    debug=False,
-    bootloader_ignore_signals=False,
-    strip=False,
-    upx=True,
-    console=False,
-    icon=ICON_PATH,
-    version=TRAY_VERSION_FILE,
-)
+    a_tray = Analysis(
+        [TRAY_MAIN],
+        pathex=[],
+        binaries=[],
+        datas=[],
+        hiddenimports=[],
+        hookspath=[],
+        hooksconfig={},
+        runtime_hooks=[],
+        excludes=TRAY_EXCLUDES,
+        noarchive=False,
+        optimize=0,
+    )
 
-coll = COLLECT(
-    exe_service,
-    a_service.binaries,
-    a_service.datas,
-    exe_tray,
-    a_tray.binaries,
-    a_tray.datas,
-    strip=False,
-    upx=True,
-    upx_exclude=[],
-    name="SoccerCam",
-)
+    # Deduplicate: tag every shared dep as belonging to the service so the
+    # tray Analysis only carries what's exclusive to it.
+    MERGE(
+        (a_service, "SoccerCamService", "SoccerCamService"),
+        (a_tray, "SoccerCamTray", "SoccerCamTray"),
+    )
+
+    pyz_service = PYZ(a_service.pure)
+    pyz_tray = PYZ(a_tray.pure)
+
+    exe_service = EXE(
+        pyz_service,
+        a_service.scripts,
+        [],
+        exclude_binaries=True,
+        name="SoccerCamService",
+        debug=False,
+        bootloader_ignore_signals=False,
+        strip=False,
+        upx=True,
+        console=False,
+        icon=ICON_PATH,
+        version=SERVICE_VERSION_FILE,
+    )
+
+    exe_tray = EXE(
+        pyz_tray,
+        a_tray.scripts,
+        [],
+        exclude_binaries=True,
+        name="SoccerCamTray",
+        debug=False,
+        bootloader_ignore_signals=False,
+        strip=False,
+        upx=True,
+        console=False,
+        icon=ICON_PATH,
+        version=TRAY_VERSION_FILE,
+    )
+
+    coll = COLLECT(
+        exe_service,
+        a_service.binaries,
+        a_service.datas,
+        exe_tray,
+        a_tray.binaries,
+        a_tray.datas,
+        strip=False,
+        upx=True,
+        upx_exclude=[],
+        name="SoccerCam",
+    )
+
+
+if sys.platform == "darwin":
+    _build_mac_app()
+else:
+    _build_windows_programs()

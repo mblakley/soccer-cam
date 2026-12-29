@@ -6,6 +6,7 @@ once showed "unable to connect".
 """
 
 import logging
+import sys
 import time
 import urllib.error
 import urllib.request
@@ -14,6 +15,11 @@ from pathlib import Path
 
 logger = logging.getLogger(__name__)
 
+_CLICK_ICON = (
+    "click the Soccer-Cam icon in the menu bar"
+    if sys.platform == "darwin"
+    else "right-click the Soccer-Cam icon next to the clock"
+)
 _STILL_STARTING = """<!DOCTYPE html>
 <html lang="en">
 <meta charset="utf-8">
@@ -21,8 +27,7 @@ _STILL_STARTING = """<!DOCTYPE html>
 <body style="font: 18px/1.6 system-ui, sans-serif; max-width: 34em; margin: 15vh auto; padding: 0 1em">
 <h1>Soccer-Cam is still starting</h1>
 <p>Setup opens in a new tab by itself as soon as it is ready.</p>
-<p>If nothing opens in a few minutes, right-click the Soccer-Cam icon next to the
-clock and choose <strong>Restart Service</strong>, then try
+<p>If nothing opens in a few minutes, {click_icon} and choose <strong>Restart Service</strong>, then try
 <a href="{url}">the setup page</a>.</p>
 </body>
 </html>
@@ -75,7 +80,9 @@ def open_when_ready(
 def _write_notice(notice: Path, url: str) -> str:
     try:
         notice.parent.mkdir(parents=True, exist_ok=True)
-        notice.write_text(_STILL_STARTING.format(url=url), encoding="utf-8")
+        notice.write_text(
+            _STILL_STARTING.format(url=url, click_icon=_CLICK_ICON), encoding="utf-8"
+        )
         return notice.resolve().as_uri()
     except OSError as exc:
         logger.warning("Could not write %s: %s", notice, exc)

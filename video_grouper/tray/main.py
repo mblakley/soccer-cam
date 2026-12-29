@@ -1,14 +1,17 @@
 import asyncio
 import atexit
 import os
+import subprocess
 import sys
 import threading
 import time
 import webbrowser
 from collections.abc import Callable
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 from PyQt6.QtCore import (
+    QEvent,
     QObject,
     QRunnable,
     QThreadPool,
@@ -25,7 +28,6 @@ from PyQt6.QtWidgets import QApplication, QMenu, QSystemTrayIcon
 from video_grouper.task_processors.register_tasks import register_tray_tasks
 from video_grouper.tray import recording
 from video_grouper.tray.first_page import open_when_ready
-from video_grouper.tray.service_control import restart_service
 from video_grouper.tray.video_folder import VideoFolderPoller
 from video_grouper.tray.waiting_games import WaitingGamesPoller
 from video_grouper.tray.waiting_games import message as waiting_message
@@ -36,6 +38,15 @@ from video_grouper.utils.private_files import can_read as can_read_config
 from video_grouper.utils.tray_presence import TRAY_LOCK_FILENAME, tray_runs_pipeline
 from video_grouper.utils.youtube_upload import authenticate_youtube
 from video_grouper.version import get_full_version, get_version
+
+if sys.platform == "darwin":
+    from video_grouper.mac.service import log_folder, restart_service
+else:
+    from video_grouper.tray.service_control import restart_service
+
+
+if TYPE_CHECKING:
+    from video_grouper.mac.service import Service
 
 
 def _bootstrap_log_dir() -> Path:
@@ -50,11 +61,11 @@ def _bootstrap_log_dir() -> Path:
     co-locate their logs at a path the dashboard can find without
     per-user-profile guesswork.
     """
+    if sys.platform == "darwin":
+        return log_folder()
     base = os.environ.get("LOCALAPPDATA")
     if base:
         return Path(base) / "SoccerCam" / "logs"
-    # Non-Windows fallback (tray is Windows-only in practice, but keep
-    # the path logic working for dev runs on macOS/Linux).
     return Path.home() / ".soccer-cam" / "logs"
 
 
@@ -279,6 +290,8 @@ class SystemTrayIcon(QSystemTrayIcon):
         else:
             self.config_path = get_shared_data_path() / "config.ini"
 
+        # On a Mac the service runs under this app (``mac/service.py``).
+        self.stop_service: Callable[[], None] | None = None
         # Set by Exit; main() then ends the program.
         self.exited = False
         self._message_action: Callable[[], None] | None = None
@@ -502,20 +515,22 @@ class SystemTrayIcon(QSystemTrayIcon):
         logger.info("SystemTrayIcon shutdown complete")
 
     def init_ui(self):
+        # The .ico holds only a 16-point picture, too small for a Mac.
+        name = "icon.png" if sys.platform == "darwin" else "icon.ico"
         # Create tray icon - search multiple locations for PyInstaller compatibility
         icon_path = None
         candidates = []
 
         # 1. PyInstaller bundled data (via --add-data)
         if getattr(sys, "_MEIPASS", None):
-            candidates.append(os.path.join(sys._MEIPASS, "video_grouper", "icon.ico"))
+            candidates.append(os.path.join(sys._MEIPASS, "video_grouper", name))
 
         # 2. Next to the executable (installed location)
-        candidates.append(os.path.join(os.path.dirname(sys.executable), "icon.ico"))
+        candidates.append(os.path.join(os.path.dirname(sys.executable), name))
 
         # 3. Relative to source file (development)
         script_dir = os.path.dirname(os.path.abspath(__file__))
-        candidates.append(os.path.join(script_dir, "..", "icon.ico"))
+        candidates.append(os.path.join(script_dir, "..", name))
 
         for candidate in candidates:
             if os.path.exists(candidate):
@@ -589,6 +604,9 @@ class SystemTrayIcon(QSystemTrayIcon):
 
         exit_action = QAction("Exit", self)
         exit_action.triggered.connect(self.exit_app)
+        if sys.platform == "darwin":
+            exit_action.setText("Quit Soccer-Cam")
+            self._add_open_at_login(menu)
         menu.addAction(exit_action)
 
         self.setContextMenu(menu)
@@ -602,6 +620,16 @@ class SystemTrayIcon(QSystemTrayIcon):
         self.waiting_games_signal.connect(self.on_waiting_games)
         self.recording_signal.connect(self.on_recording)
         self.messageClicked.connect(self._message_clicked)
+
+    def _add_open_at_login(self, menu: QMenu) -> None:
+        from video_grouper.mac import main as mac
+
+        if mac.app_path() is None:  # from source there is no app to open
+            return
+        action = menu.addAction("Open at login")
+        action.setCheckable(True)
+        action.setChecked(mac.opens_at_login())
+        action.toggled.connect(mac.open_at_login)
 
     def start_update_checker(self):
         """Start the background poller that mirrors the service's
@@ -669,13 +697,16 @@ class SystemTrayIcon(QSystemTrayIcon):
             self._message_action()
 
     def open_games(self) -> None:
-        """The folder with the games, in File Explorer."""
+        """The folder with the games, in File Explorer or the Finder."""
         if self.config is None:  # another Windows user's
             self.open_video_folder()
             return
         folder = os.path.abspath(self.config.storage.path)
         if os.path.isdir(folder):
-            os.startfile(folder)
+            if sys.platform == "darwin":
+                subprocess.run(["/usr/bin/open", folder], check=False)
+            else:
+                os.startfile(folder)
             return
         self.showMessage(
             "Can't open the video folder",
@@ -918,6 +949,8 @@ class SystemTrayIcon(QSystemTrayIcon):
             await self.shutdown()
         finally:
             self.hide()
+            if self.stop_service is not None:
+                await asyncio.to_thread(self.stop_service)
             self.exited = True
 
 
@@ -928,8 +961,41 @@ def _configured_port(config_path: Path) -> int:
         return 8765
 
 
-async def main():
-    """Main entry point for the tray application."""
+# A Mac app is also "activated" while it starts.
+MAC_START_SECONDS = 5
+
+
+class _MacEvents(QObject):
+    """What macOS asks of the app: to open it again when it already runs, and to quit
+    it (at logout, or from the Activity Monitor)."""
+
+    def __init__(self, tray_app: SystemTrayIcon):
+        super().__init__()
+        self._tray_app = tray_app
+        self._quitting = False
+        self._started = time.monotonic()
+
+    def eventFilter(self, _app, event) -> bool:  # noqa: N802 -- Qt's name
+        if event.type() == QEvent.Type.ApplicationActivate:
+            # Not as it starts, nor when one of its own windows was opened.
+            started = time.monotonic() - self._started > MAC_START_SECONDS
+            if started and not any(
+                w.isVisible() for w in QApplication.topLevelWidgets()
+            ):
+                self._tray_app.open_dashboard()
+        elif event.type() == QEvent.Type.Quit and not self._quitting:
+            self._quitting = True
+            self._tray_app.exit_app()
+        return False
+
+
+async def main(
+    start_service: "Callable[[], Service] | None" = None, open_page: bool = False
+):
+    """Main entry point for the tray application.
+
+    On a Mac, *start_service* starts the service, which runs under this app, and
+    *open_page* opens the dashboard: the person has just opened the app."""
     # Config path: use CLI arg if provided, otherwise default
     if len(sys.argv) >= 2:
         config_path = Path(sys.argv[1])
@@ -950,19 +1016,24 @@ async def main():
     # Register cleanup function
     atexit.register(lock.release)
 
+    service = None
     try:
         app = QApplication(sys.argv)
         app.setQuitOnLastWindowClosed(False)
+        onboarding = config_needs_onboarding(config_path)
+        if start_service is not None:
+            service = start_service()
 
         # First-run detection: open the browser to the web wizard if needed.
         # The web wizard is hosted by the service (or Docker container) at
         # localhost:8765/setup. The tray no longer ships its own wizard.
-        if config_needs_onboarding(config_path):
-            logger.info("Config needs onboarding; opening web wizard when it answers")
+        if onboarding or open_page:
+            page = "/setup/welcome" if onboarding else "/"
+            logger.info("Opening %s when the service answers", page)
             threading.Thread(
                 target=open_when_ready,
                 args=(
-                    f"http://localhost:{_configured_port(config_path)}/setup/welcome",
+                    f"http://localhost:{_configured_port(config_path)}{page}",
                     _bootstrap_log_dir().parent / "starting.html",
                 ),
                 name="open-setup",
@@ -977,8 +1048,13 @@ async def main():
         # well-known location without needing per-user-session
         # discovery.
         tray_app = SystemTrayIcon(config_path)
+        if service is not None:
+            tray_app.stop_service = service.stop
         await tray_app.initialize()
         tray_app.show()
+        if sys.platform == "darwin":
+            mac_events = _MacEvents(tray_app)
+            app.installEventFilter(mac_events)
 
         # Keep the event loop running until Exit
         next_look = 0.0

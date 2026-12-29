@@ -3,13 +3,17 @@ one at a time, and Core ML sessions are checked against the CPU."""
 
 from __future__ import annotations
 
+import hashlib
 import logging
 import os
+import platform
+import shutil
 import sys
 import threading
 import time
 from collections.abc import Callable, Sequence
 from functools import cache
+from pathlib import Path
 from typing import Any
 
 logger = logging.getLogger(__name__)
@@ -29,6 +33,7 @@ _COREML_OPTIONS = {
 # rows or more on noise, wrong ones 57% or less: the order of near-equal rows differs.
 _COREML_ROW_TOLERANCE = 0.02
 _COREML_MIN_AGREEING = 0.75
+_COPY_KEPT_SECONDS = 30 * 86400
 # DirectML failed with "DmlFusedNode ... 80004005" when two sessions ran at once
 # on two threads (EXP-DEV-11). Every DirectML run in the process takes this lock,
 # whichever session, step or job it belongs to.
@@ -79,7 +84,9 @@ def create_ort_session(
 
     providers = [_with_device_options(p) for p in providers]
     libraries_ready = time.monotonic()
-    session = ort.InferenceSession(model, providers=providers, **kwargs)
+    session = _with_compiled_copy(ort, model, providers, kwargs)
+    if session is None:
+        session = ort.InferenceSession(model, providers=providers, **kwargs)
     logger.info(
         "Opened model %s in %.1fs (graphics libraries %.1fs), running on %s",
         # A licensed model is opened from memory; its step logs the name.
@@ -106,6 +113,38 @@ def create_ort_session(
         )
         return ort.InferenceSession(model, providers=["CPUExecutionProvider"], **kwargs)
     return session
+
+
+def _with_compiled_copy(
+    ort: Any, model: str | bytes, providers: list, kwargs: dict
+) -> Any:
+    """A Core ML session that keeps the model as macOS compiled it, or None.
+
+    Compiling the ball model takes half a minute, and without a folder for the result
+    a copy is left in the temporary folder each time the program is ended. A model
+    from memory is never written to the disk."""
+    if isinstance(model, bytes) or _COREML_PROVIDER not in [p[0] for p in providers]:
+        return None
+    with open(model, "rb") as file:
+        digest = hashlib.file_digest(file, "sha256").hexdigest()[:16]
+    copies = Path.home() / "Library" / "Caches" / "Soccer-Cam" / "models"
+    folder = copies / f"{digest}-{ort.__version__}-macos{platform.mac_ver()[0]}"
+    try:
+        folder.mkdir(parents=True, exist_ok=True)
+        os.utime(folder)
+        for other in copies.iterdir():
+            if time.time() - other.stat().st_mtime > _COPY_KEPT_SECONDS:
+                shutil.rmtree(other, ignore_errors=True)
+        keep = {**_COREML_OPTIONS, "ModelCacheDirectory": str(folder)}
+        providers = [
+            (_COREML_PROVIDER, keep) if p[0] == _COREML_PROVIDER else p
+            for p in providers
+        ]
+        return ort.InferenceSession(model, providers=providers, **kwargs)
+    except Exception as exc:  # noqa: BLE001 -- a full disk, or a half-written copy
+        logger.warning("Core ML: could not use the compiled model: %s", exc)
+        shutil.rmtree(folder, ignore_errors=True)
+        return None
 
 
 def _agrees_with_cpu(ort: Any, model: str | bytes, session: Any) -> bool:
