@@ -3,6 +3,7 @@ one at a time, and Core ML sessions are checked against the CPU."""
 
 from __future__ import annotations
 
+import contextlib
 import hashlib
 import logging
 import os
@@ -84,8 +85,9 @@ def create_ort_session(
 
     providers = [_with_device_options(p) for p in providers]
     libraries_ready = time.monotonic()
-    session = _with_compiled_copy(ort, model, providers, kwargs)
-    if session is None:
+    if _COREML_PROVIDER in [p[0] for p in providers]:
+        session = _open_core_ml(ort, model, providers, kwargs)
+    else:
         session = ort.InferenceSession(model, providers=providers, **kwargs)
     logger.info(
         "Opened model %s in %.1fs (graphics libraries %.1fs), running on %s",
@@ -103,48 +105,54 @@ def create_ort_session(
         )
     if _DML_PROVIDER in _providers(session):
         return OneAtATime(session)
-    if _COREML_PROVIDER in _providers(session) and not _agrees_with_cpu(
-        ort, model, session
-    ):
-        session.end_profiling()
-        logger.warning(
-            "Core ML gives other results than the processor with this model on this "
-            "Mac; running it on the processor"
-        )
-        return ort.InferenceSession(model, providers=["CPUExecutionProvider"], **kwargs)
     return session
 
 
-def _with_compiled_copy(
-    ort: Any, model: str | bytes, providers: list, kwargs: dict
-) -> Any:
-    """A Core ML session that keeps the model as macOS compiled it, or None.
+def _open_core_ml(ort: Any, model: str | bytes, providers: list, kwargs: dict) -> Any:
+    """A session on Core ML, or on the CPU when Core ML can't compile the model or
+    gives other results."""
+    choices = [providers]
+    if not isinstance(model, bytes):  # a model from memory is never written to disk
+        folder = _compiled_copy_folder(ort, model)
+        kept = {**_COREML_OPTIONS, "ModelCacheDirectory": str(folder)}
+        choices.insert(
+            0, [(p[0], kept) if p[0] == _COREML_PROVIDER else p for p in providers]
+        )
+    for choice in choices:
+        try:
+            session = ort.InferenceSession(model, providers=choice, **kwargs)
+        except Exception as exc:  # noqa: BLE001 -- ONNX Runtime has its own errors
+            logger.warning("Core ML could not open the model: %s", exc)
+            if choice is not providers:  # the copy may be half written
+                shutil.rmtree(folder, ignore_errors=True)
+            continue
+        if _COREML_PROVIDER not in _providers(session) or _agrees_with_cpu(
+            ort, model, session
+        ):
+            return session
+        session.end_profiling()
+        logger.warning("Core ML gives other results than the processor on this Mac")
+        break
+    logger.warning("Running this model on the processor")
+    return ort.InferenceSession(model, providers=["CPUExecutionProvider"], **kwargs)
 
-    Compiling the ball model takes half a minute, and without a folder for the result
-    a copy is left in the temporary folder each time the program is ended. A model
-    from memory is never written to the disk."""
-    if isinstance(model, bytes) or _COREML_PROVIDER not in [p[0] for p in providers]:
-        return None
+
+def _compiled_copy_folder(ort: Any, model: str) -> Path:
+    """Where macOS keeps this model as it compiled it.
+
+    Compiling the ball model takes half a minute, and without this a copy is left in
+    the temporary folder each time the program is ended."""
     with open(model, "rb") as file:
         digest = hashlib.file_digest(file, "sha256").hexdigest()[:16]
     copies = Path.home() / "Library" / "Caches" / "Soccer-Cam" / "models"
     folder = copies / f"{digest}-{ort.__version__}-macos{platform.mac_ver()[0]}"
-    try:
+    with contextlib.suppress(OSError):  # opening it without a copy is tried next
         folder.mkdir(parents=True, exist_ok=True)
         os.utime(folder)
         for other in copies.iterdir():
             if time.time() - other.stat().st_mtime > _COPY_KEPT_SECONDS:
                 shutil.rmtree(other, ignore_errors=True)
-        keep = {**_COREML_OPTIONS, "ModelCacheDirectory": str(folder)}
-        providers = [
-            (_COREML_PROVIDER, keep) if p[0] == _COREML_PROVIDER else p
-            for p in providers
-        ]
-        return ort.InferenceSession(model, providers=providers, **kwargs)
-    except Exception as exc:  # noqa: BLE001 -- a full disk, or a half-written copy
-        logger.warning("Core ML: could not use the compiled model: %s", exc)
-        shutil.rmtree(folder, ignore_errors=True)
-        return None
+    return folder
 
 
 def _agrees_with_cpu(ort: Any, model: str | bytes, session: Any) -> bool:

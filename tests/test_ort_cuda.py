@@ -244,3 +244,18 @@ def test_a_broken_compiled_copy_is_removed_and_the_model_opened_without(
     session = ort_cuda.create_ort_session(ort, str(model), providers=[COREML, CPU])
     assert COREML in session.get_providers()
     assert not list((tmp_path / "Library/Caches/Soccer-Cam/models").iterdir())
+
+
+def test_a_model_core_ml_cannot_compile_runs_on_the_cpu():
+    result = np.ones((1, 10, 4), np.float32)
+    ort = _core_ml_ort(result, result, [])
+    working = ort.InferenceSession
+
+    def open_model(model, *, providers):
+        if providers != [CPU]:
+            raise RuntimeError("Error compiling model")
+        return working(model, providers=providers)
+
+    ort.InferenceSession = open_model
+    session = ort_cuda.create_ort_session(ort, b"a model", providers=[COREML, CPU])
+    assert session.get_providers() == [CPU]
