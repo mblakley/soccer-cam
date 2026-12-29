@@ -743,6 +743,12 @@ def test_a_stopped_run_does_not_repeat_the_first_reading(tmp_path):
     go(_video(40), other, store("another"))
     assert other.seen == whole.seen
     # the file now belongs to the last key; a damaged one is not used either
+    whole_file = (tmp_path / "first.npz").read_bytes()
+    for at in range(0, len(whole_file), 40):  # bad bytes anywhere never fail a run
+        bad = bytearray(whole_file)
+        bad[at : at + 8] = b"\xff" * 8
+        (tmp_path / "first.npz").write_bytes(bad)
+        store("another").load()
     (tmp_path / "first.npz").write_bytes(b"PK damaged")
     assert store("another").load() is None
     # a kept first reading of another length than the second is refused
@@ -799,6 +805,7 @@ def test_the_fast_way_is_chosen_for_a_panorama_with_the_public_model(
     assert "public ball model" in reason({"source": "path", "sha256": "a" * 64})
     assert "settings" in reason(near_model_path="near.onnx")
     assert "person model" in reason(person_model_path="")
+    assert "set to 2" in reason(detect_frame_interval=2)
     monkeypatch.setattr(ball_detect, "_video_facts", lambda p: (3840, 1080, 20.0, 100))
     assert "3840 pixels wide" in reason()
     monkeypatch.setattr(ball_detect, "_video_facts", lambda p: (7680, 2160, None, 100))
@@ -857,7 +864,11 @@ async def test_the_step_searches_the_whole_field_when_the_readings_differ(
     ctx = StepContext(group_dir=tmp_path, team_name=None, storage_path=tmp_path)
     cfg = ball_detect.BallDetectStepConfig(device="cpu")
     assert await ball_detect.BallDetectStep(cfg).run(manifest, ctx)
-    assert ran == [str(folder), None] if differ else [str(folder)]
+    assert ran == ([str(folder), None] if differ else [str(folder)])
+    # started again on the same file: the readings are not tried a second time
+    assert await ball_detect.BallDetectStep(cfg).run(manifest, ctx)
+    assert ran[-1] == (None if differ else str(folder))
+    assert len(ran) == (3 if differ else 2)
 
 
 def test_a_config_saved_by_an_earlier_release_searches_the_fast_way(tmp_path):

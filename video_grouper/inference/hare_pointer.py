@@ -14,6 +14,7 @@ import logging
 import os
 import time
 import zipfile
+import zlib
 from collections.abc import Callable, Generator
 from pathlib import Path
 from typing import Any
@@ -62,7 +63,14 @@ class FirstReading:
                 finds = _split(saved["finds"], saved["find_counts"])
                 people = _split(saved["people"], saved["people_counts"])
                 decoded = int(saved["decoded"])
-        except (OSError, KeyError, ValueError, EOFError, zipfile.BadZipFile):
+        except (
+            OSError,
+            KeyError,
+            ValueError,
+            EOFError,
+            zipfile.BadZipFile,
+            zlib.error,
+        ):
             return None
         if not len(looks) == len(finds) == len(people):
             return None
@@ -94,7 +102,8 @@ class FirstReading:
             os.replace(part, self.path)
         except (OSError, ValueError) as exc:
             logger.warning("detect: could not keep the first reading (%s)", exc)
-            part.unlink(missing_ok=True)
+            with contextlib.suppress(OSError):
+                part.unlink(missing_ok=True)
 
     def discard(self) -> None:
         with contextlib.suppress(OSError):

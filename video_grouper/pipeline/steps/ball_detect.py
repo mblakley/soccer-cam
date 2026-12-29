@@ -131,6 +131,9 @@ HARE_QUEUE_FRAMES = 16
 FAST_SEARCH_MIN_WIDTH = 7680
 # The first reading's result, beside the detections until they are written.
 FIRST_READING_FILE = ".fast-search-first-reading.npz"
+# Beside a recording whose two readings differed: the file it was, so that a run
+# stopped during the whole-field search does not try the fast way again.
+READINGS_DIFFER_FILE = ".fast-search-readings-differ.json"
 
 
 class BallDetectStepConfig(BaseModel):
@@ -337,6 +340,9 @@ def _whole_field_reason(
         or cfg.detect_frame_phase
     ):
         return "the settings ask for the whole-field search"
+    default = BallDetectStepConfig.model_fields["detect_frame_interval"].default
+    if cfg.detect_frame_interval != default:
+        return f"detect_frame_interval is set to {cfg.detect_frame_interval}"
     if "person" not in _evidence_models(cfg, default_person=True):
         return "there is no person model"
     folder = bundled_model()
@@ -355,6 +361,10 @@ def _whole_field_reason(
         return "the recording does not say its frame rate"
     if width < FAST_SEARCH_MIN_WIDTH:
         return f"the recording is {width} pixels wide, under {FAST_SEARCH_MIN_WIDTH}"
+    with contextlib.suppress(OSError, ValueError):
+        differed = json.loads(video.with_name(READINGS_DIFFER_FILE).read_bytes())
+        if differed == list(_file_stamp(os.stat(video))):
+            return "its two readings differed before"
     return None
 
 
@@ -1109,6 +1119,10 @@ class BallDetectStep(PipelineStep[BallDetectStepConfig]):
             if self.config.hare_model_path:
                 raise
             logger.warning("detect: searching the whole field instead: %s", exc)
+            with contextlib.suppress(OSError):
+                in_path.with_name(READINGS_DIFFER_FILE).write_text(
+                    json.dumps(_file_stamp(os.stat(in_path))), encoding="utf-8"
+                )
             fallback = {"fast_search": False, "reuse_raw_detections": False}
         except BoxQueryReplayInvalidated as exc:
             logger.info(

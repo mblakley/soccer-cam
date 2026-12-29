@@ -13,6 +13,7 @@ unless `fast_search = false`. It is off by itself, and the ball model searches t
 
 - this copy of Soccer-Cam comes without the small model, or its files are damaged;
 - the ball model is not the public one, a near model is set, or no person model is there;
+- `detect_frame_interval` is set to something else than 4: the fast way always looks at every 8th frame;
 - the recording does not say its frame rate, or is under 7680 pixels wide. The fast way was measured on the
   7680-pixel panorama only;
 - its two readings of the recording give different frames.
@@ -31,6 +32,10 @@ side, and on the far side its position is right about half the time (51 of 98 on
 **Kept with it.** The clip framer doubts far balls only beside the field; its two further checks (confirming finds,
 holding the camera at exits) stay off, as in the measured runs. A setting, not the saved results, holds the choice:
 results of an earlier whole-field search are still used again.
+
+**Not covered.** With a stabilisation setting that shares its motion with the ball search, the motion is measured in a
+decode of its own. A selector of one's own, or the clip framer turned off, was not measured with the fast way; there
+`fast_search = false` is the right setting.
 
 **Still refused, in both ways.** A recording with a rotation tag, and one in which no field outline is found, stop at
 the field step. The full-field video is uploaded all the same.
