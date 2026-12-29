@@ -115,7 +115,7 @@ def _open_core_ml(ort: Any, model: str | bytes, providers: list, kwargs: dict) -
     gives other results."""
     choices = [providers]
     if not isinstance(model, bytes):  # a model from memory is never written to disk
-        folder = _compiled_copy_folder(ort, model)
+        folder = compiled_copy_folder(ort, model)
         kept = {**_COREML_OPTIONS, "ModelCacheDirectory": str(folder)}
         choices.insert(
             0, [(p[0], kept) if p[0] == _COREML_PROVIDER else p for p in providers]
@@ -141,7 +141,7 @@ def _open_core_ml(ort: Any, model: str | bytes, providers: list, kwargs: dict) -
     return ort.InferenceSession(model, providers=["CPUExecutionProvider"], **kwargs)
 
 
-def _compiled_copy_folder(ort: Any, model: str) -> Path:
+def compiled_copy_folder(ort: Any, model: str) -> Path:
     """Where macOS keeps this model as it compiled it.
 
     Compiling the ball model takes half a minute, and without this a copy is left in

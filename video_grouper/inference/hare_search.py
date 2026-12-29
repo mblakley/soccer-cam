@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import json
 import math
+from concurrent.futures import Future, ThreadPoolExecutor
 from hashlib import sha256
 from pathlib import Path
 from typing import Any
@@ -155,7 +156,11 @@ class HareSearch:
         width: int,
         height: int,
         skip_far: bool = False,
+        batch: int = BATCH,
+        threads: int = 1,
     ):
+        """``batch``: the crops the session takes a run. With several ``threads`` crops are cut on that many, and
+        the next batch is cut while the session works on the last; the finds are the same."""
         self.session = session
         self.offsets: list[int] = list(spec["offsets"])
         self.crop: int = spec["crop"]
@@ -164,7 +169,15 @@ class HareSearch:
         self.size = width, height
         self.grid = search_grid(width, height, self.crop, self.polygon, skip_far)
         channels = 3 + 2 * sum(o != 0 for o in self.offsets)
-        self._batch = np.empty((BATCH, channels, self.crop, self.crop), np.float32)
+        self._cutters = self._runner = None
+        if threads > 1:
+            self._cutters = ThreadPoolExecutor(threads, "cut")
+            self._runner = ThreadPoolExecutor(1, "search")
+        shape = (batch, channels, self.crop, self.crop)
+        # One is filled while the session reads the other.
+        self._batches = [
+            np.empty(shape, np.float32) for _ in range(2 if self._runner else 1)
+        ]
 
     def search(self, pictures: dict[int, np.ndarray]) -> list[Find]:
         """``pictures`` maps each of ``offsets`` to its BGR frame; finds of the whole field, best first."""
@@ -178,17 +191,45 @@ class HareSearch:
             for x, y in self.grid
         ]
         found: list[tuple] = []
-        for at in range(0, len(corners), BATCH):
-            part = corners[at : at + BATCH]
-            for i, (x0, y0) in enumerate(part):
-                views = {o: pictures[o][y0 : y0 + c, x0 : x0 + c] for o in self.offsets}
-                crop_input(views, self.offsets, self._batch[i])
-            self._batch[len(part) :] = self._batch[0]
-            heat, offset = self.session.run(["heat", "offset"], {"crops": self._batch})
-            for i, (x0, y0) in enumerate(part):
-                found += [
-                    (x0 + x, y0 + y, score)
-                    for x, y, score in peaks(heat[i, 0], offset[i])
-                    if not _in(x0 + x, y0 + y, self.stamp)
-                ]
+        size = len(self._batches[0])
+        running: tuple[Future, list] | None = None
+        for k, at in enumerate(range(0, len(corners), size)):
+            part = corners[at : at + size]
+            batch = self._batches[k % len(self._batches)]
+            self._cut(pictures, part, batch)
+            if self._runner is None:
+                found += self._finds(part, *self._run(batch))
+                continue
+            if running is not None:
+                found += self._finds(running[1], *running[0].result())
+            running = self._runner.submit(self._run, batch), part
+        if running is not None:
+            found += self._finds(running[1], *running[0].result())
         return ranked(found, self.polygon)
+
+    def _cut(self, pictures: dict[int, np.ndarray], part: list, batch: Any) -> None:
+        c = self.crop
+
+        def one(i: int) -> None:
+            x0, y0 = part[i]
+            views = {o: pictures[o][y0 : y0 + c, x0 : x0 + c] for o in self.offsets}
+            crop_input(views, self.offsets, batch[i])
+
+        list((self._cutters.map if self._cutters else map)(one, range(len(part))))
+        batch[len(part) :] = batch[0]
+
+    def _run(self, batch: np.ndarray) -> Any:
+        return self.session.run(["heat", "offset"], {"crops": batch})
+
+    def _finds(self, part: list, heat: Any, offset: Any) -> list[tuple]:
+        return [
+            (x0 + x, y0 + y, score)
+            for i, (x0, y0) in enumerate(part)
+            for x, y, score in peaks(heat[i, 0], offset[i])
+            if not _in(x0 + x, y0 + y, self.stamp)
+        ]
+
+    def close(self) -> None:
+        for pool in (self._cutters, self._runner):
+            if pool is not None:
+                pool.shutdown()

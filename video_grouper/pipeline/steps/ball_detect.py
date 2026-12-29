@@ -69,7 +69,8 @@ from video_grouper.inference.detr_detector import (
     DetrBoxDetector,
     is_box_query_model,
 )
-from video_grouper.inference.hare_search import HareSearch, read_manifest
+from video_grouper.inference.hare_mac import CUT_THREADS, open_on_mac
+from video_grouper.inference.hare_search import BATCH, HareSearch, read_manifest
 from video_grouper.inference.hybrid_ball_routing import route_hybrid_rows
 from video_grouper.inference.model_runtime import (
     device_identity,
@@ -740,9 +741,13 @@ def _run_hare_pointer(
     folder = Path(cast(str, cfg.hare_model_path))
     spec, hare_sha256 = read_manifest(folder)
     scorer = (folder / "scorer.json").read_bytes()
-    hare_session = open_model(
-        folder / "hare.onnx", use_gpu and not cfg.hare_on_processor
-    )
+    hare_gpu = use_gpu and not cfg.hare_on_processor
+    batch, threads = BATCH, 1
+    if on_mac := open_on_mac(folder, spec) if hare_gpu else None:
+        hare_session, batch = on_mac
+        threads = CUT_THREADS
+    else:
+        hare_session = open_model(folder / "hare.onnx", hare_gpu)
     person_session = open_model(person_path, use_gpu)
 
     with open_render_source(video_path, False) as probe:
@@ -832,12 +837,20 @@ def _run_hare_pointer(
                 if on_status is not None:
                     on_status(status)
 
+    search = HareSearch(
+        hare_session,
+        spec,
+        polygon,
+        width,
+        height,
+        cfg.hare_skip_far_crops,
+        batch,
+        threads,
+    )
     try:
         found = hare_pointer.run(
             frames,
-            HareSearch(
-                hare_session, spec, polygon, width, height, cfg.hare_skip_far_crops
-            ),
+            search,
             find_players,
             detector,
             json.loads(scorer),
@@ -846,6 +859,7 @@ def _run_hare_pointer(
             measure_once,
         )
     finally:
+        search.close()
         detector.close()
         measure_placement(session)  # ends profiling + deletes its trace if not read
     logger.info(

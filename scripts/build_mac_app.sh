@@ -20,6 +20,14 @@ if [ "$(stat -f %z video_grouper/models/person.onnx)" -lt 1000000 ]; then
     exit 1
 fi
 
+# The fast ball search's small model gets a second copy that the Neural Engine can run.
+fast_search=video_grouper/models/fast_search
+rm -f "$fast_search/hare-neural-engine.onnx"
+if [ -f "$fast_search/hare.onnx" ]; then
+    uv run --no-project --python 3.13 --with onnx==1.24.0 --with onnxconverter-common==1.16.0 \
+        python scripts/make_neural_engine_copy.py "$fast_search"
+fi
+
 uv run --no-sync pyinstaller --noconfirm --distpath "$dist" --workpath video_grouper/build \
     video_grouper/installer/SoccerCam.spec
 codesign --verify --deep --strict "$app"
