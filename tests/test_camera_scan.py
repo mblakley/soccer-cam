@@ -235,35 +235,32 @@ class TestLocalNetworks:
                     (2, 1, 6, "", ("192.168.86.50", 0)),
                 ],
             ),
-            patch(
-                "video_grouper.cameras.discovery._address_towards_the_internet",
-                return_value="",
-            ),
+            patch("video_grouper.cameras.discovery.sys.platform", "win32"),
         ):
             nets = [str(n) for n in local_ipv4_networks()]
         assert nets == ["192.168.86.0/24"]
 
-    @pytest.mark.parametrize("named", ["the VPN", "nothing"])
-    def test_a_mac_finds_its_home_network_whatever_its_name_stands_for(self, named):
+    def test_a_mac_searches_its_home_network_and_not_its_vpn(self):
         """With a VPN on, only the VPN's network was searched for cameras."""
         import socket
+        from types import SimpleNamespace
 
         from video_grouper.cameras import discovery
 
-        answer = {
-            "the VPN": {"return_value": [(2, 1, 6, "", ("100.64.0.7", 0))]},
-            "nothing": {"side_effect": socket.gaierror("not known")},
-        }[named]
+        def on(address, ptp=None, family=socket.AF_INET):
+            return SimpleNamespace(family=family, address=address, ptp=ptp)
+
+        interfaces = {
+            "lo0": [on("127.0.0.1")],
+            "en0": [on("fe80::1", family=socket.AF_INET6), on("192.168.86.24")],
+            "utun4": [on("10.8.0.2", ptp="10.8.0.1")],
+        }
         with (
             patch.object(discovery.sys, "platform", "darwin"),
-            patch.object(discovery.socket, "getaddrinfo", **answer),
-            patch.object(
-                discovery, "_address_towards_the_internet", return_value="192.168.86.24"
-            ),
+            patch("psutil.net_if_addrs", return_value=interfaces),
         ):
             nets = [str(n) for n in discovery.local_ipv4_networks()]
-        assert nets[0] == "192.168.86.0/24"
-        assert len(nets) == (2 if named == "the VPN" else 1)
+        assert nets == ["192.168.86.0/24"]
 
 
 class TestScanProgress:

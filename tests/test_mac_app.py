@@ -53,6 +53,23 @@ def test_the_service_is_started_again_when_it_ends(tmp_path, monkeypatch):
     assert (tmp_path / "out.previous.log").exists()
 
 
+def test_the_service_is_tried_again_when_it_could_not_start(tmp_path, monkeypatch):
+    monkeypatch.setattr(service, "WAIT_SECONDS", 0.05)
+    real, tries = subprocess.Popen, []
+
+    def popen(*args, **kwargs):
+        tries.append(args)
+        if len(tries) < 3:
+            raise OSError("No space left on device")
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(service.subprocess, "Popen", popen)
+    running = _service(tmp_path)
+    running.start()
+    assert _starts(tmp_path, 1) == 1
+    running.stop()
+
+
 def test_restart_and_stop_let_the_service_end_by_itself(tmp_path):
     running = _service(tmp_path)
     running.start()
@@ -160,6 +177,17 @@ def test_open_at_login_is_on_until_the_person_turns_it_off(tmp_path, monkeypatch
     assert agent["ProgramArguments"][-1] == mac.AT_LOGIN_ARG
 
     mac.open_at_login(False)
+    mac._login_as_wanted()
+    assert not mac.opens_at_login()
+
+
+def test_the_app_starts_when_it_cannot_be_set_to_open_at_login(tmp_path, monkeypatch):
+    monkeypatch.setattr(Path, "home", lambda: tmp_path)
+    monkeypatch.setattr(
+        "video_grouper.utils.paths.get_shared_data_path", lambda: tmp_path
+    )
+    monkeypatch.setattr(mac, "app_path", lambda: Path("/Applications/Soccer-Cam.app"))
+    (tmp_path / "Library").write_text("not a folder")
     mac._login_as_wanted()
     assert not mac.opens_at_login()
 

@@ -389,15 +389,17 @@ _CONNECT_TIMEOUT = 0.5
 _MIN_PREFIX = 22
 
 
-def _address_towards_the_internet() -> str:
-    """This computer's address on the network with the router, or "". A Mac's own
-    name can stand for its VPN address alone, or for none. Sends nothing."""
-    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sock:
-        try:
-            sock.connect(("192.0.2.1", 9))  # kept free for examples: nobody's
-            return sock.getsockname()[0]
-        except OSError:  # not on a network
-            return ""
+def _mac_addresses() -> list[str]:
+    """This Mac's addresses on real networks. Its own name can stand for its VPN
+    address alone, or for none, and a VPN (a link between two ends) has no camera."""
+    import psutil
+
+    return [
+        entry.address
+        for entries in psutil.net_if_addrs().values()
+        for entry in entries
+        if entry.family == socket.AF_INET and entry.ptp is None
+    ]
 
 
 def local_ipv4_networks() -> list[ipaddress.IPv4Network]:
@@ -409,14 +411,12 @@ def local_ipv4_networks() -> list[ipaddress.IPv4Network]:
     empty subnet costs a few hundred milliseconds.
     """
     networks: list[ipaddress.IPv4Network] = []
-    found = [_address_towards_the_internet()] if sys.platform == "darwin" else []
-    try:
+    if sys.platform == "darwin":
+        found = _mac_addresses()
+    else:
         named = socket.getaddrinfo(socket.gethostname(), None, socket.AF_INET)
-        found += [str(sockaddr[0]) for *_, sockaddr in named]
-    except OSError:
-        if not any(found):
-            raise
-    for address in filter(None, found):
+        found = [str(sockaddr[0]) for *_, sockaddr in named]
+    for address in found:
         addr = ipaddress.IPv4Address(address)
         if addr.is_loopback or addr.is_link_local:
             continue

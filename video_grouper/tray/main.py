@@ -15,6 +15,7 @@ from PyQt6.QtCore import (
     QObject,
     QRunnable,
     QThreadPool,
+    QTimer,
 )
 from PyQt6.QtCore import (
     pyqtSignal as Signal,
@@ -629,7 +630,20 @@ class SystemTrayIcon(QSystemTrayIcon):
         action = menu.addAction("Open at login")
         action.setCheckable(True)
         action.setChecked(mac.opens_at_login())
-        action.toggled.connect(mac.open_at_login)
+        action.toggled.connect(self._open_at_login)
+
+    def _open_at_login(self, wanted: bool) -> None:
+        from video_grouper.mac import main as mac
+
+        try:
+            mac.open_at_login(wanted)
+        except OSError as exc:
+            logger.warning("Could not change opening at login: %s", exc)
+            self.showMessage(
+                "Soccer-Cam",
+                f"Could not change opening at login. {exc}",
+                QSystemTrayIcon.MessageIcon.Warning,
+            )
 
     def start_update_checker(self):
         """Start the background poller that mirrors the service's
@@ -858,8 +872,20 @@ class SystemTrayIcon(QSystemTrayIcon):
           item to click.
         - ``auto_update=false``: persistent notification + reveal the
           ``Install Update`` menu item so the user can drive the apply.
+
+        On a Mac nothing is installed: the person is told where to get it.
         """
-        if auto_update:
+        if sys.platform == "darwin":
+            from video_grouper.task_processors.update_check_processor import (
+                UPDATE_ELSEWHERE_HINT,
+            )
+
+            self.showMessage(
+                "Soccer-Cam",
+                f"Version {version} is available. {UPDATE_ELSEWHERE_HINT}",
+                QSystemTrayIcon.MessageIcon.Information,
+            )
+        elif auto_update:
             self.showMessage(
                 "Soccer-Cam",
                 f"Update v{version} ready. Will install automatically when idle.",
@@ -961,8 +987,10 @@ def _configured_port(config_path: Path) -> int:
         return 8765
 
 
-# A Mac app is also "activated" while it starts.
+# A Mac app is also "activated" while it starts, and when one of its messages is
+# clicked, which has a page of its own.
 MAC_START_SECONDS = 5
+MAC_CLICK_SECONDS = 1.0
 
 
 class _MacEvents(QObject):
@@ -974,6 +1002,15 @@ class _MacEvents(QObject):
         self._tray_app = tray_app
         self._quitting = False
         self._started = time.monotonic()
+        self._clicked = -MAC_CLICK_SECONDS * 2
+        tray_app.messageClicked.connect(self._message_clicked)
+
+    def _message_clicked(self) -> None:
+        self._clicked = time.monotonic()
+
+    def _open_dashboard(self) -> None:
+        if time.monotonic() - self._clicked > MAC_CLICK_SECONDS * 2:
+            self._tray_app.open_dashboard()
 
     def eventFilter(self, _app, event) -> bool:  # noqa: N802 -- Qt's name
         if event.type() == QEvent.Type.ApplicationActivate:
@@ -982,7 +1019,8 @@ class _MacEvents(QObject):
             if started and not any(
                 w.isVisible() for w in QApplication.topLevelWidgets()
             ):
-                self._tray_app.open_dashboard()
+                # The click can be told after it.
+                QTimer.singleShot(int(MAC_CLICK_SECONDS * 1000), self._open_dashboard)
         elif event.type() == QEvent.Type.Quit and not self._quitting:
             self._quitting = True
             self._tray_app.exit_app()

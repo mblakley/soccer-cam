@@ -6,6 +6,24 @@ Append-only. Never delete entries — if a decision is reversed, add a new entry
 third-party detector file names use the generic `ball_detector` name. Text-only rename; no entry's
 content or decision changed.*
 
+## 2026-12-28: On a Mac, Soccer-Cam is one app, and Core ML is checked before it is used
+
+- **One app, no installer and no system service.** `Soccer-Cam.app` is the menu-bar icon, and it starts its own
+  background service, which ends with it. Installing is dragging it to Applications, and nothing needs an
+  administrator. The cost: it works only while someone is logged in and the app is open. AutoCam is for Windows
+  only and is not offered.
+- **Apple chips only, macOS 14 or later.** ONNX Runtime publishes no newer build for Intel Macs.
+- **Models run through ONNX Runtime's Core ML, on the graphics chip and the processor**, not on the Neural
+  Engine: ONNX Runtime uses it for little of the ball model, and some set-ups gave wrong results without an error.
+  So every model is compared with the processor on noise each time it is opened, and runs on the processor if
+  they differ.
+- **Video is decoded and encoded by the Mac's video chip**, and by the processor when the first picture differs
+  or the chip fails.
+- **Models that come encrypted run on the processor.** Core ML needs the model as a file, and writing it
+  unencrypted to the disk is not something to do by default.
+- **The signature is "ad hoc"**, without an Apple account. macOS makes each person allow the app once in System
+  Settings. The app reports a newer version and does not install it.
+
 ## 2026-12-26: A ball far from the players can be doubted only beside the field
 
 When Soccer-Cam picks the ball among what the detector found, a find far from every player costs extra. That

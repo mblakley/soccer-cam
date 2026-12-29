@@ -5,12 +5,15 @@ program started again with an argument, as in the Windows service.
 """
 
 import asyncio
+import logging
 import plistlib
 import subprocess
 import sys
 from pathlib import Path
 
 from video_grouper.mac.service import SERVICE_ARG
+
+logger = logging.getLogger(__name__)
 
 BUNDLE_ID = "io.github.mblakley.soccer-cam"
 # macOS starts the app with this when the person logs in: no page is opened then.
@@ -61,9 +64,12 @@ def _login_as_wanted() -> None:
     from video_grouper.utils.paths import get_shared_data_path
 
     asked = get_shared_data_path() / "open-at-login-asked"
-    if opens_at_login() or not asked.exists():
-        open_at_login(True)
-        asked.touch()
+    try:
+        if opens_at_login() or not asked.exists():
+            open_at_login(True)
+            asked.touch()
+    except OSError as exc:  # it works without
+        logger.warning("Could not set Soccer-Cam to open at login: %s", exc)
 
 
 # ---- Roles --------------------------------------------------------------------

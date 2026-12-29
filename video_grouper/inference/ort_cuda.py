@@ -87,6 +87,8 @@ def create_ort_session(
     libraries_ready = time.monotonic()
     if _COREML_PROVIDER in [p[0] for p in providers]:
         session = _open_core_ml(ort, model, providers, kwargs)
+        with contextlib.suppress(AttributeError):  # a test double
+            session.core_ml_asked = True
     else:
         session = ort.InferenceSession(model, providers=providers, **kwargs)
     logger.info(
@@ -132,6 +134,8 @@ def _open_core_ml(ort: Any, model: str | bytes, providers: list, kwargs: dict) -
             return session
         session.end_profiling()
         logger.warning("Core ML gives other results than the processor on this Mac")
+        if choice is not providers:  # the copy may be damaged
+            shutil.rmtree(folder, ignore_errors=True)
         break
     logger.warning("Running this model on the processor")
     return ort.InferenceSession(model, providers=["CPUExecutionProvider"], **kwargs)
@@ -165,10 +169,18 @@ def _agrees_with_cpu(ort: Any, model: str | bytes, session: Any) -> bool:
     for value in session.get_inputs():
         if not all(isinstance(n, int) for n in value.shape):
             return True  # not given to Core ML (RequireStaticInputShapes)
+        if value.type not in ("tensor(float)", "tensor(float16)"):
+            return False  # noise says nothing about it
         kind = np.float16 if value.type == "tensor(float16)" else np.float32
         feed[value.name] = noise.random(value.shape, np.float32).astype(kind)
     cpu = ort.InferenceSession(model, providers=["CPUExecutionProvider"])
-    for ours, theirs in zip(session.run(None, feed), cpu.run(None, feed), strict=True):
+    expected = cpu.run(None, feed)
+    try:
+        results = session.run(None, feed)
+    except Exception as exc:  # noqa: BLE001 -- ONNX Runtime has its own errors
+        logger.warning("Core ML could not run the model: %s", exc)
+        return False
+    for ours, theirs in zip(results, expected, strict=True):
         ours, theirs = np.atleast_1d(ours), np.atleast_1d(theirs)
         width = theirs.shape[-1]
         size = np.abs(theirs).reshape(-1, width).max(1) + 1e-3

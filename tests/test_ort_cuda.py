@@ -262,3 +262,36 @@ def test_a_model_core_ml_cannot_compile_runs_on_the_cpu():
     ort.InferenceSession = open_model
     session = ort_cuda.create_ort_session(ort, b"a model", providers=[COREML, CPU])
     assert session.get_providers() == [CPU]
+
+
+def test_a_model_core_ml_cannot_run_runs_on_the_cpu(tmp_path, monkeypatch):
+    monkeypatch.setattr(Path, "home", lambda: tmp_path)
+    monkeypatch.setattr(ort_cuda.platform, "mac_ver", lambda: ("27.0", (), ""))
+    result = np.ones((1, 10, 4), np.float32)
+    ort = _core_ml_ort(result, result, [])
+    working = ort.InferenceSession
+
+    def open_model(model, *, providers):
+        session = working(model, providers=providers)
+        if providers != [CPU]:
+            session.run = Mock(side_effect=RuntimeError("prediction failed"))
+        return session
+
+    ort.InferenceSession = open_model
+    model = tmp_path / "model.onnx"
+    model.write_bytes(b"a model")
+    session = ort_cuda.create_ort_session(ort, str(model), providers=[COREML, CPU])
+    assert session.get_providers() == [CPU]
+    assert not list((tmp_path / "Library/Caches/Soccer-Cam/models").iterdir())
+
+
+@pytest.mark.parametrize("asked", [True, False])
+def test_the_cpu_is_a_fault_on_a_mac_only_when_core_ml_was_asked(monkeypatch, asked):
+    """A licensed model is not given to Core ML: nothing went wrong."""
+    monkeypatch.setattr(
+        ball_detector.ort, "get_available_providers", lambda: [COREML, CPU]
+    )
+    session = SimpleNamespace(get_providers=lambda: [CPU])
+    if asked:
+        session.core_ml_asked = True
+    assert ball_detector.execution_status(session)["gpu_fallback"] is asked

@@ -94,27 +94,35 @@ class Service:
             process.kill()
             process.wait()
 
-    def _keep_running(self) -> None:
+    def _start_process(self) -> subprocess.Popen:
+        # Its own log is in the video folder. This has what comes before that, and why
+        # it crashed, if it did.
         self._output.parent.mkdir(parents=True, exist_ok=True)
+        if self._output.exists():
+            self._output.replace(self._output.with_suffix(".previous.log"))
+        with open(self._output, "wb") as output:
+            return subprocess.Popen(
+                self._command,
+                stdin=subprocess.PIPE,
+                stdout=output,
+                stderr=subprocess.STDOUT,
+            )
+
+    def _keep_running(self) -> None:
         while not self._stopping.is_set():
             self._start_now.clear()
             started = time.monotonic()
-            # Its own log is in the video folder. This has what comes before that, and
-            # why it crashed, if it did.
-            if self._output.exists():
-                self._output.replace(self._output.with_suffix(".previous.log"))
-            with open(self._output, "wb") as output:
-                self._process = subprocess.Popen(
-                    self._command,
-                    stdin=subprocess.PIPE,
-                    stdout=output,
-                    stderr=subprocess.STDOUT,
-                )
-            logger.info("The service started (process %d)", self._process.pid)
+            try:
+                process = self._process = self._start_process()
+            except OSError as exc:  # a full disk, or the app is being replaced
+                logger.error("Could not start the service: %s", exc)
+                self._start_now.wait(WAIT_SECONDS)
+                continue
+            logger.info("The service started (process %d)", process.pid)
             if self._stopping.is_set():  # stop() did not see this one
                 self._end()
                 return
-            code = self._process.wait()
+            code = process.wait()
             logger.info("The service ended (%s)", code)
             if time.monotonic() - started < SOON_SECONDS:
                 self._start_now.wait(WAIT_SECONDS)

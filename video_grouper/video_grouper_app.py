@@ -1156,11 +1156,14 @@ class SoccerCamApp:
         return bool(schedule is not None and schedule.in_game_window())
 
     async def has_work(self) -> bool:
-        """Something is downloading, processing or uploading, or waits for its turn."""
-        idle, _ = await self._update_quiescence_check()
+        """Something is downloading, processing or uploading, or waits for its turn.
+        Not a question on someone's phone: the answer can take days."""
+        idle, _ = await self._update_quiescence_check(ignore=("ntfy",))
         return not idle
 
-    async def _update_quiescence_check(self) -> tuple[bool, str | None]:
+    async def _update_quiescence_check(
+        self, ignore: tuple[str, ...] = ()
+    ) -> tuple[bool, str | None]:
         """Tell the auto-upgrade poller whether it's safe to apply.
 
         Returns ``(is_idle, busy_reason)``. Idle means: no processor
@@ -1206,7 +1209,7 @@ class SoccerCamApp:
 
         busy: list[str] = []
         for name, entry in self.get_queue_status_summary().items():
-            if not entry:
+            if not entry or name in ignore:
                 continue
             if name in parked:
                 logger.debug(

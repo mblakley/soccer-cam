@@ -344,6 +344,8 @@ def execution_status(
         if use_gpu
         else []
     )
+    if not getattr(session, "core_ml_asked", False):  # a licensed model on a Mac
+        requested = [p for p in requested if p != "CoreMLExecutionProvider"]
     get_providers = getattr(session, "get_providers", None)
     if get_providers is None:  # not an onnxruntime session (a test double)
         return {"providers": None, "requested_gpu": requested, "gpu_fallback": False}
