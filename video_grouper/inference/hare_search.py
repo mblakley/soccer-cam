@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import json
 import math
+import sys
 from concurrent.futures import Future, ThreadPoolExecutor
 from hashlib import sha256
 from pathlib import Path
@@ -22,6 +23,7 @@ MARGIN = (
 )
 #: how far beyond the outline a crop must reach to be left out by ``skip_far``
 FAR_CROPS_PX = 100.0
+MODEL_FILES = ("hare.onnx", "manifest.json", "scorer.json")
 BATCH = 8  # every run holds this many crops: a new input size makes a GPU runtime set itself up again
 STEP = 192  # px between crop corners
 SPACING = 30.0  # two finds closer than this are one object
@@ -130,6 +132,18 @@ def ranked(found: list[tuple], polygon: np.ndarray) -> list[Find]:
         ):
             keep.append(p)
     return [list(map(float, p[:3])) for p in keep]
+
+
+def bundled_model() -> Path | None:
+    """The folder of the small model that comes with Soccer-Cam, or None where it is missing."""
+    roots = [Path(__file__).resolve().parents[1] / "models"]
+    if bundle := getattr(sys, "_MEIPASS", None):  # the installed program
+        roots.insert(0, Path(bundle) / "models")
+    for root in roots:
+        folder = root / "fast_search"
+        if all((folder / name).is_file() for name in MODEL_FILES):
+            return folder
+    return None
 
 
 def read_manifest(folder: Path) -> tuple[dict, str]:

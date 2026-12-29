@@ -209,6 +209,10 @@ half a gigabyte for the ball model) in `~/Library/Caches/Soccer-Cam`.
   with the processor on noise when it is opened, and runs on the processor if they
   differ or Core ML cannot open it (`inference/ort_cuda.py`). Core ML can be wrong
   without an error, so keep that check when you change its options.
+- **The small model of the fast ball search** runs on the Neural Engine, which only
+  takes 16-bit numbers and fixed sizes. The build makes such a copy of `hare.onnx`
+  (`scripts/make_neural_engine_copy.py`), and `inference/hare_mac.py` compares it with
+  the original on drawn balls before it is used.
 - **Signature.** The app has an "ad hoc" signature: macOS can tell that it was not
   changed, but not who made it, so each person allows it once.
 - **OpenCV** finds its compiled module through `sys.path`. Do not put the app's own

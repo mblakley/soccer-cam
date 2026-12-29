@@ -1,5 +1,22 @@
 # Bundled models
 
+## `fast_search/` — the small model of the fast ball search
+
+It searches the whole field at every 8th frame, and the public ball model then
+reads only the tiles it points at (`video_grouper/inference/hare_pointer.py`).
+Without these files Soccer-Cam searches the whole field with the ball model.
+
+- **`hare.onnx`:** 1,147,295 bytes, SHA256
+  `a8dda93071579a49f680858ff6a7af21c747c2e7656cf748539fe2c387b84efa`, committed
+  via Git LFS. Input `crops [n,7,256,256]`: the picture and its differences to
+  the pictures 2 frames before and after.
+- **`manifest.json`:** how a crop is made, and the model's SHA256, which is
+  checked when the model is opened.
+- **`scorer.json`:** the numbers with which the finds of a whole recording are
+  scored again.
+- **Trained** from scratch by this project; no third-party weights are in it.
+- **License:** GPL-3.0, the same as this repository.
+
 ## `person.onnx` — YOLO person detector (phase detection)
 
 The game-phase detector's player-on-field curve

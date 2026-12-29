@@ -31,4 +31,4 @@
 # Lock files stay LF.
 uv.lock text eol=lf
 package-lock.json text eol=lf
-video_grouper/models/*.onnx filter=lfs diff=lfs merge=lfs -text
+video_grouper/models/**/*.onnx filter=lfs diff=lfs merge=lfs -text

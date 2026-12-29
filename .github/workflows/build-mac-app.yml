@@ -83,6 +83,7 @@ jobs:
         ditto "$RUNNER_TEMP/image/Soccer-Cam.app" /Applications/Soccer-Cam.app
         hdiutil detach "$RUNNER_TEMP/image"
         codesign --verify --deep --strict /Applications/Soccer-Cam.app
+        find /Applications/Soccer-Cam.app -name hare-neural-engine.onnx | grep .
 
     # From the field outline to the finished video, inside the built app.
     - name: Check the app can track the ball

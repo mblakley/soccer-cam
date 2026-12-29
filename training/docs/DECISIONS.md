@@ -13,16 +13,65 @@ content or decision changed.*
   administrator. The cost: it works only while someone is logged in and the app is open. AutoCam is for Windows
   only and is not offered.
 - **Apple chips only, macOS 14 or later.** ONNX Runtime publishes no newer build for Intel Macs.
-- **Models run through ONNX Runtime's Core ML, on the graphics chip and the processor**, not on the Neural
-  Engine: ONNX Runtime uses it for little of the ball model, and some set-ups gave wrong results without an error.
-  So every model is compared with the processor on noise each time it is opened, and runs on the processor if
-  they differ.
+- **Models run through ONNX Runtime's Core ML, the ball and player models on the graphics chip.** Some set-ups
+  gave wrong results without an error, among them the ball model on the Neural Engine. So every model is compared
+  with the processor on noise each time it is opened, and runs on the processor if they differ.
+- **The small model of the fast ball search runs on the Neural Engine**, from a 16-bit copy with fixed sizes that
+  the Mac build makes from `hare.onnx`: ONNX Runtime gives the Neural Engine nothing of a 32-bit model. The copy is
+  compared with the original on drawn balls, because noise hardly excites that model. If it differs, the original
+  runs on the graphics chip. Core AI was faster in a trial, but needs macOS 27 and a library of our own.
 - **Video is decoded and encoded by the Mac's video chip**, and by the processor when the first picture differs
   or the chip fails.
 - **Models that come encrypted run on the processor.** Core ML needs the model as a file, and writing it
   unencrypted to the disk is not something to do by default.
 - **The signature is "ad hoc"**, without an Apple account. macOS makes each person allow the app once in System
   Settings. The app reports a newer version and does not install it.
+
+## 2026-12-28: The fast ball search is the default where it can be used
+
+**Decided.** `ball_detect` searches the fast way (a small model points at the tiles the ball model then reads)
+unless `fast_search = false`. It is off by itself, and the ball model searches the whole field, when:
+
+- this copy of Soccer-Cam comes without the small model, or its files are damaged;
+- the ball model is not the public one, a near model is set, or no person model is there;
+- `detect_frame_interval` is set to something else than 4: the fast way always looks at every 8th frame;
+- the recording does not say its frame rate, or is under 7680 pixels wide. The fast way was measured on the
+  7680-pixel panorama only;
+- its two readings of the recording give different frames.
+
+An error of the graphics card is not a reason to search the whole field: that takes several times as long and would
+fail the same way.
+
+**Why.** On the laptop it was timed on, a 90-minute game takes 7.63 hours from loading the models to the chosen
+path; the whole-field search takes several times that. On one game the small model had not seen, the ball
+was inside the film's picture at 165 of 176 checked moments, against 167 with the path of the slower search it is
+compared with. The position itself was right at 122 of the 176, against 137.
+
+**What it does not do well.** It loses the ball for long stretches at some restarts and in open play on the far
+side, and on the far side its position is right about half the time (51 of 98 on that game).
+
+**Kept with it.** The clip framer doubts far balls only beside the field; its two further checks (confirming finds,
+holding the camera at exits) stay off, as in the measured runs. A setting, not the saved results, holds the choice:
+results of an earlier whole-field search are still used again.
+
+**Not covered.** With a stabilisation setting that shares its motion with the ball search, the motion is measured in a
+decode of its own. A selector of one's own, or the clip framer turned off, was not measured with the fast way; there
+`fast_search = false` is the right setting.
+
+**Still refused, in both ways.** A recording with a rotation tag, and one in which no field outline is found, stop at
+the field step. The full-field video is uploaded all the same.
+
+## 2026-12-28: The small model of the fast ball search is released openly (Mark)
+
+Mark chose to release this model openly, under GPL-3.0, with Soccer-Cam 1.0.0. It is in
+`video_grouper/models/fast_search/`.
+
+## 2026-12-28: Equal cells of the fixed-response search are taken in a fixed order
+
+The search for things that never move (`fixed_responses.py`) went through equally full cells in an order the sort did
+not promise, so two PCs could give a different result for one recording. The sort is now stable. This is for
+everyone, with or without the fast search: where cells are equally full, the finds that are set aside can differ from
+those of earlier releases.
 
 ## 2026-12-26: A ball far from the players can be doubted only beside the field
 

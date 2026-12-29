@@ -178,6 +178,10 @@ jobs:
           if (-not $finished) { throw "the tracking check did not finish in 20 minutes" }
           throw "the built service could not track the test clip (exit code $code)"
         }
+        $fast = (Get-Content $file -Raw | ConvertFrom-Json).fast_search
+        if ("$env:GITHUB_REF" -like "refs/tags/v*" -and -not $fast) {
+          throw "a release must come with the small model of the fast ball search"
+        }
 
     - name: Check the native model loader is in the bundle
       shell: pwsh

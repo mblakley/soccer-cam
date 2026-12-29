@@ -14,19 +14,18 @@ app=$dist/Soccer-Cam.app
 
 uv run --no-sync python build_native_loader.py build_ext --inplace
 uv run --no-sync python -c "from video_grouper.ball_tracking import secure_loader as s; assert s._NATIVE_AVAILABLE, 'secure_loader did not load the compiled module'"
-# Git LFS leaves a small text file where the model should be.
-if [ "$(stat -f %z video_grouper/models/person.onnx)" -lt 1000000 ]; then
-    echo "video_grouper/models/person.onnx is not the model: run git lfs pull" >&2
-    exit 1
-fi
-
-# The fast ball search's small model gets a second copy that the Neural Engine can run.
 fast_search=video_grouper/models/fast_search
-rm -f "$fast_search/hare-neural-engine.onnx"
-if [ -f "$fast_search/hare.onnx" ]; then
-    uv run --no-project --python 3.13 --with onnx==1.24.0 --with onnxconverter-common==1.16.0 \
-        python scripts/make_neural_engine_copy.py "$fast_search"
-fi
+# Git LFS leaves a small text file where a model should be.
+for model in video_grouper/models/person.onnx "$fast_search/hare.onnx"; do
+    if [ "$(stat -f %z "$model")" -lt 1000000 ]; then
+        echo "$model is not the model: run git lfs pull" >&2
+        exit 1
+    fi
+done
+
+# The Neural Engine needs a copy of its own of the fast ball search's small model.
+uv run --no-project --python 3.13 --with onnx==1.24.0 --with onnxconverter-common==1.16.0 \
+    python scripts/make_neural_engine_copy.py "$fast_search"
 
 uv run --no-sync pyinstaller --noconfirm --distpath "$dist" --workpath video_grouper/build \
     video_grouper/installer/SoccerCam.spec

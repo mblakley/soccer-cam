@@ -19,6 +19,13 @@ reproduced alongside the component and listed here.
   [`video_grouper/models/README.md`](./video_grouper/models/README.md). These
   weights must remain on the soccer-cam (open-source) side only.
 
+### The small model of the fast ball search — `video_grouper/models/fast_search/`
+
+- **Component:** a small network trained from scratch by the soccer-cam project
+  and exported to ONNX (`hare.onnx`), with the numbers its finds are scored
+  again with (`scorer.json`). No third-party weights are in it.
+- **License:** **GPL-3.0**, the same as this repository.
+
 ### The public field model — release `field-outline-v3.0.0`
 
 - **Component:** the soccer-cam field-outline network (code in

@@ -6,12 +6,15 @@ stand at the looks that follow; one outside the outline must also have moved. A 
 list and the track is chosen again, so the last place is kept until something is confirmed.
 """
 
+import logging
 from collections.abc import Callable
 
 import cv2
 import numpy as np
 
 from video_grouper.inference.world_geometry import build_field_geometry
+
+logger = logging.getLogger(__name__)
 
 WEAK = 0.3  # a find the track comes to afresh with less than this is in doubt
 CLEAR = 0.5  # outside the outline, a find under this is in doubt wherever it stands
@@ -101,7 +104,8 @@ def unconfirmed(times, rows, choice, links, hare, outside) -> list[tuple[int, in
 def confirmed(
     choose: Callable[[list], tuple], times, rows, hare, polygon, size: tuple[int, int]
 ):
-    """``choose(rows)``, the clip framer's choice, again and again without the finds ``unconfirmed`` names."""
+    """``choose(rows)``, the clip framer's choice, again and again without the finds ``unconfirmed`` names. A track
+    that still has some after ``ROUNDS`` is given without them: a game never fails for it."""
     choice, links = choose(rows)
     if not any(map(len, rows)):
         return choice, links
@@ -119,6 +123,17 @@ def confirmed(
         choice = np.array(
             [i[c] if c >= 0 else -1 for c, i in zip(short, rest, strict=True)]
         )
-    if unconfirmed(times, rows, choice, links, hare, outside):
-        raise ValueError("clip framer: unconfirmed finds remain after every round")
+    choice, links = np.array(choice), np.array(links)
+    left = 0
+    while bad := unconfirmed(times, rows, choice, links, hare, outside):
+        looks = [k for k, _ in bad]
+        choice[looks], links[looks] = -1, False
+        # the track comes to what follows afresh, not from before the refused find
+        for k in looks:
+            links[k + 1 + np.flatnonzero(choice[k + 1 :] >= 0)[:1]] = False
+        left += len(looks)
+    if left:
+        logger.warning(
+            "clip framer: %d unconfirmed finds left out after %d rounds", left, ROUNDS
+        )
     return choice, links

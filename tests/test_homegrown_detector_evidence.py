@@ -160,6 +160,7 @@ def test_default_candidate_cache_binding_survives_optional_evidence():
             "person_model_path",
             "person_tiles",
             "near_model_path",
+            "fast_search",
             "hare_model_path",
             "hare_way",
             "hare_read_ahead",

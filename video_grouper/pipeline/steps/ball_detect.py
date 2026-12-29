@@ -22,6 +22,12 @@ For box-query models, ``person_model_path`` defaults to the bundled person
 detector (``video_grouper/models/person.onnx``) when unset; set
 ``person_model_path = ""`` to disable person observations.
 
+With the public ball model, a recording is searched the fast way
+(``fast_search``, :mod:`video_grouper.inference.hare_pointer`): a small model that
+comes with Soccer-Cam searches the whole field, and the ball model reads only
+where that points. Where it cannot be used (:func:`_whole_field_reason`), or its
+two readings of the recording differ, the ball model searches the whole field.
+
 The artifact records where the model came from (``model``), so ``ball_select``
 can find the selector that ships inside the same model version.
 """
@@ -33,6 +39,7 @@ import contextlib
 import functools
 import json
 import logging
+import os
 import threading
 import time
 from collections.abc import Callable
@@ -70,7 +77,13 @@ from video_grouper.inference.detr_detector import (
     is_box_query_model,
 )
 from video_grouper.inference.hare_mac import CUT_THREADS, open_on_mac
-from video_grouper.inference.hare_search import BATCH, HareSearch, read_manifest
+from video_grouper.inference.hare_search import (
+    BATCH,
+    MODEL_FILES,
+    HareSearch,
+    bundled_model,
+    read_manifest,
+)
 from video_grouper.inference.hybrid_ball_routing import route_hybrid_rows
 from video_grouper.inference.model_runtime import (
     device_identity,
@@ -116,6 +129,13 @@ PUBLIC_MODEL_SHA256 = "0207b0c170c69efb44c5a5179f52cf92db1bb3f7cc86777b816c4f0da
 
 # Frames the Hare way's decode thread may hold ahead of its models.
 HARE_QUEUE_FRAMES = 16
+# The fast way is chosen by itself only for the wide panorama it was measured on.
+FAST_SEARCH_MIN_WIDTH = 7680
+# The first reading's result, beside the detections until they are written.
+FIRST_READING_FILE = ".fast-search-first-reading.npz"
+# Beside a recording whose two readings differed: the file it was, so that a run
+# stopped during the whole-field search does not try the fast way again.
+READINGS_DIFFER_FILE = ".fast-search-readings-differ.json"
 
 
 class BallDetectStepConfig(BaseModel):
@@ -130,11 +150,15 @@ class BallDetectStepConfig(BaseModel):
     # None uses the bundled person model for box-query detectors; "" disables it.
     person_model_path: str | None = None
     near_model_path: str | None = None
-    # Off unless set: a folder holding the Hare model (hare.onnx, manifest.json,
-    # scorer.json). The ball model then reads only the tiles the Hare points at,
-    # at every 8th frame, and the recording is read twice. ball_select's clip
-    # framer then chooses the path, doubting far balls only beside the field
-    # unless select_framer_doubt_far_balls says otherwise.
+    # Search the fast way where it can be used, with the small model that comes
+    # with Soccer-Cam. False always searches the whole field with the ball model,
+    # which takes several times as long.
+    fast_search: bool = True
+    # Another small model (a folder with hare.onnx, manifest.json, scorer.json);
+    # it is then used for every recording. The ball model reads only the tiles
+    # the small model points at, at every 8th frame, and the recording is read
+    # twice. ball_select's clip framer then chooses the path, doubting far balls
+    # only beside the field unless select_framer_doubt_far_balls says otherwise.
     hare_model_path: str | None = None
     hare_way: Literal["b-hare2s-prev", "b-hare1s-prev-fill"] = "b-hare2s-prev"
     # Only for the Hare way: decode on a thread of its own, a few frames ahead
@@ -233,6 +257,7 @@ _RUN_ONLY_SETTINGS = frozenset(
         "device",
         "cuda_graph",
         "resume_box_query",
+        "fast_search",  # which way ran shows in hare_model_path
         "hare_read_ahead",
     }
 )
@@ -252,6 +277,8 @@ def _detector_sha256(cfg: BallDetectStepConfig) -> str:
             "hare_skip_far_crops",
         ):
             del settings[option]
+    elif _uses_bundled_model(cfg):
+        settings["hare_model_path"] = "bundled"  # wherever Soccer-Cam is installed
     if cfg.observation_profile == "production":
         del settings["observation_profile"]
     if cfg.detect_frame_phase == 0:
@@ -283,11 +310,70 @@ def _model_identity(info: Any) -> dict | None:
     return identity
 
 
+def _uses_bundled_model(cfg: BallDetectStepConfig) -> bool:
+    folder = bundled_model()
+    return folder is not None and cfg.hare_model_path == str(folder)
+
+
+def _video_facts(path: str) -> tuple[int, int, float | None, int]:
+    """Width, height, frame rate (None if the file does not say) and about how many frames."""
+    from video_grouper.pipeline.steps.render_video import open_render_source
+
+    with open_render_source(path, False) as probe:
+        stream = probe.streams.video[0]
+        fps = float(stream.average_rate) if stream.average_rate else None
+        frames = stream.frames or int(float(probe.duration or 0) / 1e6 * (fps or 0))
+        return stream.codec_context.width, stream.codec_context.height, fps, frames
+
+
+def _whole_field_reason(
+    cfg: BallDetectStepConfig, session: Any, model_info: dict, video: Path
+) -> str | None:
+    """Why this recording cannot be searched the fast way by itself, or None."""
+    if not cfg.fast_search:
+        return "fast_search is off"
+    if model_info.get("sha256") != PUBLIC_MODEL_SHA256:
+        return "it was measured with the public ball model only"
+    if not _is_box_query_session(session):
+        return "the ball model is of another kind"
+    if (
+        cfg.near_model_path
+        or cfg.observation_profile != "production"
+        or cfg.detect_frame_phase
+    ):
+        return "the settings ask for the whole-field search"
+    default = BallDetectStepConfig.model_fields["detect_frame_interval"].default
+    if cfg.detect_frame_interval != default:
+        return f"detect_frame_interval is set to {cfg.detect_frame_interval}"
+    if "person" not in _evidence_models(cfg, default_person=True):
+        return "there is no person model"
+    folder = bundled_model()
+    if folder is None:
+        return "this copy of Soccer-Cam comes without the small model"
+    try:
+        read_manifest(folder)
+        json.loads((folder / "scorer.json").read_bytes())
+    except (OSError, KeyError, ValueError) as exc:
+        return f"the small model cannot be used ({exc})"
+    try:
+        width, _, fps, _ = _video_facts(str(video))
+    except Exception as exc:  # noqa: BLE001 - the whole-field search reports what is wrong with it
+        return f"the recording's header cannot be read ({exc})"
+    if fps is None:
+        return "the recording does not say its frame rate"
+    if width < FAST_SEARCH_MIN_WIDTH:
+        return f"the recording is {width} pixels wide, under {FAST_SEARCH_MIN_WIDTH}"
+    with contextlib.suppress(OSError, ValueError):
+        differed = json.loads(video.with_name(READINGS_DIFFER_FILE).read_bytes())
+        if differed == list(_file_stamp(os.stat(video))):
+            return "its two readings differed before"
+    return None
+
+
 def _hare_digests(folder: Path) -> dict[str, str]:
     """The files of the Hare model folder: candidates are reused only from the same ones."""
     return {
-        name: sha256((folder / name).read_bytes()).hexdigest()
-        for name in ("hare.onnx", "manifest.json", "scorer.json")
+        name: sha256((folder / name).read_bytes()).hexdigest() for name in MODEL_FILES
     }
 
 
@@ -729,8 +815,6 @@ def _run_hare_pointer(
     """:mod:`video_grouper.inference.hare_pointer` over one video, as a candidates/2 artifact."""
     import av
 
-    from video_grouper.pipeline.steps.render_video import open_render_source
-
     if not is_box_query_model(session):
         raise ValueError("detect: the Hare pointer needs a box-query ball model")
     if cfg.near_model_path:
@@ -750,16 +834,26 @@ def _run_hare_pointer(
         hare_session = open_model(folder / "hare.onnx", hare_gpu)
     person_session = open_model(person_path, use_gpu)
 
-    with open_render_source(video_path, False) as probe:
-        stream = probe.streams.video[0]
-        width, height = stream.codec_context.width, stream.codec_context.height
-        rate = stream.average_rate
-        if not rate:
-            raise ValueError("detect: the video does not say its frame rate")
-        fps = float(rate)
-        expected = stream.frames or int(float(probe.duration or 0) / 1e6 * fps)
+    width, height, fps, expected = _video_facts(video_path)
+    if fps is None:
+        raise ValueError("detect: the video does not say its frame rate")
 
     began = time.monotonic()
+    with open(video_path, "rb") as video:  # the file's bytes: no third decode
+        stamp = _file_stamp(os.fstat(video.fileno()))
+        video_sha256 = file_digest(video, "sha256").hexdigest()
+    hashed = time.monotonic()
+    binding = {
+        "video_sha256": video_sha256,
+        "polygon_sha256": polygon_sha256(polygon),
+        "detector_sha256": _detector_sha256(cfg),
+    }
+    first = hare_pointer.FirstReading(
+        Path(output_json_path).with_name(FIRST_READING_FILE),
+        json.dumps(
+            [binding, hare_sha256, _file_sha256(person_path), cfg.reprocess_key]
+        ),
+    )
     readings: list[int] = []  # frames of each finished reading
 
     # The same decoder as the whole-field detector: the graphics chip when it
@@ -802,13 +896,14 @@ def _run_hare_pointer(
 
     def frames(wanted):
         count = 0
+        before = expected if readings or first.kept else 0
         with contextlib.closing(pictures(wanted)) as reading:
             for bgr in reading:
                 if bgr is not None:
                     yield count, bgr
                 count += 1
                 if on_position is not None and count % 200 == 0:
-                    done = len(readings) * expected + count
+                    done = before + count
                     on_position(done, max(2 * expected, done), 0)
         readings.append(count)
         return count
@@ -857,7 +952,11 @@ def _run_hare_pointer(
             fps,
             cfg.hare_way,
             measure_once,
+            first,
         )
+    except hare_pointer.ReadingsDiffer:
+        first.discard()
+        raise
     finally:
         search.close()
         detector.close()
@@ -866,12 +965,13 @@ def _run_hare_pointer(
         "detect: %s looked at %.2f tiles a look", cfg.hare_way, found["tiles_a_look"]
     )
     searched = time.monotonic()
-    with open(video_path, "rb") as video:  # the file's bytes: no third decode
-        video_sha256 = file_digest(video, "sha256").hexdigest()
+    if _file_stamp(os.stat(video_path)) != stamp:
+        first.discard()
+        raise RuntimeError("detect: source changed during ball detection")
     seconds = {
-        "first_reading": round(found["scored_s"] - began, 1),
+        "first_reading": round(found["scored_s"] - hashed, 1),
         "second_reading": round(searched - found["scored_s"], 1),
-        "hashing": round(time.monotonic() - searched, 1),
+        "hashing": round(hashed - began, 1),
     }
     artifact = {
         "schema": "candidates/2",
@@ -912,16 +1012,17 @@ def _run_hare_pointer(
         sum(seconds.values()) / len(found["frames"]), 3
     )
     logger.info("detect: %s took %s s", cfg.hare_way, seconds)
-    artifact["input_binding"] = {
-        "video_sha256": video_sha256,
-        "polygon_sha256": polygon_sha256(polygon),
-        "detector_sha256": _detector_sha256(cfg),
-    }
+    artifact["input_binding"] = binding
     if model_info:
         artifact["model"] = model_info
     with open(output_json_path, "w", encoding="utf-8") as f:
         json.dump(artifact, f)
+    first.discard()
     return len(found["frames"])
+
+
+def _file_stamp(info: os.stat_result) -> tuple[int, int, int]:
+    return info.st_ino, info.st_size, info.st_mtime_ns
 
 
 def _log_status(status: dict) -> None:
@@ -980,6 +1081,19 @@ class BallDetectStep(PipelineStep[BallDetectStepConfig]):
             # is known only once it is opened, and only candidates from that same
             # version may be reused.
             session, model_info = await self._open_model(ctx, opts)
+            whole_field = cfg
+            if not cfg.hare_model_path:
+                reason = await asyncio.to_thread(
+                    _whole_field_reason, cfg, session, model_info, in_path
+                )
+                if reason is None:
+                    cfg = cfg.model_copy(
+                        update={"hare_model_path": str(bundled_model())}
+                    )
+                logger.info(
+                    "detect: searching the %s",
+                    f"whole field: {reason}" if reason else "fast way",
+                )
             if evidence_models := _evidence_models(
                 cfg, default_person=_is_box_query_session(session)
             ):
@@ -992,13 +1106,17 @@ class BallDetectStep(PipelineStep[BallDetectStepConfig]):
                 )
             if cfg.reuse_raw_detections:
                 detections = in_path.with_name("detections.json")
+                # a whole-field result, from before the fast way or in its place,
+                # serves as well
+                ways = [(cfg, model_info)]
+                if whole_field is not cfg:
+                    plain = {k: v for k, v in model_info.items() if k != "hare_sha256"}
+                    ways.append((whole_field, plain))
                 if await asyncio.to_thread(
-                    _matches_cached_input,
-                    detections,
-                    in_path,
-                    polygon,
-                    cfg,
-                    model_info,
+                    lambda: any(
+                        _matches_cached_input(detections, in_path, polygon, way, info)
+                        for way, info in ways
+                    )
                 ):
                     manifest.put("detections_path", str(detections))
                     logger.info(
@@ -1010,18 +1128,26 @@ class BallDetectStep(PipelineStep[BallDetectStepConfig]):
                     "settings and model version; redetecting"
                 )
             return await self._detect(
-                manifest, ctx, in_path, polygon, use_gpu, session, model_info
+                manifest, ctx, in_path, polygon, use_gpu, session, model_info, cfg
             )
+        except hare_pointer.ReadingsDiffer as exc:
+            if self.config.hare_model_path:
+                raise
+            logger.warning("detect: searching the whole field instead: %s", exc)
+            with contextlib.suppress(OSError):
+                in_path.with_name(READINGS_DIFFER_FILE).write_text(
+                    json.dumps(_file_stamp(os.stat(in_path))), encoding="utf-8"
+                )
+            fallback = {"fast_search": False, "reuse_raw_detections": False}
         except BoxQueryReplayInvalidated as exc:
             logger.info(
                 "detect: restarting the full pass without checkpoint replay: %s", exc
             )
+            fallback = {"resume_box_query": False, "reuse_raw_detections": False}
         finally:
             discard_placement(opts)
         del session
-        fresh = cfg.model_copy(
-            update={"resume_box_query": False, "reuse_raw_detections": False}
-        )
+        fresh = self.config.model_copy(update=fallback)
         return await BallDetectStep(fresh).run(manifest, ctx)
 
     async def _detect(
@@ -1033,8 +1159,8 @@ class BallDetectStep(PipelineStep[BallDetectStepConfig]):
         use_gpu: bool,
         session: Any,
         model_info: dict,
+        cfg: BallDetectStepConfig,
     ) -> bool:
-        cfg = self.config
         detections_path = in_path.with_name("detections.json")
         motion_path = (
             ctx.group_dir / "render-motion-detection.json"

@@ -10,8 +10,12 @@ import pytest
 
 from video_grouper.inference import exit_hold, hare_confirm, hare_pointer, hare_search
 from video_grouper.inference.hare_scorer import edge_px, rescore
+from video_grouper.pipeline.base import StepContext
+from video_grouper.pipeline.manifest import PipelineManifest
 from video_grouper.pipeline.steps import ball_detect
+from video_grouper.pipeline.steps.ball_select import BallSelectStepConfig
 from video_grouper.pipeline.steps.clip_framer import empty_places
+from video_grouper.utils.config import load_config
 
 REAL_AV_OPEN = av.open  # before conftest mocks it
 
@@ -267,7 +271,15 @@ def test_reading_ahead_gives_the_same_frames(tmp_path, monkeypatch):
         )
         with pytest.raises(RuntimeError, match="read"):
             ball_detect._run_hare_pointer(
-                str(path), "", None, SQUARE, cfg, None, False, None, None
+                str(path),
+                str(tmp_path / "out.json"),
+                None,
+                SQUARE,
+                cfg,
+                None,
+                False,
+                None,
+                None,
             )
         got[ahead] = read.pop("frames")
     plain, count = got[False]
@@ -367,7 +379,15 @@ def test_a_chip_failure_in_the_second_reading_reads_the_same_pictures(
     )
     with pytest.raises(RuntimeError, match="read"):
         ball_detect._run_hare_pointer(
-            str(path), "", None, SQUARE, cfg, None, False, None, None
+            str(path),
+            str(tmp_path / "out.json"),
+            None,
+            SQUARE,
+            cfg,
+            None,
+            False,
+            None,
+            None,
         )
     (first, count), (second, again) = readings
     assert len(openings) == 2 and count == again == 30
@@ -481,7 +501,15 @@ def test_players_are_searched_for_as_person_tiles_says(tmp_path, monkeypatch, ti
     )
     with pytest.raises(RuntimeError, match="asked"):
         ball_detect._run_hare_pointer(
-            str(path), "", None, SQUARE, cfg, None, False, None, None
+            str(path),
+            str(tmp_path / "out.json"),
+            None,
+            SQUARE,
+            cfg,
+            None,
+            False,
+            None,
+            None,
         )
     assert used == ["tiled" if tiled else "whole"]
 
@@ -625,7 +653,7 @@ def test_profiling_ends_and_the_placement_is_reported(tmp_path, monkeypatch, fai
         def close(self):
             pass
 
-    def run(frames, search, persons, detector, weights, fps, way, ran):
+    def run(frames, search, persons, detector, weights, fps, way, ran, first):
         ran()
         ran()
         assert measured == ["session"]  # once, during the run
@@ -669,3 +697,208 @@ def test_profiling_ends_and_the_placement_is_reported(tmp_path, monkeypatch, fai
         ball_detect._run_hare_pointer(*args, False, None, None)
         assert asked == [{"nodes": 1}, {"nodes": 1}]
     assert len(measured) == 2  # and again at the end, which ends what was not read
+
+
+def test_a_stopped_run_does_not_repeat_the_first_reading(tmp_path):
+    def store(key="k"):
+        return hare_pointer.FirstReading(tmp_path / "first.npz", key)
+
+    def go(frames, search, first):
+        return hare_pointer.run(
+            frames,
+            search,
+            lambda bgr: [(1.5, 2, 3, 4)],
+            _Detector(),
+            WEIGHTS,
+            20.0,
+            "b-hare1s-prev-fill",
+            first=first,
+        )
+
+    class Stops(_Detector):
+        def detect_tiles(self, bgr, origins):
+            raise RuntimeError("stopped")
+
+    with pytest.raises(RuntimeError, match="stopped"):
+        hare_pointer.run(
+            _video(40),
+            _Search(),
+            lambda bgr: [(1.5, 2, 3, 4)],
+            Stops(),
+            WEIGHTS,
+            20.0,
+            "b-hare1s-prev-fill",
+            first=store(),
+        )
+    whole, resumed = _Search(), _Search()
+    expected = go(_video(40), whole, None)
+    kept = store()
+    found = go(_video(40), resumed, kept)
+    assert whole.seen and resumed.seen == [] and kept.kept
+    assert {k: v for k, v in found.items() if k != "scored_s"} == {
+        k: v for k, v in expected.items() if k != "scored_s"
+    }
+    # what was found in another recording, or with other settings, is not used
+    other = _Search()
+    go(_video(40), other, store("another"))
+    assert other.seen == whole.seen
+    # the file now belongs to the last key; a damaged one is not used either
+    whole_file = (tmp_path / "first.npz").read_bytes()
+    for at in range(0, len(whole_file), 40):  # bad bytes anywhere never fail a run
+        bad = bytearray(whole_file)
+        bad[at : at + 8] = b"\xff" * 8
+        (tmp_path / "first.npz").write_bytes(bad)
+        store("another").load()
+    (tmp_path / "first.npz").write_bytes(b"PK damaged")
+    assert store("another").load() is None
+    # a kept first reading of another length than the second is refused
+    go(_video(40), _Search(), store())
+    with pytest.raises(hare_pointer.ReadingsDiffer):
+        go(_video(33), _Search(), store())
+
+
+def test_finds_still_unconfirmed_after_every_round_are_left_out(monkeypatch):
+    monkeypatch.setattr(hare_confirm, "ROUNDS", 1)
+    times = np.arange(6) * 0.4
+    weak = np.array([[500.0, 500.0, 0.2], [900.0, 500.0, 0.2], [1300.0, 500.0, 0.2]])
+    choice, links = hare_confirm.confirmed(
+        _choose_the_first, times, [weak] * 6, [[]] * 6, SQUARE, (2000, 1000)
+    )
+    assert list(choice) == [-1] * 6 and not links.any()
+
+
+def _bundle(folder, monkeypatch):
+    """The small model as Soccer-Cam would come with it."""
+    folder.mkdir()
+    (folder / "hare.onnx").write_bytes(b"model")
+    spec = {"offsets": [-2, 0, 2], "crop": 256, "diff": True}
+    (folder / "manifest.json").write_text(
+        json.dumps({"input": spec, "onnx_sha256": sha256(b"model").hexdigest()})
+    )
+    (folder / "scorer.json").write_text(json.dumps(WEIGHTS))
+    monkeypatch.setattr(ball_detect, "bundled_model", lambda: folder)
+    monkeypatch.setattr(ball_detect, "_is_box_query_session", lambda session: True)
+    monkeypatch.setattr(
+        ball_detect, "_video_facts", lambda path: (7680, 2160, 20.0, 100)
+    )
+    return folder
+
+
+PUBLIC = {"source": "public", "sha256": ball_detect.PUBLIC_MODEL_SHA256}
+
+
+def test_the_fast_way_is_chosen_for_a_panorama_with_the_public_model(
+    tmp_path, monkeypatch
+):
+    folder = _bundle(tmp_path / "fast", monkeypatch)
+    person = tmp_path / "person.onnx"
+    person.write_bytes(b"p")
+
+    def reason(info=PUBLIC, **settings):
+        cfg = ball_detect.BallDetectStepConfig(
+            **{"person_model_path": str(person)} | settings
+        )
+        return ball_detect._whole_field_reason(cfg, None, info, tmp_path / "v.mp4")
+
+    assert reason() is None
+    assert "fast_search is off" in reason(fast_search=False)
+    assert "public ball model" in reason({"source": "path", "sha256": "a" * 64})
+    assert "settings" in reason(near_model_path="near.onnx")
+    assert "person model" in reason(person_model_path="")
+    assert "set to 2" in reason(detect_frame_interval=2)
+    monkeypatch.setattr(ball_detect, "_video_facts", lambda p: (3840, 1080, 20.0, 100))
+    assert "3840 pixels wide" in reason()
+    monkeypatch.setattr(ball_detect, "_video_facts", lambda p: (7680, 2160, None, 100))
+    assert "frame rate" in reason()
+    (folder / "hare.onnx").write_bytes(b"damaged")
+    assert "cannot be used" in reason()
+    monkeypatch.setattr(ball_detect, "bundled_model", lambda: None)
+    assert "without the small model" in reason()
+
+
+def test_an_install_folder_does_not_change_the_cache_binding(tmp_path, monkeypatch):
+    def binding(folder, **settings):
+        return ball_detect._detector_sha256(
+            ball_detect.BallDetectStepConfig(hare_model_path=str(folder), **settings)
+        )
+
+    one = _bundle(tmp_path / "one", monkeypatch)
+    first = binding(one)
+    two = _bundle(tmp_path / "two", monkeypatch)
+    assert binding(two) == first
+    assert binding(one) != first  # now somebody's own model
+    # results from before the fast way keep their binding
+    default = ball_detect.BallDetectStepConfig()
+    off = ball_detect.BallDetectStepConfig(fast_search=False)
+    assert ball_detect._detector_sha256(default) == ball_detect._detector_sha256(off)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("differ", [False, True])
+async def test_the_step_searches_the_whole_field_when_the_readings_differ(
+    tmp_path, monkeypatch, differ
+):
+    folder = _bundle(tmp_path / "fast", monkeypatch)
+    video, field = tmp_path / "v.mp4", tmp_path / "field.json"
+    video.write_bytes(b"video")
+    field.write_text(json.dumps({"polygon": SQUARE.tolist()}))
+    ran = []
+
+    async def open_public(self, ctx, opts=None):
+        return object(), dict(PUBLIC)
+
+    def detect(source, out, session, polygon, cfg, info, *args, **kwargs):
+        ran.append(cfg.hare_model_path)
+        if cfg.hare_model_path and differ:
+            raise hare_pointer.ReadingsDiffer("40 and 33 frames")
+        assert ("hare_sha256" in info) == bool(cfg.hare_model_path)
+        return 1
+
+    monkeypatch.setattr(ball_detect.BallDetectStep, "_open_model", open_public)
+    monkeypatch.setattr(ball_detect, "_run_detection_with_session", detect)
+    manifest = PipelineManifest.load_or_init(
+        tmp_path, str(video), str(tmp_path / "out.mp4")
+    )
+    manifest.put("input_path", str(video))
+    manifest.put("field_polygon_path", str(field))
+    ctx = StepContext(group_dir=tmp_path, team_name=None, storage_path=tmp_path)
+    cfg = ball_detect.BallDetectStepConfig(device="cpu")
+    assert await ball_detect.BallDetectStep(cfg).run(manifest, ctx)
+    assert ran == ([str(folder), None] if differ else [str(folder)])
+    # started again on the same file: the readings are not tried a second time
+    assert await ball_detect.BallDetectStep(cfg).run(manifest, ctx)
+    assert ran[-1] == (None if differ else str(folder))
+    assert len(ran) == (3 if differ else 2)
+
+
+def test_a_config_saved_by_an_earlier_release_searches_the_fast_way(tmp_path):
+    path = tmp_path / "config.ini"
+    path.write_text(  # the ball step exactly as 0.7.2 wrote it
+        f"[SCHEMA]\nversion = 6\n[STORAGE]\npath = {tmp_path}\n"
+        "[PIPELINE]\nenabled = True\nsteps = ball_detect\n"
+        "[PIPELINE.ball_detect]\ntype = ball_detect\ndevice = cuda:0\n"
+        "detect_confidence = 0.1\ndetect_frame_interval = 4\n",
+        encoding="utf-8",
+    )
+    saved = load_config(path).pipeline.step_specs["ball_detect"].config
+    cfg = ball_detect.BallDetectStepConfig(**saved)
+    # what the counted and timed runs used
+    assert cfg.fast_search and cfg.person_tiles and cfg.hare_read_ahead
+    assert cfg.hare_way == "b-hare2s-prev" and not cfg.hare_skip_far_crops
+    select = BallSelectStepConfig()
+    assert not select.select_framer_confirm_finds
+    assert not select.select_framer_hold_exits
+
+
+def test_the_small_model_comes_with_soccer_cam_and_names_no_game():
+    folder = hare_search.bundled_model()
+    assert folder is not None
+    manifest = json.loads((folder / "manifest.json").read_bytes())
+    scorer = json.loads((folder / "scorer.json").read_bytes())
+    assert manifest["onnx_sha256"].startswith("a8dda930")
+    if (folder / "hare.onnx").stat().st_size > 1000:  # not a Git LFS pointer
+        hare_search.read_manifest(folder)
+    # only what the program reads: the training record names games
+    assert manifest.keys() == {"input", "onnx_sha256"}
+    assert scorer.keys() == {"constants", "features", "forms"}
+    assert scorer["forms"].keys() == {"whole game"}
