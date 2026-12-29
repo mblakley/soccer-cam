@@ -1,0 +1,66 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Soccer-Cam Live</string>
+    <string name="camera">Camera address, for example 192.168.8.100</string>
+    <string name="user">Camera user name</string>
+    <string name="password">Camera password</string>
+    <string name="destination">YouTube stream key, or a full stream address</string>
+    <string name="stop_test">Stop the test</string>
+    <string name="cut">Send a close-up of the full picture</string>
+    <string name="split">Camera over Wi-Fi, stream over mobile data</string>
+    <string name="follow">Follow the play by itself (viewers see it 5 seconds later)</string>
+    <string name="show_field">Show the field</string>
+    <string name="point_the_camera">Set up the camera, fill in its address and password, then tap Show the field.</string>
+    <string name="fetching">Getting a picture from the camera</string>
+    <string name="no_picture">No picture from the camera: %1$s</string>
+    <string name="tap_next">Tap %1$d of 6: %2$s</string>
+    <string-array name="field_points">
+        <item>nearest touchline, left corner</item>
+        <item>nearest touchline, middle</item>
+        <item>nearest touchline, right corner</item>
+        <item>far touchline, right corner</item>
+        <item>far touchline, middle</item>
+        <item>far touchline, left corner</item>
+    </string-array>
+    <string name="field_ready">The field is marked. Drag a point to correct it. If the camera moves, mark it again.</string>
+    <string name="field_wrong">These points can\'t be a field. Drag them, or tap Show the field to start over.</string>
+    <string name="points_first">Mark the field first, or untick Follow the play.</string>
+    <string name="no_small">To follow the play, fill in the camera\'s number address, for example 192.168.8.100.</string>
+    <string name="field_picture">Picture of the field. Tap its six points.</string>
+    <string name="pan">Look left or right</string>
+    <string name="zoom">Zoom in</string>
+    <string name="seam">Line up the camera\'s two pictures</string>
+    <string name="seam_missing">Fill in the camera\'s number address and password first.</string>
+    <string name="seam_how">Do this at every field, once the camera is set up and before kick-off. If it isn\'t right, drag the picture with one finger: that moves the right half. Two fingers zoom.</string>
+    <string name="seam_picture">The strip where the two pictures meet. One finger moves the right half, two fingers zoom.</string>
+    <string name="seam_connecting">Connecting to the camera</string>
+    <string name="seam_changing">Changing the camera</string>
+    <string name="seam_now">On the camera now: up/down %1$d, sideways %2$d, distance %3$.0f</string>
+    <string name="seam_lost">No connection, trying again. The camera keeps what it has. (%1$s)</string>
+    <string name="seam_no_picture">The camera\'s picture can\'t be read</string>
+    <string name="seam_again">Try again</string>
+    <string name="seam_up">Right half up</string>
+    <string name="seam_down">Right half down</string>
+    <string name="seam_less">Halves apart</string>
+    <string name="seam_more">Halves together</string>
+    <string name="seam_before">Back to before</string>
+    <string name="seam_factory">Factory</string>
+    <string name="seam_auto">Line up by itself</string>
+    <string name="seam_ask">The picture will jump for about 10 seconds, in the recording too. Has the game not started yet?</string>
+    <string name="seam_go">Not started: line up</string>
+    <string name="seam_not_now">Cancel</string>
+    <string name="seam_working">Lining up. Leave the camera where it is.</string>
+    <string name="seam_done">Done. Do lines and people look whole in the middle? If not, drag the right half.</string>
+    <string name="seam_fits">It already fits, nothing was changed. Do you agree? If not, drag the right half.</string>
+    <string name="seam_unsure">Couldn\'t tell, so nothing was changed. Try again with people or lines in the middle of the picture, or drag the right half.</string>
+    <string name="seam_good">Looks good</string>
+    <string name="seam_keep">Keep</string>
+    <string name="start">Start streaming</string>
+    <string name="stop">Stop streaming</string>
+    <string name="finishing">Finishing\u2026 (tap to stop at once)</string>
+    <string name="test">Test this phone (100 minutes)</string>
+    <string name="testing">Testing this phone</string>
+    <string name="unreadable">The last test result can\'t be read.</string>
+    <string name="sending">Streaming the camera</string>
+    <string name="missing">Fill in the camera address and the stream key first.</string>
+</resources>

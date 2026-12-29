@@ -1,0 +1,1151 @@
+package org.soccercam.livesender;
+
+import java.io.BufferedReader;
+import java.io.ByteArrayOutputStream;
+import java.io.IOException;
+import java.io.InputStreamReader;
+import java.io.OutputStream;
+import java.net.InetAddress;
+import java.net.InetSocketAddress;
+import java.net.ServerSocket;
+import java.net.Socket;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.Base64;
+import java.util.Collections;
+import java.util.List;
+import java.util.Random;
+import java.util.Set;
+
+/** Checks of the parts that need no phone. Run with test.sh, which also makes the sample videos. */
+final class Checks {
+    private static int passed;
+
+    public static void main(String[] args) throws Exception {
+        Path samples = Path.of(args[0]);
+        size(samples.resolve("7680x2160.h265"), true, 33, 7680, 2160);
+        size(samples.resolve("4096x1152.h265"), true, 33, 4096, 1152);
+        size(samples.resolve("1536x432.h264"), false, 7, 1536, 432);
+        size(samples.resolve("1920x1080.h264"), false, 7, 1920, 1080);
+        startCodes();
+        pictureTimes();
+        inOrder(samples.resolve("1920x1080.h264"));
+        view();
+        score();
+        finder();
+        lookAhead();
+        h265(samples.resolve("4096x1152.h265"));
+        gaps(samples.resolve("4096x1152.h265"));
+        addresses();
+        seam();
+        seamByItself();
+        seamDoubt();
+        rate();
+        routes(samples.resolve("4096x1152.h265"));
+        dead(samples.resolve("4096x1152.h265"));
+        finishing(samples.resolve("4096x1152.h265"));
+        System.out.println(passed + " checks passed");
+    }
+
+    /** Lining up the two pictures, with a made-up camera. */
+    private static void seam() throws Exception {
+        check(Addresses.host("192.168.8.100").equals("192.168.8.100") && Addresses.host("rtsp://10.0.0.5:554/x").equals("10.0.0.5")
+                && Addresses.host("").isEmpty(), "the camera's address");
+        try (FakeReolink c = new FakeReolink(0)) {
+            SeamTry t = new SeamTry(c, FakeReolink.PASSWORD, null);
+            check(t.until(() -> t.pictures > 0) && t.work.now().text().equals("8.0 0 0") && t.kept.isEmpty(), "a picture, nothing changed");
+            check(c.count("SetStitch") == 0, "only looking sends no change");
+            for (int i = 0; i < 9; i++) {
+                t.work.move(0, 0, 1);
+            }
+            check(t.until(() -> t.is("8.0 0 9")) && c.stitch.equals("8.0 0 9") && c.count("SetStitch") <= 2, "nine quick taps are one or two changes");
+            for (int i = 0; i < 40; i++) {
+                t.work.move(0, i % 2 == 0 ? 3 : -2, 0);
+                Thread.sleep(i % 7);
+            }
+            check(t.until(() -> t.is("8.0 20 9")), "no tap is lost while the camera answers: " + t.work.now().text());
+            t.work.move(0, -20, 0);
+            check(t.until(() -> t.is("8.0 0 9")), "and back");
+            check(t.kept.get(0).equals("8.0 0 0"), "the values from before are remembered first");
+            t.work.move(500, 0, -500);
+            check(t.until(() -> t.is("20.0 0 -100")), "never past the camera's limits");
+            c.fault = command -> command.equals("SetStitch") ? "deaf" : "";
+            t.work.move(0, 1, 0);
+            check(t.until(() -> t.is("20.0 1 -100")) && t.work.state == SeamWork.State.READY, "done without an answer: seen by asking again");
+            c.fault = command -> command.equals("SetStitch") ? "lost" : "";
+            t.work.move(0, 1, 0);
+            check(t.until(() -> !t.work.changing()) && c.stitch.equals("20.0 1 -100"), "a lost change is not repeated by itself");
+            c.fault = command -> "lost";
+            check(t.until(() -> t.work.state == SeamWork.State.LOST), "no connection is said");
+            t.work.move(0, 1, 0);
+            c.stitch = "9.0 3 4";
+            c.fault = command -> "";
+            check(t.until(() -> t.is("9.0 3 4")), "back again: shows what the camera has");
+            check(t.until(() -> t.work.state == SeamWork.State.READY) && c.stitch.equals("9.0 3 4"), "and changes nothing by itself");
+            t.work.want(t.work.before);
+            check(t.until(() -> t.is("8.0 0 0")), "back to before");
+            c.ignoresSet = true;
+            t.work.move(0, 0, 1);
+            check(t.until(() -> t.wrongs.contains("The camera didn't take the change")), "a change that didn't happen is said");
+            c.ignoresSet = false;
+            check(t.until(() -> t.work.state == SeamWork.State.READY), "and it goes on");
+            c.fault = command -> command.equals("SetStitch") ? "no" : "";
+            t.work.move(0, 0, 1);
+            check(t.until(() -> t.work.state == SeamWork.State.REFUSED), "a refusal stops");
+            t.thread.join(3_000);
+            check(!t.thread.isAlive() && c.logins.isEmpty(), "and gives the login back");
+            check(c.requests.stream().allMatch(r -> !r.contains(FakeReolink.PASSWORD) || r.startsWith("Login ")), "password only in the login");
+            check(c.requests.stream().allMatch(r -> r.matches("(?s)(Login|Logout|Snap|GetStitch|SetStitch) .*")), "no other setting is touched");
+            c.fault = command -> "";
+            SeamTry later = new SeamTry(c, FakeReolink.PASSWORD, Seam.Values.of("7.0 1 2"));
+            check(later.until(() -> later.pictures > 0) && later.work.before.text().equals("7.0 1 2"), "remembered from last time");
+            later.work.stop();
+            later.thread.join(3_000);
+            check(c.logins.isEmpty(), "leaving gives the login back");
+        }
+        try (FakeReolink c = new FakeReolink(0)) {
+            SeamTry t = new SeamTry(c, "wrong", null);
+            t.thread.join(3_000);
+            check(t.work.state == SeamWork.State.REFUSED && c.count("Login") == 1, "a wrong password is tried once");
+            c.oneLens = true;
+            SeamTry one = new SeamTry(c, FakeReolink.PASSWORD, null);
+            one.thread.join(3_000);
+            check(one.work.state == SeamWork.State.REFUSED && one.work.now() == null, "a camera with one lens");
+        }
+    }
+
+    /** What the measuring must not fall for. It may say that it isn't sure; it may not be sure of something wrong. */
+    private static void seamDoubt() throws Exception {
+        String[] names = {"field", "two different pictures", "only a screen", "a screen before a field", "a fence before a field"};
+        java.util.List<java.util.concurrent.Callable<String>> all = new java.util.ArrayList<>();
+        for (int kind = 0; kind < names.length; kind++) {
+            for (int apart : new int[] {105, 170}) {
+                for (int lower : new int[] {0, 38}) {
+                    int k = kind;
+                    all.add(() -> {
+                        SeamMatch.Result r = SeamMatch.find(strip(k, apart, lower), 800, 2160);
+                        boolean right = Math.abs(r.apart - apart) <= 4 && Math.abs(r.lower - lower) <= 3;
+                        return r.sure() && (k == 1 || k == 2 || !right) || k == 0 && !r.sure() ? names[k] + " " + apart + " " + lower + ": " + r.apart + " " + r.lower : "";
+                    });
+                }
+            }
+        }
+        java.util.concurrent.ExecutorService some = java.util.concurrent.Executors.newFixedThreadPool(3);
+        try {
+            for (java.util.concurrent.Future<String> f : some.invokeAll(all)) {
+                check(f.get().isEmpty(), "measured wrong: " + f.get());
+            }
+        } finally {
+            some.shutdown();
+        }
+    }
+
+    /** The scene shows twice, `apart` columns and `lower` rows from each other. A screen close by shows somewhere else than the field. */
+    private static byte[] strip(int kind, int apart, int lower) {
+        double[][] field = new double[2][];
+        for (int i = 0; i < 2; i++) {
+            field[i] = kind == 1 && i == 1 ? ground(77) : ground(5);
+        }
+        java.util.Random noise = new java.util.Random(9);
+        byte[] out = new byte[800 * 2160];
+        for (int y = 0; y < 2160; y++) {
+            for (int x = 0; x < 800; x++) {
+                boolean right = x >= 400;
+                int fx = right ? x - apart / 2 : x + apart - apart / 2;
+                int fy = right ? y - lower : y;
+                double v = kind == 2 ? 200 : field[right ? 1 : 0][Math.floorMod(fy, 2160) * 1000 + fx];
+                // Close by, so the lenses see it 60 columns further apart.
+                int nx = right ? fx - 30 : fx + 30;
+                if (kind == 2 || kind == 3) {
+                    v -= nx % 10 < 3 || Math.floorMod(fy, 10) < 3 ? 60 : 0;
+                } else if (kind == 4) {
+                    v -= Math.floorMod(nx + fy, 64) < 7 || Math.floorMod(nx - fy, 64) < 7 ? 80 : 0;
+                }
+                out[y * 800 + x] = (byte) Math.max(0, Math.min(255, v + noise.nextGaussian() * 3));
+            }
+        }
+        return out;
+    }
+
+    /** Uneven ground, 1000 columns wide. */
+    private static double[] ground(int seed) {
+        java.util.Random random = new java.util.Random(seed);
+        double[] v = new double[1000 * 2160];
+        java.util.Arrays.fill(v, 150);
+        for (int i = 0; i < 5000; i++) {
+            int cx = random.nextInt(1000);
+            int cy = random.nextInt(2160);
+            int size = 3 + random.nextInt(14);
+            double much = random.nextGaussian() * 22;
+            for (int y = Math.max(0, cy - size / 2); y < Math.min(2160, cy + size / 2 + 1); y++) {
+                for (int x = Math.max(0, cx - size); x < Math.min(1000, cx + size); x++) {
+                    v[y * 1000 + x] += much;
+                }
+            }
+        }
+        return v;
+    }
+
+    /** Lining up by itself. */
+    private static void seamByItself() throws Exception {
+        try (FakeReolink c = new FakeReolink(0)) {
+            c.draws = true;
+            c.columns = 1_000;
+            c.stitch = "20.0 4 -3";
+            SeamTry t = new SeamTry(c, FakeReolink.PASSWORD, null);
+            check(t.until(() -> t.work.state == SeamWork.State.READY), "ready");
+            t.work.lineUp();
+            t.work.move(0, 5, 5);
+            check(t.until(() -> t.work.auto != SeamWork.Auto.RUNNING, 60), "it comes to an end");
+            Seam.Values v = t.work.now();
+            check(t.work.auto == SeamWork.Auto.DONE && v.distance == 20 && Math.abs(v.x + 6) <= 1 && Math.abs(v.y - 9) <= 1,
+                    "lined up by itself: " + t.work.auto + " " + v.text());
+            check(c.stitch.equals(v.text()) && t.unfinished.isEmpty() && t.work.before.text().equals("20.0 4 -3"), "and the way back is kept");
+            t.work.lineUp();
+            check(t.until(() -> t.work.auto != SeamWork.Auto.RUNNING, 60) && t.work.auto == SeamWork.Auto.FITS && c.stitch.equals(v.text()),
+                    "a second time changes nothing: " + t.work.auto + " " + c.stitch);
+            c.empty = true;
+            t.work.lineUp();
+            check(t.until(() -> t.work.auto != SeamWork.Auto.RUNNING, 60) && t.work.auto == SeamWork.Auto.UNSURE && c.stitch.equals(v.text()),
+                    "nothing to see: says so and goes back: " + t.work.auto + " " + c.stitch);
+            c.empty = false;
+            // The connection goes while the halves are apart, and comes back.
+            c.fault = command -> command.equals("Snap") && c.stitch.contains(" -100 ") ? "lost" : c.stitch.contains(" -100 ") ? "lost" : "";
+            t.work.lineUp();
+            check(t.until(() -> t.work.state == SeamWork.State.LOST, 60) && t.unfinished.equals(v.text()), "cut off: it knows where to go back to");
+            c.fault = command -> "";
+            check(t.until(() -> t.work.state == SeamWork.State.READY, 60) && c.stitch.equals(v.text()) && t.unfinished.isEmpty()
+                    && t.work.auto == SeamWork.Auto.UNSURE, "and goes back as soon as it can: " + c.stitch);
+            // The person leaves in the middle.
+            c.fault = command -> {
+                if (command.equals("Snap") && c.stitch.contains(" -100 ")) {
+                    t.work.stop();
+                }
+                return "";
+            };
+            t.work.lineUp();
+            t.thread.join(60_000);
+            check(!t.thread.isAlive() && c.stitch.equals(v.text()) && c.logins.isEmpty() && t.unfinished.isEmpty(), "leaving puts it back first: " + c.stitch);
+            c.fault = command -> "";
+            // The app was killed in the middle: the next time it starts, it cleans up.
+            c.stitch = "20.0 -100 0";
+            SeamTry later = new SeamTry(c, FakeReolink.PASSWORD, v, Seam.Values.of("20.0 1 2"));
+            check(later.until(() -> later.pictures > 0, 60) && c.stitch.equals("20.0 1 2"), "killed in the middle: put back at the next start");
+            later.work.stop();
+            later.thread.join(3_000);
+        }
+    }
+
+    private static final class SeamTry implements SeamWork.Screen {
+        final SeamWork work;
+        final Thread thread;
+        final java.util.List<String> kept = new java.util.concurrent.CopyOnWriteArrayList<>();
+        final java.util.List<String> wrongs = new java.util.concurrent.CopyOnWriteArrayList<>();
+        volatile int pictures;
+
+        volatile String unfinished = "";
+
+        SeamTry(FakeReolink camera, String password, Seam.Values remembered) {
+            this(camera, password, remembered, null);
+        }
+
+        @Override
+        public SeamAuto.Strip strip(byte[] jpeg) {
+            try {
+                java.awt.image.BufferedImage all = javax.imageio.ImageIO.read(new java.io.ByteArrayInputStream(jpeg));
+                int half = 400;
+                byte[] grey = new byte[2 * half * all.getHeight()];
+                for (int y = 0; y < all.getHeight(); y++) {
+                    for (int x = 0; x < 2 * half; x++) {
+                        int c = all.getRGB(all.getWidth() / 2 - half + x, y);
+                        grey[y * 2 * half + x] = (byte) (((c >> 16 & 255) + 2 * (c >> 8 & 255) + (c & 255)) / 4);
+                    }
+                }
+                return new SeamAuto.Strip(grey, 2 * half, all.getHeight());
+            } catch (IOException e) {
+                throw new IllegalStateException(e);
+            }
+        }
+
+        @Override
+        public void unfinished(Seam.Values backTo) {
+            unfinished = backTo == null ? "" : backTo.text();
+        }
+
+        SeamTry(FakeReolink camera, String password, Seam.Values remembered, Seam.Values unfinished) {
+            work = new SeamWork(new Reolink(Route.ANY, "127.0.0.1", camera.port(), "admin", password, camera.draws ? 10_000 : 1_000), remembered, unfinished, this, 50, 0);
+            thread = new Thread(work);
+            thread.start();
+        }
+
+        @Override
+        public void picture(byte[] jpeg) {
+            pictures++;
+        }
+
+        @Override
+        public void news() {
+            wrongs.add(work.wrong);
+        }
+
+        @Override
+        public void remember(Seam.Values before) {
+            kept.add(before.text());
+        }
+
+        @Override
+        public void took(String what, long ms, Seam.Values now) {
+            check(ms >= 0 && now != null, "a time");
+        }
+
+        boolean is(String values) {
+            return work.now() != null && work.now().text().equals(values);
+        }
+
+        boolean until(java.util.function.BooleanSupplier done) throws InterruptedException {
+            return until(done, 6);
+        }
+
+        boolean until(java.util.function.BooleanSupplier done, int seconds) throws InterruptedException {
+            for (int i = 0; i < 50 * seconds; i++) {
+                if (done.getAsBoolean()) {
+                    return true;
+                }
+                Thread.sleep(20);
+            }
+            return false;
+        }
+    }
+
+    private static void check(boolean ok, String what) {
+        if (!ok) {
+            throw new AssertionError(what);
+        }
+        passed++;
+    }
+
+    private static int type(byte[] unit, boolean hevc) {
+        return hevc ? unit[0] >> 1 & 63 : unit[0] & 31;
+    }
+
+    private static void size(Path file, boolean hevc, int sps, int width, int height) throws Exception {
+        for (byte[] unit : StartCodes.split(Files.readAllBytes(file))) {
+            if (type(unit, hevc) == sps) {
+                PictureSize size = PictureSize.of(unit, hevc);
+                check(size.width == width && size.height == height, file + " read as " + size.width + "x" + size.height);
+                return;
+            }
+        }
+        throw new AssertionError("no header in " + file);
+    }
+
+    private static void pictureTimes() {
+        RtspSource.Track track = new RtspSource.Track(90_000, 0);
+        long first = track.pictureMs(4_294_967_000L);
+        // 40 ms, then the same time again, then 80 ms; the camera's counter starts over in between.
+        check(track.pictureMs(3_304) == first + 40 && track.pictureMs(3_310) == first + 41 && track.pictureMs(10_504) == first + 120,
+                "every picture has its own time, and later ones are not moved");
+    }
+
+    private static byte[] hex(String text) {
+        return java.util.HexFormat.of().parseHex(text);
+    }
+
+    /** A real Duo 3 describes its small stream twice, differently, and both leave out that the pictures come in order. */
+    private static void inOrder(Path other) throws Exception {
+        byte[] real = hex("67640033ac1312a0600de4");
+        byte[] told = PictureSize.inOrder(real);
+        PictureSize size = PictureSize.of(told, false);
+        check(size.width == 1536 && size.height == 432, "same size: " + size.width + "x" + size.height);
+        check(told.length > real.length && Arrays.equals(Arrays.copyOf(told, 10), Arrays.copyOf(real, 10)), "only the end changes");
+        check(java.util.HexFormat.of().formatHex(told).equals("67640033ac1312a0600de807844235"), "as ffmpeg reads it: " + java.util.HexFormat.of().formatHex(told));
+        check(PictureSize.inOrder(told) == told, "said once is enough");
+        byte[] inside = hex("67640033ac1312a0600de84000013d8000319c0100");
+        byte[] insideTold = PictureSize.inOrder(inside);
+        size = PictureSize.of(insideTold, false);
+        check(size.width == 1536 && size.height == 432 && PictureSize.inOrder(insideTold) == insideTold, "the one inside the stream too");
+        check(java.util.HexFormat.of().formatHex(insideTold).equals("67640033ac1312a0600de84000013d8000319c03c2211a80"), java.util.HexFormat.of().formatHex(insideTold));
+        for (byte[] unit : StartCodes.split(Files.readAllBytes(other))) {
+            if (type(unit, false) == 7) {
+                check(PictureSize.inOrder(unit) == unit, "a header that has it, or more earlier pictures, stays");
+            }
+        }
+        check(Arrays.equals(PictureSize.inOrder(hex("6764")), hex("6764")), "a broken header stays as it is");
+    }
+
+    private static void startCodes() {
+        byte[] data = {0, 0, 0, 1, 0x67, 1, 2, 0, 0, 1, 0x68, 3, 0, 0, 0, 1, 0x65, 9, 0, 0, 3, 1, 8};
+        List<byte[]> units = StartCodes.split(data);
+        check(units.size() == 3 && Arrays.equals(units.get(0), new byte[] {0x67, 1, 2})
+                && Arrays.equals(units.get(1), new byte[] {0x68, 3}), "units");
+        check(Arrays.equals(StartCodes.toLengths(data), new byte[] {0, 0, 0, 7, 0x65, 9, 0, 0, 3, 1, 8}), "lengths");
+        check(StartCodes.split(new byte[] {0, 0}).isEmpty(), "nothing");
+    }
+
+    private static void view() {
+        ViewPath path = new ViewPath(7680, 2160, 1920, 1080);
+        ViewPath.Box box = path.at(0);
+        check(near(box.left, 0.25) && near(box.right, 0.75) && near(box.top, 0) && near(box.bottom, 1), "widest view");
+        path.lookAt(1, 1, 1);
+        long time = 0;
+        double before = 0.5;
+        for (int i = 0; i < 400; i++) {
+            box = path.at(time += 50);
+            double x = (box.left + box.right) / 2;
+            check(Math.abs(x - before) <= 0.25 * 0.05 + 1e-9, "moves too fast");
+            before = x;
+        }
+        check(near(box.right, 1) && near(box.bottom, 1) && near(box.right - box.left, 0.25)
+                && near(box.bottom - box.top, 0.5), "closest view in the corner is 1920x1080 of the camera's own pixels");
+        ViewPath.Box same = path.at(time - 1000);
+        check(near(same.left, box.left), "time going back moves nothing");
+        path.lookAt(Double.NaN, 0.5, 0);
+        check(near(path.at(time += 5000).left, box.left), "no number, no move");
+
+        Random random = new Random(1);
+        for (int[] in : new int[][] {{7680, 2160}, {1536, 432}, {1920, 1080}, {1080, 1920}}) {
+            ViewPath any = new ViewPath(in[0], in[1], 1920, 1080);
+            for (int i = 0; i < 3000; i++) {
+                if (i % 7 == 0) {
+                    any.lookAt(random.nextDouble() * 3 - 1, random.nextDouble() * 3 - 1, random.nextDouble() * 3 - 1);
+                }
+                ViewPath.Box b = any.at(i * (long) random.nextInt(200));
+                double shape = (b.right - b.left) * in[0] / ((b.bottom - b.top) * in[1]);
+                if (b.left < -1e-9 || b.top < -1e-9 || b.right > 1 + 1e-9 || b.bottom > 1 + 1e-9
+                        || Math.abs(shape - 16 / 9.0) > 1e-6) {
+                    throw new AssertionError("view leaves the picture or changes shape: " + b.left + " " + b.top);
+                }
+            }
+            check(true, "");
+        }
+    }
+
+    /** A made-up field: noise everywhere, players around "play", a tree that always moves at the right. */
+    private static byte[] field(Random random, double play, boolean tree, int light, long step) {
+        byte[] grey = new byte[480 * 135];
+        for (int i = 0; i < grey.length; i++) {
+            grey[i] = (byte) (100 + light + random.nextInt(9) - 4);
+        }
+        for (int n = 0; n < 12 && play >= 0; n++) {
+            int x = (int) (play * 480 + (n * 5 % 12 - 5.5) * 9 + Math.sin(step * 0.9 + n) * 4);
+            int y = 30 + n * 7;
+            for (int dy = 0; dy < 5; dy++) {
+                for (int dx = 0; dx < 3; dx++) {
+                    int at = (y + dy) * 480 + Math.max(0, Math.min(479, x + dx));
+                    grey[at] = (byte) (200 + light);
+                }
+            }
+        }
+        for (int y = 5; tree && y < 60; y++) {
+            for (int x = 440; x < 480; x++) {
+                grey[y * 480 + x] = (byte) (60 + light + random.nextInt(120));
+            }
+        }
+        return grey;
+    }
+
+    private static void finder() {
+        Random random = new Random(2);
+        PlayFinder finder = new PlayFinder(480, 135, 0.5, null, new PlayFinder.Settings());
+        long step = 0;
+        for (int i = 0; i < 60; i++) {
+            finder.picture(field(random, 0.2, false, 0, step), step++ * 250);
+        }
+        check(finder.sure() && Math.abs(finder.goal() - 0.25) < 0.05, "finds the players: " + finder.goal());
+        for (int i = 0; i < 40; i++) {
+            finder.picture(field(random, 0.2 + i * 0.015, false, 0, step), step++ * 250);
+        }
+        check(Math.abs(finder.goal() - 0.75) < 0.05, "follows them: " + finder.goal());
+        double before = finder.goal();
+        finder.picture(field(random, 0.8, false, 60, step), step++ * 250);
+        check(Math.abs(finder.goal() - before) < 0.05, "a brighter picture is no movement");
+        for (int i = 0; i < 120; i++) {
+            finder.picture(field(random, -1, false, 60, step), step++ * 250);
+        }
+        check(!finder.sure() && Math.abs(finder.goal() - before) < 0.1, "an empty field: stays where it was: " + finder.sure() + " " + before + " " + finder.goal());
+
+        PlayFinder windy = new PlayFinder(480, 135, 0.5, null, new PlayFinder.Settings());
+        for (int i = 0; i < 480; i++) {
+            windy.picture(field(random, 0.2, true, 0, step), step++ * 250);
+        }
+        check(Math.abs(windy.goal() - 0.25) < 0.06, "a tree that always moves is ignored after a while: " + windy.goal());
+        // Wind shakes the camera: grass on the left flickers as loose dots, the players are on the right.
+        double[] found = new double[2];
+        for (int way = 0; way < 2; way++) {
+            PlayFinder.Settings settings = new PlayFinder.Settings();
+            settings.blob = way == 0 ? settings.blob : 1;
+            PlayFinder shaken = new PlayFinder(480, 135, 0.5, null, settings);
+            for (int i = 0; i < 60; i++) {
+                byte[] grey = field(random, 0.8, false, 0, step);
+                for (int n = 0; n < 900; n++) {
+                    grey[random.nextInt(135) * 480 + random.nextInt(200)] = (byte) 160;
+                }
+                shaken.picture(grey, step++ * 250);
+            }
+            found[way] = shaken.goal();
+        }
+        check(Math.abs(found[0] - 0.75) < 0.05 && found[1] < 0.6, "loose dots don't count: " + found[0] + " " + found[1]);
+        // Small players in front of the left goal, one coach near the camera at the right.
+        for (int way = 0; way < 2; way++) {
+            PlayFinder.Settings settings = new PlayFinder.Settings();
+            settings.size = way == 0 ? settings.size : 1;
+            PlayFinder end = new PlayFinder(480, 135, 0.5, null, settings);
+            for (int i = 0; i < 60; i++) {
+                byte[] grey = field(random, 0.15, false, 0, step);
+                for (int y = 60; y < 110; y++) {
+                    for (int x = 0; x < 22; x++) {
+                        grey[y * 480 + 350 + x + (int) (step % 2) * 14] = (byte) 220;
+                    }
+                }
+                end.picture(grey, step++ * 250);
+            }
+            found[way] = end.goal();
+        }
+        check(Math.abs(found[0] - 0.25) < 0.05 && found[1] > 0.5, "people count, not pixels: " + found[0] + " " + found[1]);
+        boolean[] left = new boolean[480 * 135];
+        for (int i = 0; i < left.length; i++) {
+            left[i] = i % 480 < 430;
+        }
+        PlayFinder outlined = new PlayFinder(480, 135, 0.5, left, new PlayFinder.Settings());
+        for (int i = 0; i < 20; i++) {
+            outlined.picture(field(random, 0.2, true, 0, step), step++ * 250);
+        }
+        check(Math.abs(outlined.goal() - 0.25) < 0.06, "outside the field nothing counts: " + outlined.goal());
+    }
+
+    private static void lookAhead() throws Exception {
+        HoldBack hold = new HoldBack(5_000);
+        int out = 0;
+        for (int i = 0; i < 400; i++) {
+            Frame in = new Frame(i % 3 != 0, false, i * 50L, new byte[0]);
+            for (Frame ready : hold.add(in)) {
+                check(ready.timeMs == out++ * 50L && in.timeMs - ready.timeMs == 5_000, "held for 5 seconds, in order");
+            }
+        }
+        check(out == 300, "what is not old enough stays: " + out);
+        check(new HoldBack(0).add(new Frame(true, true, 7, new byte[0])).size() == 1, "without a follower nothing waits");
+
+        double[][] points = {{0.02, 0.6}, {0.5, 0.95}, {0.95, 0.6}, {0.7, 0.2}, {0.5, 0.1}, {0.3, 0.2}};
+        check(Outline.possible(points), "a field");
+        boolean[] field = Outline.field(points);
+        check(field[60 * 480 + 240] && !field[5 * 480 + 240] && !field[125 * 480 + 240] && !field[30 * 480 + 20] && !field[60 * 480 + 475],
+                "inside, above, near strip, beside");
+        double[][] mixed = points.clone();
+        mixed[0] = points[2];
+        mixed[2] = points[0];
+        check(!Outline.possible(mixed) && !Outline.possible(new double[3][2]), "tapped in another order, or too few");
+
+        byte[] wide = new byte[2000 * 432];
+        for (int i = 0; i < wide.length; i++) {
+            wide[i] = (byte) (i % 2000 < 768 ? 200 : i % 2000 < 1536 ? 40 : 255);
+        }
+        byte[] small = Shrink.grey(java.nio.ByteBuffer.wrap(wide), 2000, 1536, 432, 480, 135);
+        check((small[0] & 255) == 200 && small[479] == 40 && (small[134 * 480 + 100] & 255) == 200, "smaller, without the row's padding");
+
+        // The follower: players at the right, then a person takes over, then gives it back.
+        Relay.CutSettings view = new Relay.CutSettings(1920, 1080, 1);
+        view.following(true);
+        Random random = new Random(3);
+        double[] seen = new double[3];
+        java.util.concurrent.CountDownLatch done = new java.util.concurrent.CountDownLatch(1);
+        Scout scout = new Scout("rtsp://127.0.0.1/x", null, Route.ANY, (from, to) -> {
+            for (int i = 0; i < 1200; i++) {
+                if (i == 400) {
+                    seen[0] = view.goal();
+                    view.following(false);
+                    view.lookAt(0.3, 0.5, 0);
+                }
+                if (i == 800) {
+                    seen[1] = view.goal();
+                    view.following(true);
+                }
+                if (to.wanted(i * 50L)) {
+                    to.picture(java.nio.ByteBuffer.wrap(field(random, 0.8, false, 0, i / 5)), 480, 480, 135, i * 50L);
+                }
+            }
+            seen[2] = view.goal();
+            done.countDown();
+        }, null, view);
+        scout.start();
+        check(done.await(20, java.util.concurrent.TimeUnit.SECONDS), "the follower ran");
+        scout.stop();
+        check(seen[0] > 0.7 && seen[1] == 0.3 && seen[2] > 0.7, "follows, lets a person take over, follows again: " + java.util.Arrays.toString(seen));
+        check(scout.summary().contains("looked=240"), "four pictures a second: " + scout.summary());
+    }
+
+    private static void minute(TestScore score, int in, int out, long delay, int heat) {
+        for (int i = 0; i < in; i++) {
+            score.in();
+        }
+        for (int i = 0; i < out; i++) {
+            score.out(delay);
+        }
+        score.minute(60, 80, 30, heat);
+    }
+
+    private static void score() {
+        TestScore good = new TestScore();
+        check(!good.good(), "no verdict before the first minute");
+        minute(good, 1200, 1185, 1500, 0);
+        minute(good, 1200, 1200, 200, 2);
+        check(good.good() && good.text(TestScore.Stage.RUNNING).startsWith("PASS so far"), "good phone");
+        check(good.text(TestScore.Stage.COMPLETE).startsWith("PASS: "), "good phone at the end");
+        check(!good.text(TestScore.Stage.CUT_SHORT).contains("PASS"), "stopped early is no pass");
+        int[][] bad = {{1100, 200, 0}, {1200, 1500, 0}, {1200, 200, 3}};
+        String[] why = {"too slow", "too late", "too hot"};
+        for (int i = 0; i < bad.length; i++) {
+            TestScore score = new TestScore();
+            minute(score, 1200, 1200, 200, 0);
+            minute(score, 1200, bad[i][0], bad[i][1], bad[i][2]);
+            minute(score, 1200, 1200, 200, 0);
+            check(!score.good() && score.text(TestScore.Stage.COMPLETE).startsWith("FAIL: first problem in minute 2, " + why[i]), why[i]);
+        }
+        TestScore left = new TestScore();
+        left.skipped(1);
+        minute(left, 1200, 1200, 200, 0);
+        check(!left.good(), "left out");
+    }
+
+    private static boolean near(double a, double b) {
+        return Math.abs(a - b) < 1e-3;
+    }
+
+    /** Sends an H.265 file as a camera would (single, joined and split units) and compares what is read. */
+    private static void h265(Path file) throws Exception {
+        List<byte[]> units = StartCodes.split(Files.readAllBytes(file));
+        byte[][] sets = new byte[3][];
+        for (byte[] unit : units) {
+            int type = type(unit, true);
+            if (type >= 32 && type <= 34) {
+                sets[type - 32] = unit;
+            }
+        }
+        List<byte[]> pictures = units.stream().filter(u -> type(u, true) < 32).toList();
+        try (ServerSocket server = new ServerSocket(0, 1, InetAddress.getLoopbackAddress())) {
+            Thread camera = new Thread(() -> {
+                try (Socket socket = server.accept()) {
+                    play(socket, sets, pictures);
+                } catch (Exception e) {
+                    e.printStackTrace();
+                }
+            });
+            camera.start();
+            try (RtspSource source = new RtspSource("rtsp://127.0.0.1:" + server.getLocalPort() + "/x", null, Route.ANY)) {
+                source.open();
+                check(source.headers.hevc && Arrays.equals(source.headers.sps, sets[1]), "description");
+                for (int i = 0; i < pictures.size(); ) {
+                    for (Frame frame : source.read()) {
+                        byte[] unit = pictures.get(i);
+                        check(frame.key == (type(unit, true) >= 16), "key picture " + i);
+                        check(Arrays.equals(Arrays.copyOfRange(frame.data, 4, frame.data.length), unit), "picture " + i);
+                        i++;
+                    }
+                }
+                check(Arrays.equals(source.headers.vps, sets[0]) && Arrays.equals(source.headers.pps, sets[2]), "headers in the stream");
+            }
+            camera.join();
+        }
+    }
+
+    /** A camera that leaves packets out: nothing comes through until the next complete key picture. */
+    private static void gaps(Path file) throws Exception {
+        List<byte[]> units = StartCodes.split(Files.readAllBytes(file));
+        byte[][] sets = new byte[3][];
+        for (byte[] unit : units) {
+            int type = type(unit, true);
+            if (type >= 32 && type <= 34) {
+                sets[type - 32] = unit;
+            }
+        }
+        List<byte[]> pictures = units.stream().filter(u -> type(u, true) < 32).toList();
+        int key = 1;
+        while (type(pictures.get(key), true) < 16) {
+            key++;
+        }
+        check(key > 4 && key < pictures.size() - 1, "a second key picture in the sample: " + key);
+        // A whole picture, only the start of one, and the picture right before the key picture.
+        for (int[] missing : new int[][] {{3, 0}, {3, 1}, {key - 1, 0}}) {
+            List<Integer> wanted = new ArrayList<>();
+            for (int i = 0; i < pictures.size(); i++) {
+                if (i < missing[0] || i >= key) {
+                    wanted.add(i);
+                }
+            }
+            String what = "without picture " + missing[0] + (missing[1] == 1 ? "'s start" : "") + ": ";
+            try (ServerSocket server = new ServerSocket(0, 1, InetAddress.getLoopbackAddress())) {
+                accept(server, new ArrayList<>(), socket -> play(socket, sets, pictures,
+                        (picture, first) -> picture == missing[0] && (first || missing[1] == 0)));
+                try (RtspSource source = new RtspSource("rtsp://127.0.0.1:" + server.getLocalPort() + "/x", null, Route.ANY)) {
+                    source.open();
+                    int got = 0;
+                    while (got < wanted.size()) {
+                        for (Frame frame : source.read()) {
+                            byte[] unit = pictures.get(wanted.get(got));
+                            check(Arrays.equals(Arrays.copyOfRange(frame.data, 4, frame.data.length), unit), what + "picture " + wanted.get(got));
+                            got++;
+                        }
+                    }
+                    int leftOut = source.takeLeftOut();
+                    check(source.lostPackets == 1 && leftOut <= key - missing[0] && leftOut >= key - missing[0] - 1
+                            && source.takeLeftOut() == 0, what + "left out " + leftOut);
+                }
+            }
+        }
+    }
+
+    /** Sends over a connection of a given speed: what waits grows when more is made than gets through. */
+    private static void rate() {
+        SendRate rate = new SendRate(5_000_000);
+        java.util.ArrayDeque<Double> made = new java.util.ArrayDeque<>();
+        double buffer = 0;
+        double sent = 0;
+        double worst = 0;
+        int tooMuch = 0;
+        int changes = 0;
+        // Two good minutes, five slow ones at 2.2 Mbit/s, then good again.
+        for (int ms = 0; ms < 900_000; ms += 50) {
+            double speed = ms > 120_000 && ms < 420_000 ? 2.2e6 : 9e6;
+            made.add(rate.bitsPerSecond() * 0.05);
+            // The phone's own buffer takes 4 Mbit before anything has to wait here.
+            buffer = Math.max(0, buffer - speed * 0.05);
+            while (!made.isEmpty() && buffer + made.peek() < 4e6) {
+                buffer += made.peek();
+                sent += made.poll() / 8;
+            }
+            long behind = made.size() * 50L;
+            worst = Math.max(worst, behind);
+            changes += rate.update(ms, behind, (long) sent) ? 1 : 0;
+            if (ms == 119_000) {
+                check(!rate.lowered(), "full while it is good");
+            } else if (ms > 125_000 && ms < 420_000) {
+                tooMuch += rate.bitsPerSecond() > 2_200_000 ? 50 : 0;
+            }
+        }
+        check(tooMuch < 30_000, "low enough when it is slow, apart from short tries: " + tooMuch + " ms");
+        check(worst < 4_000, "never so far behind that seconds are left out: " + worst);
+        check(!rate.lowered() && changes < 18, "back to full, without much back and forth: " + changes);
+        SendRate dead = new SendRate(5_000_000);
+        for (int ms = 0; ms < 60_000; ms += 50) {
+            dead.update(ms, 5_000, 0);
+        }
+        check(dead.bitsPerSecond() == 600_000, "never below the lowest step: " + dead.bitsPerSecond());
+    }
+
+    private static void addresses() {
+        check(Addresses.camera("192.168.8.100", true).equals("rtsp://192.168.8.100:554/h264Preview_01_main"), "full picture");
+        check(Addresses.camera("192.168.8.100:8554", false).equals("rtsp://192.168.8.100:8554/h264Preview_01_sub"), "small stream");
+        check(Addresses.camera("rtsp://cam/x", true).equals("rtsp://cam/x") && Addresses.camera("", true).isEmpty(), "as typed");
+        check(Addresses.destination("abcd-efgh").equals("rtmps://a.rtmps.youtube.com:443/live2/abcd-efgh"), "stream key");
+        check(Addresses.destination("rtmp://s/app/k").equals("rtmp://s/app/k") && Addresses.destination("").isEmpty(), "as typed");
+    }
+
+    /** A route that can be recognised by the address it comes from, or that is missing. */
+    private static Route from(String local) {
+        return (host, port, timeoutMs) -> {
+            if (local == null) {
+                throw new IOException("No mobile data");
+            }
+            Socket socket = new Socket();
+            socket.bind(new InetSocketAddress(local, 0));
+            socket.connect(new InetSocketAddress(host, port), timeoutMs);
+            return socket;
+        };
+    }
+
+    /** The camera must see only the camera's route, and the internet only the other one, also after a reconnect. */
+    private static void routes(Path file) throws Exception {
+        byte[][] sets = new byte[3][];
+        List<byte[]> pictures = new ArrayList<>();
+        for (byte[] unit : StartCodes.split(Files.readAllBytes(file))) {
+            int type = type(unit, true);
+            if (type >= 32 && type <= 34) {
+                sets[type - 32] = unit;
+            } else if (type < 32) {
+                pictures.add(unit);
+            }
+        }
+        List<String> toCamera = Collections.synchronizedList(new ArrayList<>());
+        List<String> toInternet = Collections.synchronizedList(new ArrayList<>());
+        try (ServerSocket camera = new ServerSocket(0); ServerSocket internet = new ServerSocket(0)) {
+            accept(camera, toCamera, socket -> play(socket, sets, pictures));
+            accept(internet, toInternet, socket -> {});
+            String cameraUrl = "rtsp://127.0.0.1:" + camera.getLocalPort() + "/x";
+            String destination = "rtmp://127.0.0.1:" + internet.getLocalPort() + "/live/key";
+            Relay.StageMaker same = (headers, out) -> new Relay.VideoStage() {
+                @Override
+                public void accept(Frame frame) {
+                    out.setup(headers.sps, headers.pps);
+                    out.video(frame);
+                }
+
+                @Override
+                public void close() {}
+            };
+            Relay relay = new Relay(cameraUrl, destination, null, same, from("127.0.0.2"), from("127.0.0.3"));
+            relay.start();
+            for (int i = 0; i < 100 && (toInternet.size() < 3 || toCamera.size() < 2); i++) {
+                Thread.sleep(100);
+            }
+            relay.stop();
+            check(toCamera.size() >= 2 && Set.copyOf(toCamera).equals(Set.of("127.0.0.2")), "camera reached from " + toCamera);
+            check(toInternet.size() >= 3 && Set.copyOf(toInternet).equals(Set.of("127.0.0.3")), "internet reached from " + toInternet);
+            check(!relay.finished(), "both sides answered");
+            Thread.sleep(500);
+
+            toCamera.clear();
+            toInternet.clear();
+            Relay alone = new Relay(cameraUrl, destination, null, same, from("127.0.0.2"), from(null));
+            alone.start();
+            for (int i = 0; i < 50 && !alone.finished(); i++) {
+                Thread.sleep(100);
+            }
+            Thread.sleep(500);
+            alone.stop();
+            check(alone.finished() && alone.text().startsWith("NOT STREAMING") && alone.text().contains("Internet: No mobile data")
+                    && !alone.text().contains("Camera:"), "says what is missing: " + alone.text());
+            check(toInternet.isEmpty() && toCamera.size() == 1, "nothing goes another way");
+        }
+    }
+
+    /** A server that takes the stream and then stops reading, like a mobile connection that has died without a word. */
+    private static void dead(Path file) throws Exception {
+        List<byte[]> units = StartCodes.split(Files.readAllBytes(file));
+        byte[][] sets = {units.get(0), units.get(1), units.get(2)};
+        byte[] first = units.stream().filter(u -> type(u, true) >= 16 && type(u, true) < 32).findFirst().orElseThrow();
+        List<String> visits = Collections.synchronizedList(new ArrayList<>());
+        try (ServerSocket camera = new ServerSocket(0); ServerSocket internet = new ServerSocket(0)) {
+            accept(camera, new ArrayList<>(), socket -> play(socket, sets, List.of(first)));
+            Thread silent = new Thread(() -> {
+                List<Socket> kept = new ArrayList<>();
+                while (true) {
+                    try {
+                        Socket socket = internet.accept();
+                        kept.add(socket);
+                        visits.add("");
+                        OutputStream out = socket.getOutputStream();
+                        out.write(3);
+                        out.write(new byte[3072]);
+                        reply(out, new RtmpSink.Amf().text("_result").number(1).bytes());
+                        reply(out, new RtmpSink.Amf().text("_result").number(4).nothing().number(1).bytes());
+                        reply(out, new RtmpSink.Amf().text("onStatus").number(0).nothing().object().field("level").text("status").end().bytes());
+                    } catch (IOException e) {
+                        if (internet.isClosed()) {
+                            return;
+                        }
+                    }
+                }
+            });
+            silent.setDaemon(true);
+            silent.start();
+            Relay.StageMaker endless = (headers, out) -> new Relay.VideoStage() {
+                private final Thread pictures = new Thread(() -> {
+                    out.setup(new byte[] {0x67, 66, 0, 40}, new byte[] {0x68, 1});
+                    while (!Thread.interrupted()) {
+                        out.video(new Frame(true, true, System.nanoTime() / 1_000_000, new byte[1 << 20]));
+                        try {
+                            Thread.sleep(50);
+                        } catch (InterruptedException e) {
+                            return;
+                        }
+                    }
+                });
+
+                @Override
+                public void accept(Frame frame) {
+                    if (!pictures.isAlive()) {
+                        pictures.start();
+                    }
+                }
+
+                @Override
+                public void close() {
+                    pictures.interrupt();
+                }
+            };
+            Relay relay = new Relay("rtsp://127.0.0.1:" + camera.getLocalPort() + "/x",
+                    "rtmp://127.0.0.1:" + internet.getLocalPort() + "/live/key", null, endless, Route.ANY, Route.ANY);
+            relay.stuckMs = 500;
+            relay.start();
+            String lost = "";
+            for (int i = 0; i < 400 && visits.size() < 4; i++) {
+                Thread.sleep(20);
+                lost = relay.internetState.startsWith("Lost") ? relay.internetState : lost;
+            }
+            relay.stop();
+            check(visits.size() >= 4, "connects again after a dead connection: " + visits.size() + " " + relay.summary());
+            check(lost.contains("nothing got through"), "says why: " + lost);
+        }
+    }
+
+    /** A server that counts what arrives, until the sender says that it is done. */
+    private static final class Taker implements AutoCloseable {
+        final ServerSocket server = new ServerSocket(0);
+        final List<Integer> pictures = Collections.synchronizedList(new ArrayList<>());
+        final List<String> said = Collections.synchronizedList(new ArrayList<>());
+        volatile boolean deaf;
+
+        Taker() throws IOException {
+            accept(server, new ArrayList<>(), this::take);
+        }
+
+        String url() {
+            return "rtmp://127.0.0.1:" + server.getLocalPort() + "/live/key";
+        }
+
+        private void take(Socket socket) throws Exception {
+            java.io.DataInputStream in = new java.io.DataInputStream(new java.io.BufferedInputStream(socket.getInputStream()));
+            OutputStream out = socket.getOutputStream();
+            in.readFully(new byte[1537]);
+            out.write(3);
+            out.write(new byte[3072]);
+            in.readFully(new byte[1536]);
+            reply(out, new RtmpSink.Amf().text("_result").number(1).bytes());
+            reply(out, new RtmpSink.Amf().text("_result").number(4).nothing().number(1).bytes());
+            reply(out, new RtmpSink.Amf().text("onStatus").number(0).nothing().object().field("level").text("status").end().bytes());
+            int chunk = 128;
+            while (true) {
+                while (deaf) {
+                    Thread.sleep(20);
+                }
+                in.readUnsignedByte();
+                byte[] head = new byte[11];
+                in.readFully(head);
+                byte[] body = new byte[(head[3] & 255) << 16 | (head[4] & 255) << 8 | head[5] & 255];
+                for (int at = 0; at < body.length; at += chunk) {
+                    if (at > 0) {
+                        in.readUnsignedByte();
+                    }
+                    in.readFully(body, at, Math.min(chunk, body.length - at));
+                }
+                if (head[6] == 1) {
+                    chunk = java.nio.ByteBuffer.wrap(body).getInt();
+                } else if (head[6] == 9 && body[1] == 1) {
+                    pictures.add((head[0] & 255) << 16 | (head[1] & 255) << 8 | head[2] & 255);
+                } else if (head[6] == 20) {
+                    said.add(new String(body, java.nio.charset.StandardCharsets.ISO_8859_1));
+                    if (said.get(said.size() - 1).contains("deleteStream")) {
+                        return;
+                    }
+                }
+            }
+        }
+
+        boolean saidGoodbye() {
+            return said.stream().anyMatch(t -> t.contains("deleteStream"));
+        }
+
+        @Override
+        public void close() throws IOException {
+            server.close();
+        }
+    }
+
+    private static void until(java.util.function.BooleanSupplier done, int ms) throws InterruptedException {
+        for (int i = 0; i < ms / 10 && !done.getAsBoolean(); i++) {
+            Thread.sleep(10);
+        }
+    }
+
+    /** Stop lets the last seconds out; a second tap ends at once; without internet it ends by itself. */
+    private static void finishing(Path file) throws Exception {
+        byte[][] sets = new byte[3][];
+        List<byte[]> pictures = new ArrayList<>();
+        for (byte[] unit : StartCodes.split(Files.readAllBytes(file))) {
+            int type = type(unit, true);
+            if (type >= 32 && type <= 34) {
+                sets[type - 32] = unit;
+            } else if (type < 32) {
+                pictures.add(unit);
+            }
+        }
+        // Like a video chip: always keeps three pictures, until it hears that nothing more comes.
+        Relay.StageMaker chip = (headers, out) -> new Relay.VideoStage() {
+            private final java.util.ArrayDeque<Frame> kept = new java.util.ArrayDeque<>();
+
+            @Override
+            public void accept(Frame frame) {
+                out.setup(headers.sps, headers.pps);
+                kept.add(frame);
+                if (kept.size() > 3) {
+                    out.video(kept.poll());
+                }
+            }
+
+            @Override
+            public void finish() {
+                while (!kept.isEmpty()) {
+                    out.video(kept.poll());
+                }
+            }
+
+            @Override
+            public void close() {}
+        };
+        for (String way : new String[] {"in order", "at once", "no internet"}) {
+            int[] followerStops = {0};
+            try (ServerSocket camera = new ServerSocket(0); Taker taker = new Taker()) {
+                accept(camera, new ArrayList<>(), socket -> play(socket, sets, pictures));
+                Relay relay = new Relay("rtsp://127.0.0.1:" + camera.getLocalPort() + "/x", taker.url(), null, chip, Route.ANY, Route.ANY);
+                relay.lookAheadMs = way.equals("at once") ? 700 : 500;
+                relay.finishMs = 1_200;
+                relay.follower = new Relay.Follower() {
+                    @Override
+                    public void start() {}
+
+                    @Override
+                    public void stop() {
+                        followerStops[0]++;
+                    }
+
+                    @Override
+                    public String text() {
+                        return "";
+                    }
+
+                    @Override
+                    public String summary() {
+                        return "";
+                    }
+                };
+                check(!relay.finish(), "nothing to finish before the first picture");
+                relay.start();
+                until(() -> !taker.pictures.isEmpty() && relay.framesIn == pictures.size(), 4_000);
+                Thread.sleep(200);
+                int before = taker.pictures.size();
+                check(before > 0 && before < pictures.size() - 3, way + ": some are held back: " + before + " of " + pictures.size());
+                taker.deaf = way.equals("no internet");
+                long pressed = System.nanoTime();
+                check(relay.finish() && relay.finishing() && relay.text().startsWith("Finishing"), way + ": says that it is finishing");
+                check(relay.finish() && relay.finishing(), way + ": a double tap changes nothing");
+                if (way.equals("at once")) {
+                    Thread.sleep(100);
+                    relay.stop();
+                    Thread.sleep(300);
+                    check(!relay.finishing() && taker.pictures.size() < pictures.size(), "stop ends it at once: " + taker.pictures.size());
+                    continue;
+                }
+                until(relay::finished, 5_000);
+                long took = (System.nanoTime() - pressed) / 1_000_000;
+                check(relay.finished() && !relay.finishing() && followerStops[0] >= 1, way + ": ended by itself after " + took + " ms");
+                if (way.equals("no internet")) {
+                    check(took < 3_500, "does not hang without internet: " + took);
+                    continue;
+                }
+                check(taker.pictures.size() == pictures.size() && relay.framesSkipped == 0,
+                        way + ": every picture arrived: " + taker.pictures.size() + " of " + pictures.size() + " " + relay.summary());
+                check(taker.pictures.get(pictures.size() - 1) == (pictures.size() - 1) * 50, way + ": with its time " + taker.pictures);
+                check(taker.saidGoodbye(), way + ": the server hears that it was the end");
+                check(took >= 350 && took < 2_000, way + ": at normal speed: " + took + " ms");
+                Thread.sleep(1_050);
+                check(!relay.finish(), way + ": a later tap has nothing to wait for");
+                relay.stop();
+            }
+        }
+        HoldBack hold = new HoldBack(100);
+        hold.add(new Frame(true, true, 1_000, new byte[0]));
+        hold.add(new Frame(true, false, 1_050, new byte[0]));
+        check(hold.later(49).isEmpty() && hold.later(1).size() == 1 && hold.later(49).isEmpty() && !hold.isEmpty()
+                && hold.later(1).size() == 1 && hold.isEmpty(), "goes on at its own speed");
+    }
+
+    private static void reply(OutputStream out, byte[] body) throws IOException {
+        out.write(new byte[] {3, 0, 0, 0, 0, 0, (byte) body.length, 20, 0, 0, 0, 0});
+        out.write(body);
+    }
+
+    private interface Visit {
+        void with(Socket socket) throws Exception;
+    }
+
+    private static void accept(ServerSocket server, List<String> from, Visit visit) {
+        Thread thread = new Thread(() -> {
+            while (true) {
+                try (Socket socket = server.accept()) {
+                    from.add(socket.getInetAddress().getHostAddress());
+                    visit.with(socket);
+                } catch (Exception e) {
+                    if (server.isClosed()) {
+                        return;
+                    }
+                }
+            }
+        });
+        thread.setDaemon(true);
+        thread.start();
+    }
+
+    /** Which packets the camera leaves out. */
+    private interface Lost {
+        boolean lost(int picture, boolean first);
+    }
+
+    private static void play(Socket socket, byte[][] sets, List<byte[]> pictures) throws Exception {
+        play(socket, sets, pictures, (picture, first) -> false);
+    }
+
+    private static void play(Socket socket, byte[][] sets, List<byte[]> pictures, Lost lost) throws Exception {
+        BufferedReader in = new BufferedReader(new InputStreamReader(socket.getInputStream()));
+        OutputStream out = socket.getOutputStream();
+        String sdp = "v=0\r\nm=video 0 RTP/AVP 96\r\na=rtpmap:96 H265/90000\r\na=fmtp:96 sprop-vps=" + b64(sets[0]) + "; sprop-sps="
+                + b64(sets[1]) + "; sprop-pps=" + b64(sets[2]) + "\r\na=control:track1\r\n";
+        for (int step = 0; step < 3; step++) {
+            String cseq = "";
+            for (String line = in.readLine(); !line.isEmpty(); line = in.readLine()) {
+                cseq = line.startsWith("CSeq") ? line : cseq;
+            }
+            String more = step == 0 ? "Content-Length: " + sdp.length() + "\r\n\r\n" + sdp
+                    : "Session: 1\r\nTransport: RTP/AVP/TCP;interleaved=0-1\r\n\r\n";
+            out.write(("RTSP/1.0 200 OK\r\n" + cseq + "\r\n" + more).getBytes());
+        }
+        int seq = 0;
+        for (int i = 0; i < pictures.size(); i++) {
+            byte[] unit = pictures.get(i);
+            if (type(unit, true) >= 16) {
+                ByteArrayOutputStream joined = new ByteArrayOutputStream();
+                joined.write(new byte[] {48 << 1, 1});
+                for (byte[] set : sets) {
+                    joined.write(new byte[] {(byte) (set.length >> 8), (byte) set.length});
+                    joined.write(set);
+                }
+                packet(out, seq++, i, false, joined.toByteArray());
+            }
+            if (unit.length <= 1400) {
+                if (!lost.lost(i, true)) {
+                    packet(out, seq, i, true, unit);
+                }
+                seq++;
+                continue;
+            }
+            for (int at = 2; at < unit.length; at += 1400) {
+                boolean last = at + 1400 >= unit.length;
+                ByteArrayOutputStream part = new ByteArrayOutputStream();
+                part.write(unit[0] & 0x81 | 49 << 1);
+                part.write(unit[1]);
+                part.write((at == 2 ? 0x80 : 0) | (last ? 0x40 : 0) | type(unit, true));
+                part.write(unit, at, Math.min(1400, unit.length - at));
+                if (!lost.lost(i, at == 2)) {
+                    packet(out, seq, i, last, part.toByteArray());
+                }
+                seq++;
+            }
+        }
+        out.flush();
+        while (in.read() >= 0) {
+            // Wait until the reader has everything and closes.
+        }
+    }
+
+    private static void packet(OutputStream out, int seq, int picture, boolean last, byte[] body) throws Exception {
+        int time = picture * 4500;
+        int size = body.length + 12;
+        out.write(new byte[] {'$', 0, (byte) (size >> 8), (byte) size, (byte) 0x80, (byte) (96 | (last ? 0x80 : 0)),
+                (byte) (seq >> 8), (byte) seq, (byte) (time >> 24), (byte) (time >> 16), (byte) (time >> 8), (byte) time, 0, 0, 0, 7});
+        out.write(body);
+    }
+
+    private static String b64(byte[] b) {
+        return Base64.getEncoder().encodeToString(b);
+    }
+}

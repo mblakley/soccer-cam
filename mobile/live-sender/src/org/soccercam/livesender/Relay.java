@@ -1,0 +1,621 @@
+package org.soccercam.livesender;
+
+import java.io.IOException;
+import java.util.ArrayDeque;
+
+/**
+ * Passes the camera's stream on without opening it. Each side reconnects by itself. When the
+ * internet is slow, a stage makes a softer picture; if that is not enough, whole seconds are left out, so the stream never falls
+ * far behind.
+ */
+final class Relay implements Job {
+    private static final long MAX_BEHIND_MS = 4_000;
+    /** Every AAC block holds this many samples. */
+    private static final int AAC_SAMPLES = 1024;
+    private static final long MAX_AUDIO_DRIFT_MS = 150;
+
+    /** How the camera describes its video. */
+    static final class Headers {
+        volatile boolean hevc;
+        /** H.265 only. */
+        volatile byte[] vps;
+        volatile byte[] sps;
+        volatile byte[] pps;
+
+        Headers(boolean hevc) {
+            this.hevc = hevc;
+        }
+    }
+
+    /** Changes the camera's pictures before they are sent. */
+    interface VideoStage {
+        void accept(Frame frame) throws IOException;
+
+        /** From now on make about this many bits a second. */
+        default void rate(int bitsPerSecond) {}
+
+        /** Nothing more comes: returns once every picture it was given has come out. */
+        default void finish() {}
+
+        void close();
+    }
+
+    /** Where a stage puts its finished pictures. */
+    interface VideoOut {
+        void setup(byte[] sps, byte[] pps);
+
+        void video(Frame frame);
+
+        void skipped(int pictures);
+    }
+
+    /** Makes the stage for one camera connection. */
+    interface StageMaker {
+        VideoStage make(Headers headers, VideoOut out) throws IOException;
+    }
+
+    /** What viewers get, and where they look. */
+    static final class CutSettings {
+        final int width;
+        final int height;
+        static final int BITS_PER_SECOND = 5_000_000;
+        final int bitsPerSecond;
+        volatile ViewPath path;
+        private volatile double x = 0.5;
+        private volatile double y = 0.5;
+        private volatile double zoom;
+        private volatile boolean following;
+
+        CutSettings(int width, int height, int bitsPerSecond) {
+            this.width = width;
+            this.height = height;
+            this.bitsPerSecond = bitsPerSecond;
+        }
+
+        void lookAt(double toX, double toY, double toZoom) {
+            x = toX;
+            y = toY;
+            zoom = toZoom;
+            apply();
+        }
+
+        /** Lets the follower point the view, or gives it back to the person. */
+        void following(boolean on) {
+            following = on;
+            zoom = on ? 0 : zoom;
+            apply();
+        }
+
+        boolean following() {
+            return following;
+        }
+
+        /** From the follower; does nothing while a person points the view. */
+        void follow(double toX) {
+            if (following) {
+                x = toX;
+                y = 0.5;
+                apply();
+            }
+        }
+
+        double goal() {
+            return x;
+        }
+
+        double zoom() {
+            return zoom;
+        }
+
+        /** The widest view of a camera with two lenses side by side, as a part of its picture. */
+        double widest() {
+            ViewPath to = path;
+            return to == null ? 0.5 : to.widest;
+        }
+
+        void apply() {
+            ViewPath to = path;
+            if (to != null) {
+                to.settle(following ? ViewPath.FOLLOW_SETTLE_MS : ViewPath.SETTLE_MS);
+                to.lookAt(x, y, zoom);
+            }
+        }
+    }
+
+    /** Points the view by itself, from another look at the same camera. */
+    interface Follower {
+        void start();
+
+        void stop();
+
+        String text();
+
+        String summary();
+    }
+
+    /** With a follower, the video waits this long, so that the view knows where the play goes. */
+    long lookAheadMs = 5_000;
+
+    /** Set before start, or null: a person points the view. */
+    Follower follower;
+    private final String camera;
+    private final String destination;
+    private final RtspSource.Login login;
+    /** Null: pass the camera's video on unchanged. */
+    private final StageMaker maker;
+    private final Route cameraRoute;
+    private final Route internetRoute;
+    /** Why the stream was not started; null when both sides answered. */
+    private volatile String problem;
+    private volatile long firstSentMs;
+    /** After this long without getting one picture out, the connection is dead, whatever Android says. */
+    long stuckMs = 6_000;
+    /** Ending in order may take this much longer than the video is held back; then it ends anyway. */
+    long finishMs = 10_000;
+    /** A second tap this soon is a double tap and not a second wish. */
+    private static final long DOUBLE_TAP_MS = 1_000;
+    private volatile long finishSince;
+    private volatile boolean finishing;
+    /** While finishing: everything from the camera is in the queue. */
+    private volatile boolean cameraDone;
+    private volatile boolean ended;
+    private volatile long writingSince;
+    private volatile boolean stuck;
+    private volatile byte[] sps;
+    private volatile byte[] pps;
+    private final ArrayDeque<Frame> queue = new ArrayDeque<>();
+    private volatile boolean stopped;
+    private boolean needKey = true;
+    private final SendRate rate = new SendRate(CutSettings.BITS_PER_SECOND);
+    private volatile VideoStage making;
+    private volatile RtspSource source;
+    private volatile RtmpSink sink;
+
+    volatile String cameraState = "Not started";
+    volatile String internetState = "Not started";
+    volatile long framesIn;
+    volatile long framesSent;
+    volatile long framesSkipped;
+    volatile long bytesSent;
+    volatile int cameraConnections;
+    volatile int internetConnections;
+    /** Time from a picture's arrival until it was ready to send; only with a stage. */
+    volatile long slowestStageMs;
+
+    Relay(String camera, String destination, RtspSource.Login login, StageMaker maker, Route cameraRoute, Route internetRoute) {
+        this.cameraRoute = cameraRoute;
+        this.internetRoute = internetRoute;
+        this.maker = maker;
+        this.camera = camera;
+        this.destination = destination;
+        this.login = login;
+    }
+
+    @Override
+    public void start() {
+        new Thread(() -> {
+            String wrong = check();
+            if (stopped) {
+                cameraState = "Stopped";
+                internetState = "Stopped";
+                return;
+            }
+            problem = wrong;
+            if (wrong == null) {
+                new Thread(this::readCamera, "camera").start();
+                new Thread(this::sendOut, "internet").start();
+                new Thread(this::watch, "watch").start();
+                if (follower != null) {
+                    follower.start();
+                }
+            }
+        }, "check").start();
+    }
+
+    /** Tries both sides before anything is sent, so that a wrong setup shows before the game and not during it. */
+    private String check() {
+        cameraState = "Checking";
+        internetState = "Checking";
+        StringBuilder wrong = new StringBuilder();
+        try (RtspSource from = new RtspSource(camera, login, cameraRoute)) {
+            source = from;
+            from.open();
+            cameraState = "Ready";
+        } catch (IOException | RuntimeException e) {
+            cameraState = "Not ready: " + reason(e);
+            wrong.append("\nCamera: ").append(reason(e));
+        }
+        try {
+            if (!stopped) {
+                RtmpSink.reach(destination, internetRoute);
+                internetState = "Ready";
+            }
+        } catch (IOException | RuntimeException e) {
+            internetState = "Not ready: " + reason(e);
+            wrong.append("\nInternet: ").append(reason(e));
+        }
+        return wrong.length() == 0 ? null : wrong.toString();
+    }
+
+    @Override
+    public boolean finished() {
+        return problem != null || ended;
+    }
+
+    @Override
+    public boolean finishing() {
+        return finishing && !ended && !stopped;
+    }
+
+    @Override
+    public boolean finish() {
+        if (finishing) {
+            return now() - finishSince < DOUBLE_TAP_MS;
+        }
+        if (stopped || framesSent == 0) {
+            return false;
+        }
+        finishSince = now();
+        finishing = true;
+        RtspSource from = source;
+        if (from != null) {
+            from.close();
+        }
+        if (follower != null) {
+            follower.stop();
+        }
+        return true;
+    }
+
+    @Override
+    public void stop() {
+        stopped = true;
+        synchronized (queue) {
+            queue.notifyAll();
+        }
+        RtspSource from = source;
+        if (from != null) {
+            from.close();
+        }
+        RtmpSink to = sink;
+        if (to != null) {
+            to.abort();
+        }
+        if (follower != null) {
+            follower.stop();
+        }
+        cameraRoute.close();
+        internetRoute.close();
+    }
+
+    private long holdMs() {
+        return follower == null ? 0 : lookAheadMs;
+    }
+
+    private void readCamera() {
+        int failures = 0;
+        while (!stopped && !finishing) {
+            cameraState = "Connecting";
+            try (RtspSource from = new RtspSource(camera, login, cameraRoute)) {
+                source = from;
+                from.open();
+                cameraConnections++;
+                synchronized (queue) {
+                    needKey = true;
+                }
+                cameraState = "Receiving";
+                if (from.headers.hevc && maker == null) {
+                    throw new IOException("The camera's full picture can only be sent with the cut-out on");
+                }
+                HoldBack hold = new HoldBack(holdMs());
+                while (!stopped && !finishing) {
+                    for (Frame arrived : arrivals(from)) {
+                        failures = 0;
+                        if (arrived.video) {
+                            framesIn++;
+                        }
+                        for (Frame frame : hold.add(arrived)) {
+                            pass(frame, from.headers);
+                        }
+                    }
+                    framesSkipped += from.takeLeftOut();
+                }
+                if (!stopped) {
+                    rest(hold, from.headers);
+                }
+            } catch (IOException | RuntimeException e) {
+                cameraState = "Lost: " + reason(e);
+            } finally {
+                VideoStage stage = making;
+                making = null;
+                if (stage != null) {
+                    stage.close();
+                }
+            }
+            pause(++failures, true);
+        }
+        cameraState = "Stopped";
+        synchronized (queue) {
+            cameraDone = true;
+            queue.notifyAll();
+        }
+    }
+
+    /** What the camera sent. When the person ends the stream, the camera's connection is closed, and that is no error. */
+    private java.util.List<Frame> arrivals(RtspSource from) throws IOException {
+        try {
+            return from.read();
+        } catch (IOException | RuntimeException e) {
+            if (finishing) {
+                return java.util.List.of();
+            }
+            throw e;
+        }
+    }
+
+    /** One picture or sound that has waited long enough. */
+    private void pass(Frame frame, Headers headers) throws IOException {
+        if (maker == null || !frame.video) {
+            if (frame.video) {
+                sps = headers.sps;
+                pps = headers.pps;
+            }
+            add(frame);
+            return;
+        }
+        if (making == null) {
+            if (!frame.key || headers.sps == null || headers.pps == null) {
+                framesSkipped++;
+                return;
+            }
+            making = maker.make(headers, new StageOut());
+            making.rate(rate.bitsPerSecond());
+        }
+        making.accept(frame);
+    }
+
+    /** The end: what is still held back goes out at its normal speed, so viewers see the last seconds too. */
+    private void rest(HoldBack hold, Headers headers) throws IOException {
+        cameraState = "Finishing";
+        long last = now();
+        while (!stopped && !hold.isEmpty()) {
+            try {
+                Thread.sleep(25);
+            } catch (InterruptedException e) {
+                return;
+            }
+            long time = now();
+            for (Frame frame : hold.later(time - last)) {
+                pass(frame, headers);
+            }
+            last = time;
+        }
+        if (making != null && !stopped) {
+            making.finish();
+        }
+    }
+
+    private final class StageOut implements VideoOut {
+        @Override
+        public void setup(byte[] newSps, byte[] newPps) {
+            sps = newSps;
+            pps = newPps;
+        }
+
+        @Override
+        public void video(Frame frame) {
+            slowestStageMs = Math.max(slowestStageMs, now() - frame.timeMs - holdMs());
+            add(frame);
+        }
+
+        @Override
+        public void skipped(int pictures) {
+            synchronized (queue) {
+                framesSkipped += pictures;
+            }
+        }
+    }
+
+    private void add(Frame frame) {
+        boolean changed = false;
+        synchronized (queue) {
+            if (frame.video && maker != null) {
+                changed = rate.update(now(), queue.isEmpty() ? 0 : frame.timeMs - queue.peekFirst().timeMs, bytesSent);
+            }
+        }
+        VideoStage stage = making;
+        if (changed && stage != null) {
+            stage.rate(rate.bitsPerSecond());
+        }
+        synchronized (queue) {
+            if (!queue.isEmpty() && frame.timeMs - queue.peekFirst().timeMs > MAX_BEHIND_MS) {
+                for (Frame old : queue) {
+                    framesSkipped += old.video ? 1 : 0;
+                }
+                queue.clear();
+                needKey = true;
+            }
+            if (needKey && !(frame.video && frame.key)) {
+                framesSkipped += frame.video ? 1 : 0;
+                return;
+            }
+            needKey = false;
+            queue.add(frame);
+            queue.notifyAll();
+        }
+    }
+
+    private Frame next() {
+        synchronized (queue) {
+            while (queue.isEmpty() && !stopped && !cameraDone) {
+                try {
+                    queue.wait(1_000);
+                } catch (InterruptedException e) {
+                    return null;
+                }
+            }
+            return queue.poll();
+        }
+    }
+
+    private boolean allSent() {
+        synchronized (queue) {
+            return cameraDone && queue.isEmpty();
+        }
+    }
+
+    private void sendOut() {
+        int failures = 0;
+        while (!stopped && !allSent()) {
+            // Wait for a picture first: a server may drop a sender that has nothing to send.
+            Frame first = next();
+            if (first == null) {
+                continue;
+            }
+            if (!(first.video && first.key)) {
+                framesSkipped += first.video ? 1 : 0;
+                continue;
+            }
+            internetState = "Connecting";
+            try (RtmpSink to = new RtmpSink(destination, internetRoute)) {
+                sink = to;
+                internetConnections++;
+                internetState = "Sending";
+                RtspSource from = source;
+                byte[] sentSps = sps;
+                byte[] sentPps = pps;
+                if (sentSps == null || sentPps == null || sentSps.length < 4) {
+                    throw new IOException("The camera did not describe its video");
+                }
+                to.videoSetup(sentSps, sentPps, 0);
+                if (from.aacConfig != null) {
+                    to.audioSetup(from.aacConfig, 0);
+                }
+                long start = first.timeMs;
+                long lastVideo = 0;
+                double nextAudio = -1;
+                double audioStep = from.aacRate > 0 ? AAC_SAMPLES * 1000.0 / from.aacRate : 0;
+                long before = bytesSent;
+                for (Frame frame = first; !stopped; frame = next()) {
+                    if (frame == null) {
+                        if (allSent()) {
+                            to.finish();
+                            break;
+                        }
+                        continue;
+                    }
+                    byte[] newSps = sps;
+                    byte[] newPps = pps;
+                    if (frame.video && frame.key
+                            && !(java.util.Arrays.equals(sentSps, newSps) && java.util.Arrays.equals(sentPps, newPps))) {
+                        sentSps = newSps;
+                        sentPps = newPps;
+                        to.videoSetup(sentSps, sentPps, lastVideo);
+                    }
+                    long time = frame.timeMs - start;
+                    if (frame.video) {
+                        lastVideo = Math.max(lastVideo, time);
+                        writingSince = now();
+                        to.send(frame, lastVideo);
+                        framesSent++;
+                    } else if (time >= 0) {
+                        // The camera's own sound times jitter and sometimes repeat: space the blocks evenly,
+                        // and go back to the camera's time only after a gap or real drift.
+                        if (nextAudio < 0 || time - nextAudio > MAX_AUDIO_DRIFT_MS) {
+                            nextAudio = time;
+                        } else if (nextAudio - time > MAX_AUDIO_DRIFT_MS) {
+                            continue;
+                        }
+                        writingSince = now();
+                        to.send(frame, Math.round(nextAudio));
+                        nextAudio += audioStep;
+                    }
+                    writingSince = 0;
+                    bytesSent = before + to.bytesSent;
+                    if (firstSentMs == 0) {
+                        firstSentMs = now();
+                    }
+                    failures = 0;
+                }
+            } catch (IOException | RuntimeException e) {
+                internetState = "Lost: " + (stuck ? "nothing got through for " + stuckMs / 1000 + " seconds" : reason(e));
+            } finally {
+                writingSince = 0;
+                stuck = false;
+            }
+            if (!allSent()) {
+                pause(++failures, false);
+            }
+        }
+        internetState = "Stopped";
+        ended = finishing;
+    }
+
+    /** A dead mobile connection gives no error for many minutes: writing just waits. */
+    private void watch() {
+        while (!stopped && !ended) {
+            if (finishing && now() - finishSince > holdMs() + finishMs) {
+                stop();
+                ended = true;
+                return;
+            }
+            long since = writingSince;
+            RtmpSink to = sink;
+            if (since != 0 && now() - since > stuckMs && to != null) {
+                stuck = true;
+                writingSince = 0;
+                to.abort();
+            }
+            try {
+                Thread.sleep(200);
+            } catch (InterruptedException e) {
+                return;
+            }
+        }
+    }
+
+    private static String reason(Exception e) {
+        return e instanceof IOException && e.getMessage() != null ? e.getMessage() : e.getClass().getSimpleName();
+    }
+
+    private void pause(int failures, boolean camera) {
+        long until = System.nanoTime() + Math.min(10_000L, 500L << Math.min(failures, 5)) * 1_000_000;
+        while (!stopped && !(camera && finishing) && System.nanoTime() < until) {
+            try {
+                Thread.sleep(100);
+            } catch (InterruptedException e) {
+                return;
+            }
+        }
+    }
+
+    @Override
+    public String text() {
+        if (problem != null) {
+            return "NOT STREAMING. Fix this, then tap Start again:" + problem;
+        }
+        return (finishing() ? "Finishing: the last seconds are on their way.\n" : "") + "Camera: " + cameraState + "\nInternet: " + internetState + (internetRoute.mobile() ? " (mobile data)" : "")
+                + "\nPictures sent: " + framesSent + ", left out: " + framesSkipped
+                + (rate.lowered() ? "\nSlow connection: the picture is softer for now" : "")
+                + (follower == null ? "" : "\n" + follower.text()) + "\n" + used(bytesSent, now() - firstSentMs);
+    }
+
+    /** What the stream has cost so far and, after a minute, what a whole game would. */
+    private String used(long bytes, long ms) {
+        String text = (internetRoute.mobile() ? "Mobile data used: about " : "Sent: ") + bytes / 1_000_000 + " MB";
+        return firstSentMs == 0 || ms < 60_000 ? text
+                : text + String.format(java.util.Locale.ROOT, " (%.1f GB in 100 minutes)", bytes / 1e9 * 6_000_000 / ms);
+    }
+
+    private static long now() {
+        return System.nanoTime() / 1_000_000;
+    }
+
+    @Override
+    public String summary() {
+        return (problem == null ? "" : "NOT STREAMING ") + "camera=" + cameraState + " internet=" + internetState + " in=" + framesIn + " sent=" + framesSent
+                + " skipped=" + framesSkipped + " kB=" + bytesSent / 1000 + " cameraConnections=" + cameraConnections
+                + " internetConnections=" + internetConnections
+                + " slowestStageMs=" + slowestStageMs + " rate=" + rate.bitsPerSecond() / 1000 + (follower == null ? "" : follower.summary());
+    }
+}

@@ -1,0 +1,372 @@
+package org.soccercam.livesender;
+
+import android.app.Activity;
+import android.content.Intent;
+import android.content.pm.ApplicationInfo;
+import android.os.Build;
+import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
+import android.text.InputType;
+import android.view.View;
+import android.view.WindowInsets;
+import android.widget.Button;
+import android.widget.CheckBox;
+import android.widget.EditText;
+import android.widget.LinearLayout;
+import android.widget.ScrollView;
+import android.widget.SeekBar;
+import android.widget.TextView;
+
+/** One screen: where the camera is, where the stream goes, and Start or Stop. */
+public final class MainActivity extends Activity {
+    /** The last job on the screen: its result stays there when it has ended. */
+    private Job shown;
+    private final Handler handler = new Handler(Looper.getMainLooper());
+    private EditText camera;
+    private EditText user;
+    private EditText password;
+    private EditText destination;
+    private CheckBox cut;
+    private CheckBox split;
+    private CheckBox follow;
+    private Button show;
+    private int webPort = 80;
+    /** Test builds only: show the app over the lock screen. */
+    static boolean overLock;
+    private FieldView field;
+    private TextView hint;
+    private volatile boolean fetching;
+    private SeekBar pan;
+    private SeekBar zoom;
+    private Button button;
+    private Button test;
+    private TextView status;
+
+    @Override
+    protected void onCreate(Bundle saved) {
+        super.onCreate(saved);
+        LinearLayout list = new LinearLayout(this);
+        list.setOrientation(LinearLayout.VERTICAL);
+        int gap = (int) (16 * getResources().getDisplayMetrics().density);
+        list.setPadding(gap, gap, gap, gap);
+        camera = field(list, R.string.camera, InputType.TYPE_TEXT_VARIATION_URI);
+        user = field(list, R.string.user, InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
+        user.setText("admin");
+        password = field(list, R.string.password, InputType.TYPE_TEXT_VARIATION_PASSWORD);
+        destination = field(list, R.string.destination, InputType.TYPE_TEXT_VARIATION_PASSWORD);
+        Button seam = new Button(this);
+        seam.setText(R.string.seam);
+        seam.setOnClickListener(v -> lineUp());
+        list.addView(seam);
+        cut = new CheckBox(this);
+        cut.setText(R.string.cut);
+        cut.setChecked(true);
+        list.addView(cut);
+        split = new CheckBox(this);
+        split.setText(R.string.split);
+        split.setChecked(true);
+        list.addView(split);
+        follow = new CheckBox(this);
+        follow.setText(R.string.follow);
+        // A stream may be running already, for example when the phone was turned.
+        follow.setChecked(SendService.VIEW.following());
+        follow.setOnCheckedChangeListener((box, on) -> {
+            SendService.VIEW.following(on);
+            tellPoints();
+        });
+        list.addView(follow);
+        show = new Button(this);
+        show.setText(R.string.show_field);
+        show.setOnClickListener(v -> fetchField());
+        list.addView(show);
+        hint = new TextView(this);
+        list.addView(hint);
+        field = new FieldView(this, this::tellPoints);
+        list.addView(field);
+        tellPoints();
+        pan = slider(list, R.string.pan, (int) Math.round(SendService.VIEW.goal() * 100));
+        zoom = slider(list, R.string.zoom, (int) Math.round(SendService.VIEW.zoom() * 100));
+        button = new Button(this);
+        button.setOnClickListener(v -> startOrStop());
+        list.addView(button);
+        test = new Button(this);
+        test.setText(R.string.test);
+        test.setOnClickListener(v -> {
+            askForNotifications();
+            SendService.start(this, new PhoneTest(this, 60));
+        });
+        list.addView(test);
+        status = new TextView(this);
+        status.setTextIsSelectable(true);
+        status.setTextSize(16);
+        status.setPadding(0, gap, 0, 0);
+        list.addView(status);
+        ScrollView scroll = new ScrollView(this);
+        scroll.addView(list);
+        if (Build.VERSION.SDK_INT >= 30) {
+            scroll.setOnApplyWindowInsetsListener((v, insets) -> {
+                android.graphics.Insets bars = insets.getInsets(WindowInsets.Type.systemBars() | WindowInsets.Type.ime());
+                v.setPadding(bars.left, bars.top, bars.right, bars.bottom);
+                return insets;
+            });
+        }
+        setContentView(scroll);
+        fromDeveloper(getIntent());
+    }
+
+    @Override
+    protected void onNewIntent(Intent intent) {
+        super.onNewIntent(intent);
+        fromDeveloper(intent);
+    }
+
+    /**
+     * Test builds take their settings from the developer's computer. A release build ignores them,
+     * because any app on the phone could send them.
+     */
+    private void fromDeveloper(Intent intent) {
+        if ((getApplicationInfo().flags & ApplicationInfo.FLAG_DEBUGGABLE) == 0) {
+            return;
+        }
+        if (intent.getBooleanExtra("overLock", false) && Build.VERSION.SDK_INT >= 27) {
+            setShowWhenLocked(true);
+            overLock = true;
+        }
+        if (intent.getBooleanExtra("stop", false)) {
+            SendService.end(this);
+            return;
+        }
+        if (intent.hasExtra("testSeconds") && SendService.job == null) {
+            SendService.start(this, new PhoneTest(this, intent.getIntExtra("testSeconds", 60)));
+            return;
+        }
+        if (intent.hasExtra("lookX")) {
+            SendService.VIEW.lookAt(intent.getFloatExtra("lookX", 0.5f), intent.getFloatExtra("lookY", 0.5f),
+                    intent.getFloatExtra("zoom", 0));
+        }
+        webPort = intent.getIntExtra("webPort", webPort);
+        String from = intent.getStringExtra("camera");
+        String to = intent.getStringExtra("destination");
+        int helper = intent.getIntExtra("loginHelper", 0);
+        String small = intent.getStringExtra("small");
+        float[] outline = intent.getFloatArrayExtra("outline");
+        if (small != null && outline == null && helper > 0) {
+            follow.setChecked(true);
+            fetchField(small, Logins.helper(helper), intent.getBooleanExtra("split", false));
+            return;
+        }
+        if (from != null && to != null && helper > 0 && SendService.job == null) {
+            boolean overWifi = intent.getBooleanExtra("split", false);
+            Relay relay = SendService.relay(this, from, to, Logins.helper(helper), intent.getBooleanExtra("cut", false), overWifi);
+            if (small != null) {
+                double[][] points = new double[outline.length / 2][];
+                for (int i = 0; i < points.length; i++) {
+                    points[i] = new double[] {outline[2 * i], outline[2 * i + 1]};
+                }
+                follow.setChecked(true);
+                SendService.following(this, relay, small, Logins.helper(helper), overWifi, Outline.field(points));
+            }
+            SendService.start(this, relay);
+        }
+    }
+
+    private EditText field(LinearLayout list, int label, int type) {
+        TextView text = new TextView(this);
+        text.setText(label);
+        EditText edit = new EditText(this);
+        edit.setId(View.generateViewId());
+        edit.setInputType(InputType.TYPE_CLASS_TEXT | type);
+        edit.setSaveEnabled(false);
+        text.setLabelFor(edit.getId());
+        list.addView(text);
+        list.addView(edit);
+        return edit;
+    }
+
+    private SeekBar slider(LinearLayout list, int label, int value) {
+        TextView text = new TextView(this);
+        text.setText(label);
+        SeekBar bar = new SeekBar(this);
+        bar.setId(View.generateViewId());
+        bar.setMax(100);
+        bar.setProgress(value);
+        bar.setSaveEnabled(false);
+        text.setLabelFor(bar.getId());
+        bar.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
+            @Override
+            public void onProgressChanged(SeekBar b, int now, boolean byHand) {
+                if (byHand) {
+                    follow.setChecked(false);
+                    byHand();
+                }
+            }
+
+            @Override
+            public void onStartTrackingTouch(SeekBar b) {}
+
+            @Override
+            public void onStopTrackingTouch(SeekBar b) {}
+        });
+        list.addView(text);
+        list.addView(bar);
+        return bar;
+    }
+
+    /** The view goes where the two sliders say. */
+    private void byHand() {
+        SendService.VIEW.following(false);
+        SendService.VIEW.lookAt(pan.getProgress() / 100.0, 0.5, zoom.getProgress() / 100.0);
+    }
+
+    private void askForNotifications() {
+        if (Build.VERSION.SDK_INT >= 33) {
+            requestPermissions(new String[] {"android.permission.POST_NOTIFICATIONS"}, 1);
+        }
+    }
+
+    private void startOrStop() {
+        if (SendService.job != null) {
+            SendService.end(this);
+            handler.removeCallbacksAndMessages(null);
+            show();
+            return;
+        }
+        String from = Addresses.camera(camera.getText().toString().trim(), cut.isChecked());
+        String to = Addresses.destination(destination.getText().toString().trim());
+        if (from.isEmpty() || to.isEmpty()) {
+            status.setText(R.string.missing);
+            return;
+        }
+        boolean following = follow.isChecked() && cut.isChecked();
+        if (following && Addresses.small(from) == null) {
+            status.setText(R.string.no_small);
+            return;
+        }
+        if (following && !Outline.possible(FieldView.points())) {
+            status.setText(R.string.points_first);
+            return;
+        }
+        askForNotifications();
+        if (!following) {
+            byHand();
+        }
+        Relay relay = SendService.relay(this, from, to, login(), cut.isChecked(), split.isChecked());
+        SendService.start(this, following ? SendService.following(this, relay, Addresses.small(from), login(), split.isChecked(),
+                Outline.field(FieldView.points())) : relay);
+    }
+
+    private void lineUp() {
+        String host = Addresses.host(camera.getText().toString().trim());
+        if (host.isEmpty() || password.length() == 0) {
+            status.setText(R.string.seam_missing);
+            return;
+        }
+        SeamActivity.target = new SeamActivity.Target(host, webPort, user.getText().toString().trim(), password.getText().toString(),
+                split.isChecked());
+        startActivity(new Intent(this, SeamActivity.class));
+    }
+
+    private RtspSource.Login login() {
+        return Logins.password(user.getText().toString().trim(), password.getText().toString());
+    }
+
+    /** Gets one picture from the camera's small stream, to tap the field on. */
+    private void fetchField() {
+        String from = Addresses.small(Addresses.camera(camera.getText().toString().trim(), true));
+        if (from == null) {
+            hint.setText(R.string.no_small);
+            return;
+        }
+        fetchField(from, login(), split.isChecked());
+    }
+
+    private void fetchField(String from, RtspSource.Login login, boolean overWifi) {
+        if (fetching) {
+            return;
+        }
+        fetching = true;
+        hint.setText(R.string.fetching);
+        new Thread(() -> {
+            Route route = SendService.toCamera(this, overWifi);
+            String[] wrong = new String[1];
+            try {
+                SmallStream.read(new RtspSource(from, login, route), new Scout.Pictures() {
+                    @Override
+                    public boolean wanted(long timeMs) {
+                        return true;
+                    }
+
+                    @Override
+                    public boolean picture(java.nio.ByteBuffer brightness, int stride, int width, int height, long timeMs) {
+                        byte[] grey = Shrink.grey(brightness, stride, width, height, width, height);
+                        int[] colors = new int[grey.length];
+                        for (int i = 0; i < colors.length; i++) {
+                            colors[i] = 0xff000000 | (grey[i] & 255) * 0x010101;
+                        }
+                        FieldView.picture = android.graphics.Bitmap.createBitmap(colors, width, height, android.graphics.Bitmap.Config.ARGB_8888);
+                        return false;
+                    }
+                });
+            } catch (java.io.IOException | RuntimeException e) {
+                wrong[0] = getString(R.string.no_picture, e.getMessage());
+            }
+            route.close();
+            fetching = false;
+            runOnUiThread(() -> {
+                FieldView.POINTS.clear();
+                field.requestLayout();
+                field.invalidate();
+                tellPoints();
+                if (wrong[0] != null) {
+                    hint.setText(wrong[0]);
+                }
+            });
+        }, "field picture").start();
+    }
+
+    /** Which point comes next, or that the field is ready. */
+    private void tellPoints() {
+        int shown = follow.isChecked() ? View.VISIBLE : View.GONE;
+        for (View part : new View[] {show, hint, field}) {
+            part.setVisibility(shown);
+        }
+        int next = FieldView.POINTS.size();
+        hint.setText(FieldView.picture == null ? getString(R.string.point_the_camera)
+                : next < Outline.POINTS ? getString(R.string.tap_next, next + 1, getResources().getStringArray(R.array.field_points)[next])
+                : getString(Outline.possible(FieldView.points()) ? R.string.field_ready : R.string.field_wrong));
+    }
+
+    @Override
+    protected void onResume() {
+        super.onResume();
+        handler.post(this::show);
+    }
+
+    @Override
+    protected void onPause() {
+        super.onPause();
+        handler.removeCallbacksAndMessages(null);
+    }
+
+    private void show() {
+        Job job = SendService.job;
+        button.setText(job == null ? R.string.start : job instanceof PhoneTest ? R.string.stop_test
+                : job.finishing() ? R.string.finishing : R.string.stop);
+        test.setEnabled(job == null);
+        if (job != null) {
+            shown = job;
+            status.setText(job.text());
+        } else if (shown != null) {
+            status.setText(shown.text());
+        } else if (status.length() == 0 && PhoneTest.file(this).exists()) {
+            try {
+                status.setText(new String(java.nio.file.Files.readAllBytes(PhoneTest.file(this).toPath()),
+                        java.nio.charset.StandardCharsets.UTF_8));
+            } catch (java.io.IOException e) {
+                status.setText(R.string.unreadable);
+            }
+        }
+        handler.postDelayed(this::show, 1_000);
+    }
+}

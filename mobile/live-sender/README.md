@@ -1,0 +1,89 @@
+# Live sender (experiment)
+
+A small Android app that takes a camera's stream (RTSP) at the field and sends it on to an RTMP or RTMPS address, such as
+YouTube Live. It either cuts a 1080p view out of the full picture, or passes an H.264 stream on unchanged. It is a test app, not
+part of a Soccer-Cam release.
+
+- `RtspSource` reads the camera, `RtmpSink` sends, `Relay` joins them. These are plain Java and also run on a computer.
+- `CutOut` opens the picture on the phone's video chip (H.264 or H.265), cuts out the view on the graphics chip and encodes it as
+  H.264 at 5 Mbps. `ViewPath` moves the view smoothly and keeps it inside the picture. A person points it with two sliders, or it
+  follows the play by itself.
+- Following the play: `Scout` opens the camera's small stream as well and `PlayFinder` finds the most movement on the field in it,
+  four times a second and without a model. Meanwhile `HoldBack` keeps the full picture for 5 seconds, still encoded, so the view is
+  there when the play arrives. Viewers see everything 5 seconds later. Stop lets
+  those last 5 seconds out before it ends; a second tap ends at once, and without internet it ends by itself after 15 seconds. A person marks the field once with six taps (`Outline`);
+  moving a slider takes the view over. If the small stream fails, the view stays where it is and the live stream goes on.
+- `PhoneTest` ("Test this phone") runs a generated 7680x2160 clip through the cut-out for 100 minutes and notes speed, delay,
+  battery and heat every minute. It needs no camera and sends nothing, so it says nothing about Wi-Fi or mobile internet.
+- "Camera over Wi-Fi, stream over mobile data" is for a field: the phone is on a Wi-Fi that has the camera but no internet.
+  `PhoneRoute` ties each connection to its own network. If one is missing, the connection fails and the app says why; it never
+  switches to the other one. Before a stream starts, the app tries both sides and shows "NOT STREAMING" with the reason if one
+  does not answer. The screen shows about how much mobile data the stream has used. Switch a VPN off first.
+- Each side reconnects by itself, also when a mobile connection dies without an error: after 6 seconds without one picture getting
+  through, the app connects again.
+- When the mobile connection gets slow, the cut-out drops straight to what gets through (5, 3, 1.75, 1 or 0.6 Mbps) and tries higher
+  again after 10 seconds, later if that fails: a softer picture that keeps moving (`SendRate`). If even that is too much and it
+  falls more than 4 seconds behind, pictures are left out up to the next complete one, so the stream stays close to live. Passed on
+  unchanged, a stream can only leave pictures out.
+- The camera's recording is not touched: the app only reads a stream and changes no camera setting.
+- The camera password and the stream key are typed on the phone and are not saved. For a Reolink camera its number address is
+  enough, and for YouTube the stream key; other cameras and servers need the full address.
+
+## Limits
+
+- H.264 or H.265 video and AAC sound. The full picture of a Reolink Duo 3 (7680x2160, H.265) needs a phone whose video chip opens
+  it; many stop at 4096 pixels wide, and the app then says so. Its small stream is 1536x432 H.264.
+- When the camera's Wi-Fi or the phone's video chip is too slow, pictures are left out up to the next complete one. The app does not
+  switch to the camera's small stream by itself.
+- A camera may send more than its settings say, for example up to 35 Mbps with a raised limit. A Pixel 5a kept up with a made-up
+  4096x1152 clip of 36 Mbps for two minutes. 7680x2160 at that rate, and the same over Wi-Fi, have not been tried.
+- When the camera's connection drops while the app follows the play, viewers also miss the 5 seconds that were waiting, and the
+  picture stands still until 5 new seconds have come in.
+- Sound and picture are lined up by when they arrive, not by the camera's own clock report.
+
+- Following was chosen on recorded games and has been tried on a phone only with a made-up game (Pixel 5a, 4096x1152): not yet with a
+  real camera, not with 7680x2160, and not for a whole game. It follows movement, not the ball: a long pass or a keeper alone with the
+  ball can be outside the view.
+
+## Lining up the camera's two pictures
+
+A camera with two lenses, such as the Reolink Duo 3, puts two pictures side by side. "Line up the camera's two pictures" shows the
+strip where they meet, with a fresh picture about every second. The halves are moved by the app itself, by dragging the right half
+with one finger, or with buttons. It needs the camera's Wi-Fi, no internet. It reads and writes the
+camera's own setting for this (`GetStitch`, `SetStitch`: distance, sideways, up/down) and nothing else. The camera keeps the values
+when it is switched off. "Back to before" restores what it had when the first change was made, also after the app was closed;
+"Factory" restores what it came with.
+
+- "Line up by itself" pushes the halves apart for a moment, so that the strip where they meet is in the picture twice, measures how
+  far apart the two are, checks that at a second setting, and sets the values that fit. If the pictures don't say it clearly, it
+  says so and puts back what the camera had, also after a lost connection or when the app was closed in the middle. The recording
+  shows the jumps, so do it before the game.
+- Tried with a real Duo 3 on December 25, 2026, through a window with an insect screen, run on a computer: from three different
+  starting values it ended at up/down 14 or 15 and sideways 8 to 10, four times out of four, and the lawn ran straight across the seam. Not tried yet: on a field, and from a
+  phone. Always look at the result before the game.
+- Sideways is measured at about a third of the picture's height, where most of the play is. Things right in front of the camera
+  stay shifted.
+- "Keep" (or "Looks good") adds the time and the values to `lined-up.txt` in the app's own files.
+- One setting fits one distance: line up at the distance where most of the game happens.
+- Measured on a Duo 3: one step of up/down moves the halves about 2.5 rows against each other (the right one goes up), one step of
+  "sideways +" brings them about 1.7 columns closer together. A change is confirmed after about a quarter of a second.
+- What the screen shows as set is what the camera answered, never what was tapped. A change that got lost is not repeated by itself.
+- Tried with a real Duo 3 indoors on December 25, 2026, with the phone's calls passed on by a computer: a step of 34 to 40 rows
+  became 0 to 4 at every depth in the room with 16 steps up, and "Back to before" restored the old values. Not tried yet: a phone
+  that talks to the camera directly, and a whole field.
+
+## Build
+
+`ANDROID_HOME=<sdk> ./build.sh` makes `build/live-sender-debug.apk` (needs platform 35, build-tools 35.0.0, a JDK 17 or later, and
+ffmpeg for the test clip). `CLIP=4096x1152 ./build.sh` makes a build for trying the phone test on phones that stop at 4096,
+and `RATE=35` a clip of about that many Mbps instead of 20.
+
+`./test.sh` checks the parts that need no phone.
+
+`python test/phone_check.py` tries the app on a phone against a made-up camera with a real Duo 3's habits: a small stream that never says its
+pictures come in order, and now and then two pictures with the same time. A Pixel 5a stopped following the play because of the first and
+lost pictures because of the second, and clips made by an encoder show neither. Run it after every change to how the app reads or opens video.
+
+A debuggable build also takes its settings over adb (`camera`, `destination`, `loginHelper` and more, see `MainActivity`). `loginHelper`
+is a port on the phone, forwarded with `adb reverse`, where the developer's computer signs the camera's login challenges, so that
+the password never reaches the phone. A release build ignores all of these.

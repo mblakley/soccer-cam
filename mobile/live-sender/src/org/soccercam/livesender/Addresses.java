@@ -1,0 +1,31 @@
+package org.soccercam.livesender;
+
+/** Fills in what nobody should have to type at a field. A full address is left as it is. */
+final class Addresses {
+    private Addresses() {}
+
+    /** From a Reolink camera's number address: the full picture for the cut-out, or the small stream to pass on. */
+    static String camera(String typed, boolean cut) {
+        if (typed.isEmpty() || typed.contains("://")) {
+            return typed;
+        }
+        return "rtsp://" + typed + (typed.contains(":") ? "" : ":554") + "/h264Preview_01_" + (cut ? "main" : "sub");
+    }
+
+    /** The same camera's small stream, or null when the address does not tell. */
+    static String small(String camera) {
+        return camera.contains("Preview_01_main") ? camera.replace("Preview_01_main", "Preview_01_sub") : null;
+    }
+
+    /** The camera's own address in what was typed, or empty. */
+    static String host(String typed) {
+        String rest = typed.substring(typed.indexOf("://") < 0 ? 0 : typed.indexOf("://") + 3).split("/", 2)[0];
+        rest = rest.substring(rest.lastIndexOf('@') + 1);
+        return rest.contains(":") ? rest.substring(0, rest.indexOf(':')) : rest;
+    }
+
+    /** From a YouTube stream key. */
+    static String destination(String typed) {
+        return typed.isEmpty() || typed.contains("://") ? typed : "rtmps://a.rtmps.youtube.com:443/live2/" + typed;
+    }
+}
