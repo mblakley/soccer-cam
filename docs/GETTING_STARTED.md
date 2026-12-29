@@ -97,7 +97,7 @@ For a Mac with an Apple chip (M1 or later) and macOS 14 or later.
 4. If macOS asks whether Soccer-Cam may find devices on your local network, click **Allow**. Without it, it cannot reach the camera.
 5. Click **Save and start**.
 
-Soccer-Cam opens by itself when you log in; turn that off with **Open at login** in its menu. It works only while it is open, so leave it open, and leave the Mac on while a game is processed. It keeps the Mac from going to sleep by itself while it has work, but not when you close a laptop's lid.
+Soccer-Cam opens by itself when you log in; turn that off with **Open at login** in its menu. It works only while it is open, so leave it open, and leave the Mac on while a game is processed. A 90-minute game takes roughly 9 hours on an M5, and longer on older or smaller chips. It keeps the Mac from going to sleep by itself while it has work, but not when you close a laptop's lid.
 
 To update, download the new version, choose **Quit Soccer-Cam** in the menu, and drag the new one to Applications. Your settings and videos stay. To remove it, turn off **Open at login**, quit it, and drag it from Applications to the Trash. Your settings are in `~/Library/Application Support/Soccer-Cam`.
 
