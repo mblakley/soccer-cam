@@ -3,6 +3,7 @@
 import asyncio
 import os
 import plistlib
+import subprocess
 import sys
 import time
 from pathlib import Path
@@ -49,6 +50,7 @@ def test_the_service_is_started_again_when_it_ends(tmp_path, monkeypatch):
     assert _starts(tmp_path, 2) == 2
     running.stop()
     assert running._process.returncode == 0
+    assert (tmp_path / "out.previous.log").exists()
 
 
 def test_restart_and_stop_let_the_service_end_by_itself(tmp_path):
@@ -73,6 +75,30 @@ def test_a_service_that_does_not_end_is_killed(tmp_path, monkeypatch):
     assert running._process.returncode is not None
     running._stopping.set()
     running._start_now.set()
+
+
+@pytest.mark.parametrize("by_itself", [True, False])
+def test_the_service_ends_cleanly_by_itself_and_with_the_app(by_itself):
+    """Waiting for the app in ``sys.stdin`` made Python abort at every restart."""
+    script = (
+        "import sys, threading, time; from video_grouper.mac import service; "
+        "gone = threading.Event(); "
+        "threading.Thread(target=service._when_app_ends, args=(gone.set,), "
+        "daemon=True).start(); time.sleep(0.2); print('up', flush=True); "
+        + ("" if by_itself else "gone.wait(20) or sys.exit(3)")
+    )
+    child = subprocess.Popen(
+        [sys.executable, "-c", script], stdin=subprocess.PIPE, stdout=subprocess.PIPE
+    )
+    with child:
+        assert child.stdout.readline() == b"up\n"
+        if by_itself:
+            child.stdout.read()
+            child.wait(20)
+        else:
+            child.stdin.close()
+            child.wait(20)
+        assert child.returncode == 0
 
 
 @pytest.mark.asyncio

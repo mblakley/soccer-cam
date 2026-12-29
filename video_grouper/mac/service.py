@@ -99,7 +99,10 @@ class Service:
         while not self._stopping.is_set():
             self._start_now.clear()
             started = time.monotonic()
-            # Its own log is in the video folder. This has what comes before that.
+            # Its own log is in the video folder. This has what comes before that, and
+            # why it crashed, if it did.
+            if self._output.exists():
+                self._output.replace(self._output.with_suffix(".previous.log"))
             with open(self._output, "wb") as output:
                 self._process = subprocess.Popen(
                     self._command,
@@ -139,8 +142,9 @@ def restart_service() -> None:
 
 def _when_app_ends(end: Callable[[], None]) -> None:
     """Call *end* when the menu-bar app closes our standard input or is gone."""
-    with contextlib.suppress(OSError, ValueError):
-        while sys.stdin.buffer.read(1024):
+    # Not sys.stdin: Python aborts when it ends while a thread waits in that.
+    with contextlib.suppress(OSError):
+        while os.read(0, 1024):
             pass
     end()
     time.sleep(END_SECONDS)

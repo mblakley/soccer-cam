@@ -112,9 +112,8 @@ def _mac_places() -> str:
     movies = Path.home() / "Movies"
     rows = _button(str(movies), "Movies", free_space(str(movies)))
     for drive in sorted(Path("/Volumes").iterdir()):
-        if drive.is_symlink():  # the Mac's own disk
-            continue
-        if drive.is_mount():
+        # Not the link to the Mac's own disk, nor disk images and recovery disks.
+        if drive.is_mount() and not drive.is_symlink() and os.access(drive, os.W_OK):
             rows += _button(str(drive), drive.name, free_space(str(drive)))
     return rows + _button("/", "This Mac", free_space("/"))
 
