@@ -7,7 +7,7 @@ from types import SimpleNamespace
 import numpy as np
 import pytest
 
-from video_grouper.inference import hare_mac, hare_search
+from video_grouper.inference import hare_mac, hare_search, ort_cuda
 
 CPU, COREML = "CPUExecutionProvider", "CoreMLExecutionProvider"
 SPEC = {"offsets": [-2, 0, 2], "crop": 32, "diff": True}
@@ -60,6 +60,7 @@ def _runtime(monkeypatch, wrong=(), broken=(), source=b"model"):
 @pytest.fixture
 def folder(tmp_path, monkeypatch):
     monkeypatch.setattr(Path, "home", lambda: tmp_path / "home")
+    monkeypatch.setattr(ort_cuda.platform, "mac_ver", lambda: ("27.0", (), ""))
     (tmp_path / "hare.onnx").write_bytes(b"model")
     (tmp_path / hare_mac.COPY_FILE).write_bytes(b"copy")
     return tmp_path

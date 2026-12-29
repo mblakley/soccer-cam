@@ -115,7 +115,7 @@ def _open_core_ml(ort: Any, model: str | bytes, providers: list, kwargs: dict) -
     gives other results."""
     choices = [providers]
     if not isinstance(model, bytes):  # a model from memory is never written to disk
-        folder = compiled_copy_folder(ort, model)
+        folder = _compiled_copy_folder(ort, model)
         kept = {**_COREML_OPTIONS, "ModelCacheDirectory": str(folder)}
         choices.insert(
             0, [(p[0], kept) if p[0] == _COREML_PROVIDER else p for p in providers]
@@ -141,7 +141,22 @@ def _open_core_ml(ort: Any, model: str | bytes, providers: list, kwargs: dict) -
     return ort.InferenceSession(model, providers=["CPUExecutionProvider"], **kwargs)
 
 
-def compiled_copy_folder(ort: Any, model: str) -> Path:
+def open_core_ml_unchecked(ort: Any, model: str, units: str, sizes: dict) -> Any:
+    """A session on Core ML with the model's named *sizes* fixed. The caller compares its
+    results with the processor's before it uses them (``hare_mac``)."""
+    options = ort.SessionOptions()
+    for name, size in sizes.items():
+        options.add_free_dimension_override_by_name(name, size)
+    settings = {
+        **_COREML_OPTIONS,
+        "MLComputeUnits": units,
+        "ModelCacheDirectory": str(_compiled_copy_folder(ort, model)),
+    }
+    providers = [(_COREML_PROVIDER, settings), "CPUExecutionProvider"]
+    return ort.InferenceSession(model, options, providers=providers)
+
+
+def _compiled_copy_folder(ort: Any, model: str) -> Path:
     """Where macOS keeps this model as it compiled it.
 
     Compiling the ball model takes half a minute, and without this a copy is left in

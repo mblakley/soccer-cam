@@ -16,7 +16,10 @@ import cv2
 import numpy as np
 
 from video_grouper.inference.hare_search import BATCH, crop_input
-from video_grouper.inference.ort_cuda import compiled_copy_folder
+from video_grouper.inference.ort_cuda import (
+    create_ort_session,
+    open_core_ml_unchecked,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -63,7 +66,7 @@ def open_on_mac(folder: Path, spec: dict) -> tuple[Any, int] | None:
         return None
     model = folder / "hare.onnx"
     crops = drawn_balls(spec, COPY_BATCH)
-    original = ort.InferenceSession(str(model), providers=["CPUExecutionProvider"])
+    original = create_ort_session(ort, str(model), providers=["CPUExecutionProvider"])
     expected = original.run(_OUTPUTS, {"crops": crops})
     for path, units, batch in (
         (folder / COPY_FILE, "CPUAndNeuralEngine", COPY_BATCH),
@@ -73,7 +76,8 @@ def open_on_mac(folder: Path, spec: dict) -> tuple[Any, int] | None:
         if not path.is_file():
             continue
         try:
-            session = _open(ort, path, units, batch, spec["crop"])
+            sizes = {"n": batch, "h": spec["crop"], "w": spec["crop"]}
+            session = open_core_ml_unchecked(ort, str(path), units, sizes)
             made_from = session.get_modelmeta().custom_metadata_map.get(SOURCE_KEY)
             if path != model and made_from != sha256(model.read_bytes()).hexdigest():
                 raise ValueError("the copy was made from another model")
@@ -91,18 +95,3 @@ def open_on_mac(folder: Path, spec: dict) -> tuple[Any, int] | None:
         logger.info("detect: the small model runs on the %s", chip)
         return session, batch
     return None
-
-
-def _open(ort: Any, path: Path, units: str, batch: int, size: int) -> Any:
-    options = ort.SessionOptions()
-    for name, length in (("n", batch), ("h", size), ("w", size)):
-        options.add_free_dimension_override_by_name(name, length)
-    settings = {
-        "ModelFormat": "MLProgram",
-        "MLComputeUnits": units,
-        "RequireStaticInputShapes": "1",
-        "ModelCacheDirectory": str(compiled_copy_folder(ort, str(path))),
-    }
-    return ort.InferenceSession(
-        str(path), options, providers=[(_PROVIDER, settings), "CPUExecutionProvider"]
-    )
