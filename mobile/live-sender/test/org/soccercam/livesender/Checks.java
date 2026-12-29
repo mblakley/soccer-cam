@@ -37,6 +37,7 @@ final class Checks {
         finder();
         lookAhead();
         h265(samples.resolve("4096x1152.h265"));
+        gaps(samples.resolve("4096x1152.h265"));
         addresses();
         seam();
         seamByItself();
@@ -648,6 +649,52 @@ final class Checks {
         }
     }
 
+    /** A camera that leaves packets out: nothing comes through until the next complete key picture. */
+    private static void gaps(Path file) throws Exception {
+        List<byte[]> units = StartCodes.split(Files.readAllBytes(file));
+        byte[][] sets = new byte[3][];
+        for (byte[] unit : units) {
+            int type = type(unit, true);
+            if (type >= 32 && type <= 34) {
+                sets[type - 32] = unit;
+            }
+        }
+        List<byte[]> pictures = units.stream().filter(u -> type(u, true) < 32).toList();
+        int key = 1;
+        while (type(pictures.get(key), true) < 16) {
+            key++;
+        }
+        check(key > 4 && key < pictures.size() - 1, "a second key picture in the sample: " + key);
+        // A whole picture, only the start of one, and the picture right before the key picture.
+        for (int[] missing : new int[][] {{3, 0}, {3, 1}, {key - 1, 0}}) {
+            List<Integer> wanted = new ArrayList<>();
+            for (int i = 0; i < pictures.size(); i++) {
+                if (i < missing[0] || i >= key) {
+                    wanted.add(i);
+                }
+            }
+            String what = "without picture " + missing[0] + (missing[1] == 1 ? "'s start" : "") + ": ";
+            try (ServerSocket server = new ServerSocket(0, 1, InetAddress.getLoopbackAddress())) {
+                accept(server, new ArrayList<>(), socket -> play(socket, sets, pictures,
+                        (picture, first) -> picture == missing[0] && (first || missing[1] == 0)));
+                try (RtspSource source = new RtspSource("rtsp://127.0.0.1:" + server.getLocalPort() + "/x", null, Route.ANY)) {
+                    source.open();
+                    int got = 0;
+                    while (got < wanted.size()) {
+                        for (Frame frame : source.read()) {
+                            byte[] unit = pictures.get(wanted.get(got));
+                            check(Arrays.equals(Arrays.copyOfRange(frame.data, 4, frame.data.length), unit), what + "picture " + wanted.get(got));
+                            got++;
+                        }
+                    }
+                    int leftOut = source.takeLeftOut();
+                    check(source.lostPackets == 1 && leftOut <= key - missing[0] && leftOut >= key - missing[0] - 1
+                            && source.takeLeftOut() == 0, what + "left out " + leftOut);
+                }
+            }
+        }
+    }
+
     /** Sends over a connection of a given speed: what waits grows when more is made than gets through. */
     private static void rate() {
         SendRate rate = new SendRate(5_000_000);
@@ -1029,7 +1076,16 @@ final class Checks {
         thread.start();
     }
 
+    /** Which packets the camera leaves out. */
+    private interface Lost {
+        boolean lost(int picture, boolean first);
+    }
+
     private static void play(Socket socket, byte[][] sets, List<byte[]> pictures) throws Exception {
+        play(socket, sets, pictures, (picture, first) -> false);
+    }
+
+    private static void play(Socket socket, byte[][] sets, List<byte[]> pictures, Lost lost) throws Exception {
         BufferedReader in = new BufferedReader(new InputStreamReader(socket.getInputStream()));
         OutputStream out = socket.getOutputStream();
         String sdp = "v=0\r\nm=video 0 RTP/AVP 96\r\na=rtpmap:96 H265/90000\r\na=fmtp:96 sprop-vps=" + b64(sets[0]) + "; sprop-sps="
@@ -1056,7 +1112,10 @@ final class Checks {
                 packet(out, seq++, i, false, joined.toByteArray());
             }
             if (unit.length <= 1400) {
-                packet(out, seq++, i, true, unit);
+                if (!lost.lost(i, true)) {
+                    packet(out, seq, i, true, unit);
+                }
+                seq++;
                 continue;
             }
             for (int at = 2; at < unit.length; at += 1400) {
@@ -1066,7 +1125,10 @@ final class Checks {
                 part.write(unit[1]);
                 part.write((at == 2 ? 0x80 : 0) | (last ? 0x40 : 0) | type(unit, true));
                 part.write(unit, at, Math.min(1400, unit.length - at));
-                packet(out, seq++, i, last, part.toByteArray());
+                if (!lost.lost(i, at == 2)) {
+                    packet(out, seq, i, last, part.toByteArray());
+                }
+                seq++;
             }
         }
         out.flush();

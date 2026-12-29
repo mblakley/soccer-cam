@@ -69,6 +69,8 @@ public final class MainActivity extends Activity {
         list.addView(split);
         follow = new CheckBox(this);
         follow.setText(R.string.follow);
+        // A stream may be running already, for example when the phone was turned.
+        follow.setChecked(SendService.VIEW.following());
         follow.setOnCheckedChangeListener((box, on) -> {
             SendService.VIEW.following(on);
             tellPoints();
@@ -83,8 +85,8 @@ public final class MainActivity extends Activity {
         field = new FieldView(this, this::tellPoints);
         list.addView(field);
         tellPoints();
-        pan = slider(list, R.string.pan, 50);
-        zoom = slider(list, R.string.zoom, 0);
+        pan = slider(list, R.string.pan, (int) Math.round(SendService.VIEW.goal() * 100));
+        zoom = slider(list, R.string.zoom, (int) Math.round(SendService.VIEW.zoom() * 100));
         button = new Button(this);
         button.setOnClickListener(v -> startOrStop());
         list.addView(button);
@@ -196,7 +198,7 @@ public final class MainActivity extends Activity {
             public void onProgressChanged(SeekBar b, int now, boolean byHand) {
                 if (byHand) {
                     follow.setChecked(false);
-                    SendService.VIEW.lookAt(pan.getProgress() / 100.0, 0.5, zoom.getProgress() / 100.0);
+                    byHand();
                 }
             }
 
@@ -209,6 +211,12 @@ public final class MainActivity extends Activity {
         list.addView(text);
         list.addView(bar);
         return bar;
+    }
+
+    /** The view goes where the two sliders say. */
+    private void byHand() {
+        SendService.VIEW.following(false);
+        SendService.VIEW.lookAt(pan.getProgress() / 100.0, 0.5, zoom.getProgress() / 100.0);
     }
 
     private void askForNotifications() {
@@ -240,6 +248,9 @@ public final class MainActivity extends Activity {
             return;
         }
         askForNotifications();
+        if (!following) {
+            byHand();
+        }
         Relay relay = SendService.relay(this, from, to, login(), cut.isChecked(), split.isChecked());
         SendService.start(this, following ? SendService.following(this, relay, Addresses.small(from), login(), split.isChecked(),
                 Outline.field(FieldView.points())) : relay);

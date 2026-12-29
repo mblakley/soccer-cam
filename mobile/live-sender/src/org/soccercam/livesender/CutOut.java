@@ -31,6 +31,7 @@ final class CutOut implements Relay.VideoStage {
     private static final int MAX_WAITING = 40;
     /** The video chip can go silent without an error: give up on it after this long. */
     private static final long MAX_SILENCE_MS = 5_000;
+    private static final long MAX_PAUSE_MS = 1_000;
     private static final String VERTEX = "attribute vec4 p; attribute vec2 t; uniform mat4 m; varying vec2 v;"
             + "void main() { gl_Position = p; v = (m * vec4(t, 0.0, 1.0)).xy; }";
     private static final String FRAGMENT = "#extension GL_OES_EGL_image_external : require\n"
@@ -56,6 +57,7 @@ final class CutOut implements Relay.VideoStage {
     private final java.util.concurrent.CountDownLatch allOut = new java.util.concurrent.CountDownLatch(1);
     private volatile String failure;
     private volatile long lastOut = System.nanoTime();
+    private long lastIn;
 
     private MediaCodec decoder;
     private MediaCodec encoder;
@@ -118,6 +120,7 @@ final class CutOut implements Relay.VideoStage {
             problem[0] = new IOException("Interrupted");
         }
         lastOut = System.nanoTime();
+        lastIn = lastOut;
         if (problem[0] != null) {
             close();
             throw problem[0];
@@ -183,7 +186,13 @@ final class CutOut implements Relay.VideoStage {
         if (failure != null) {
             throw new IOException(failure);
         }
-        if (System.nanoTime() - lastOut > MAX_SILENCE_MS * 1_000_000) {
+        long now = System.nanoTime();
+        if (now - lastIn > MAX_PAUSE_MS * 1_000_000) {
+            // The camera sent nothing for a while, so the chip had nothing to give either.
+            lastOut = now;
+        }
+        lastIn = now;
+        if (now - lastOut > MAX_SILENCE_MS * 1_000_000) {
             throw new IOException("The phone's video chip went silent");
         }
         handler.post(() -> {

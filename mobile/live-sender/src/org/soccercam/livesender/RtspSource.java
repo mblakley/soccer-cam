@@ -52,6 +52,9 @@ final class RtspSource implements AutoCloseable {
     private ByteArrayOutputStream fragment;
     private boolean pictureKey;
     private boolean pictureDamaged;
+    /** After a loss, every picture up to the next complete key picture would show the damage. */
+    private boolean needKey;
+    private int leftOut;
     private long pictureTime = -1;
     int lostPackets;
 
@@ -299,19 +302,26 @@ final class RtspSource implements AutoCloseable {
 
     private void video(byte[] p, int start, int end, long rtp, boolean marker, List<Frame> done) {
         int sequence = u16(p, 2);
-        if (videoTrack.lastSequence >= 0 && sequence != ((videoTrack.lastSequence + 1) & 0xffff)) {
+        boolean gap = videoTrack.lastSequence >= 0 && sequence != ((videoTrack.lastSequence + 1) & 0xffff);
+        if (gap) {
             lostPackets++;
+            needKey = true;
             pictureDamaged = true;
             fragment = null;
         }
         videoTrack.lastSequence = sequence;
-        if (rtp != pictureTime) {
+        boolean next = rtp != pictureTime;
+        if (next) {
             finishPicture(done);
             pictureTime = rtp;
         }
         // H.265 has a 2-byte header in front of each unit, H.264 a 1-byte one (RFC 7798 and RFC 6184).
         int head = headers.hevc ? 2 : 1;
         int type = headers.hevc ? p[start] >> 1 & 63 : p[start] & 31;
+        if (gap && next) {
+            // The start of this picture may be among what was lost, unless the headers in front of it are here.
+            pictureDamaged = headers.hevc ? type < 32 || type > 35 && type != 48 : (type < 7 || type > 9) && type != 24;
+        }
         if (type == (headers.hevc ? 49 : 28) && end - start > head + 1) {
             int piece = p[start + head];
             boolean first = (piece & 0x80) != 0;
@@ -377,13 +387,23 @@ final class RtspSource implements AutoCloseable {
     private void finishPicture(List<Frame> done) {
         if (picture.size() > 0 && pictureTime >= 0) {
             long time = videoTrack.pictureMs(pictureTime);
-            if (!pictureDamaged) {
+            needKey = pictureDamaged || needKey && !pictureKey;
+            if (needKey) {
+                leftOut++;
+            } else {
                 done.add(new Frame(true, pictureKey, time, picture.toByteArray()));
             }
         }
         picture.reset();
         pictureKey = false;
         pictureDamaged = false;
+    }
+
+    /** Pictures left out because of a loss since the last time this was asked. */
+    int takeLeftOut() {
+        int count = leftOut;
+        leftOut = 0;
+        return count;
     }
 
     private void audio(byte[] p, int start, int end, long rtp, List<Frame> done) {

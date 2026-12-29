@@ -26,6 +26,9 @@ final class PhoneTest implements Job {
     private final Context context;
     private final int seconds;
     private final TestScore score = new TestScore();
+    /** Its own, so that the next stream doesn't start where the test was looking. */
+    private final Relay.CutSettings view = new Relay.CutSettings(SendService.VIEW.width, SendService.VIEW.height,
+            Relay.CutSettings.BITS_PER_SECOND);
     private volatile boolean stopped;
     private volatile boolean finished;
     private volatile TestScore.Stage stage = TestScore.Stage.RUNNING;
@@ -57,7 +60,7 @@ final class PhoneTest implements Job {
         try {
             Relay.Headers headers = new Relay.Headers(true);
             List<Frame> clip = clip(headers);
-            cut = new CutOut(headers, SendService.VIEW, new Relay.VideoOut() {
+            cut = new CutOut(headers, view, new Relay.VideoOut() {
                 @Override
                 public void setup(byte[] sps, byte[] pps) {}
 
@@ -82,7 +85,7 @@ final class PhoneTest implements Job {
                 }
                 Frame frame = clip.get((int) (i % clip.size()));
                 double way = i / 200.0;
-                SendService.VIEW.lookAt(0.5 + 0.5 * Math.sin(way), 0.5, 0.5 + 0.5 * Math.cos(way * 0.7));
+                view.lookAt(0.5 + 0.5 * Math.sin(way), 0.5, 0.5 + 0.5 * Math.cos(way * 0.7));
                 score.in();
                 cut.accept(new Frame(true, frame.key, due, frame.data));
                 if (now() - minute >= seconds * 1000L) {

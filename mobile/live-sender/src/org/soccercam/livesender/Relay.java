@@ -103,6 +103,10 @@ final class Relay implements Job {
             return x;
         }
 
+        double zoom() {
+            return zoom;
+        }
+
         /** The widest view of a camera with two lenses side by side, as a part of its picture. */
         double widest() {
             ViewPath to = path;
@@ -314,6 +318,7 @@ final class Relay implements Job {
                             pass(frame, from.headers);
                         }
                     }
+                    framesSkipped += from.takeLeftOut();
                 }
                 if (!stopped) {
                     rest(hold, from.headers);

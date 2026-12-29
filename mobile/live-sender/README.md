@@ -37,6 +37,8 @@ part of a Soccer-Cam release.
   switch to the camera's small stream by itself.
 - A camera may send more than its settings say, for example up to 35 Mbps with a raised limit. A Pixel 5a kept up with a made-up
   4096x1152 clip of 36 Mbps for two minutes. 7680x2160 at that rate, and the same over Wi-Fi, have not been tried.
+- When the camera's connection drops while the app follows the play, viewers also miss the 5 seconds that were waiting, and the
+  picture stands still until 5 new seconds have come in.
 - Sound and picture are lined up by when they arrive, not by the camera's own clock report.
 
 - Following was chosen on recorded games and has been tried on a phone only with a made-up game (Pixel 5a, 4096x1152): not yet with a

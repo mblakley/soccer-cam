@@ -57,7 +57,13 @@ final class Reolink {
         try (Socket socket = route.connect(host, port, timeoutMs)) {
             socket.setSoTimeout(timeoutMs);
             socket.getOutputStream().write(ask.getBytes(StandardCharsets.UTF_8));
-            byte[] all = socket.getInputStream().readNBytes(MAX_PICTURE);
+            ByteArrayOutputStream got = new ByteArrayOutputStream();
+            InputStream in = socket.getInputStream();
+            byte[] part = new byte[1 << 16];
+            for (int n = in.read(part); n >= 0 && got.size() < MAX_PICTURE; n = in.read(part)) {
+                got.write(part, 0, n);
+            }
+            byte[] all = got.toByteArray();
             int start = new String(all, 0, Math.min(all.length, 4096), StandardCharsets.ISO_8859_1).indexOf("\r\n\r\n") + 4;
             if (start < 4 || all.length < start + 4 || (all[start] & 255) != 0xff || (all[start + 1] & 255) != 0xd8) {
                 throw new IOException("The camera sent no picture");
