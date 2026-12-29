@@ -1,6 +1,6 @@
 # Privacy policy
 
-*Last updated: 2026-12-24*
+*Last updated: 2026-12-28*
 
 soccer-cam runs on your own computer. The project operates no analytics, usage
 statistics or crash reporting, and your recordings, configuration and logs stay
@@ -19,11 +19,11 @@ page.
 | `auto_update = true` | At startup and then hourly, the service asks for the latest release. In the Windows app, when a newer one exists, it downloads the installer and installs it once no work is running. | `api.github.com` and GitHub's release download servers ([GitHub privacy statement](https://docs.github.com/en/site-policy/privacy-policies/github-general-privacy-statement)) | Your IP address and ordinary request headers. No account, identifier or file. |
 | `auto_update = false` | No check is made. A check runs only when you press **Check for updates now** on the dashboard; in the Windows app a newer release is then downloaded and waits for you to install it. | The same, only when you ask. | The same. |
 
-Installs that skip that question, such as Docker, a source checkout or a
+Installs that skip that question, such as the Mac app, Docker, a source checkout or a
 silent (`/S`) Windows install, start with `auto_update = true` until you change
-it. Docker and source installs, on any system, only check: a newer release is
-reported on the dashboard and nothing is downloaded; update those by pulling a new image
-or checkout.
+it. The Mac app and Docker and source installs, on any system, only check: a newer
+release is reported on the dashboard and nothing is downloaded; update those by
+downloading the new app, or by pulling a new image or checkout.
 
 ## What runs on its own
 
@@ -36,6 +36,11 @@ installs. Uninstalling removes all three.
 `SoccerCamService` runs under a Windows account of its own that can use only the
 folders it was given, not as an administrator. `SoccerCamUpdater` has full rights,
 because installing a program needs them.
+
+The Mac app installs no service. While it is open it runs its background work
+itself, as the person who opened it. It opens at login through one file,
+`~/Library/LaunchAgents/io.github.mblakley.soccer-cam.plist`, which **Open at
+login** in its menu adds and removes.
 
 ## Things soccer-cam turns off
 

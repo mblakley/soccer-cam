@@ -13,7 +13,7 @@ needs:
 
 | Extra | Adds | When you need it |
 |---|---|---|
-| `--extra tray` | PyQt6, pywin32 | Working on the Windows tray icon |
+| `--extra tray` | PyQt6, and pywin32 on Windows | Working on the tray or menu-bar icon |
 | `--extra service` | pywin32 | Working on the Windows service wrapper |
 | `--extra dev` | PyInstaller, Cython | Building installers |
 
@@ -40,10 +40,10 @@ Every pull request to `main`, and every push to it, runs two workflows:
 | Workflow | Check names | What it does |
 |---|---|---|
 | `lint.yml` | `ruff + mypy` | `ruff check`, `ruff format --check`, `mypy video_grouper/` |
-| `tests.yml` | `unit tests (windows)`, `unit tests (linux)` | Unit tests and the local clip delivery rehearsal on each OS |
+| `tests.yml` | `unit tests (windows)`, `unit tests (linux)`, `unit tests (mac)` | Unit tests and the local clip delivery rehearsal on each OS |
 
-The unit suite has to pass on Windows (the service and tray ship there) and on
-Linux (the Docker image). A failure on one OS does not cancel the other. Run the
+The unit suite has to pass on Windows (the service and tray ship there), on
+Linux (the Docker image) and on a Mac (the app). A failure on one OS does not cancel the other. Run the
 hardware and live-server tests separately.
 
 `live-sender.yml` checks and builds the experimental Android app in `mobile/live-sender`, only when
@@ -170,6 +170,7 @@ changing the test.
 ```bash
 uv run python run.py                    # orchestrator + web UI on :8765
 uv run python -m video_grouper.tray     # Windows tray icon
+uv run python -m video_grouper.mac.main # Mac: menu-bar icon and service
 ```
 
 ## The seam-calibration toolkit and the camera add-on
@@ -188,6 +189,30 @@ loaded only when `SOCCERCAM_CAMERA_ADDON` names a firmware checkout
 (`video_grouper/stitch/addon.py`). Without it the page still measures and saves
 a profile, and says how to enable applying. The contract with the firmware,
 including the `build.txt` manifest, is in `docs/CUSTOM_FIRMWARE.md`.
+
+## The Mac app
+
+`scripts/build_mac_app.sh` builds `video_grouper/dist/Soccer-Cam.app` and its disk
+image on a Mac with an Apple chip (`uv sync --extra dev --extra tray` first).
+`build-mac-app.yml` runs it, installs the app from the image, runs
+`--tracking-check`, opens the app, finishes setup, and checks that the service has
+every step that makes a film. On a release tag it adds the image to the release.
+
+It is one program. Without an argument it is the menu-bar icon, and it starts itself
+again as `--service` (the orchestrator and web pages) and `--processing-worker`.
+`video_grouper/mac/service.py` keeps the service running, and the service ends when
+the app does. Its log is `~/Library/Logs/Soccer-Cam`, settings are in
+`~/Library/Application Support/Soccer-Cam`, and models as macOS compiled them (about
+half a gigabyte for the ball model) in `~/Library/Caches/Soccer-Cam`.
+
+- **Models** run through Core ML on the graphics chip. Each one is first compared
+  with the processor on noise when it is opened, and runs on the processor if they
+  differ or Core ML cannot open it (`inference/ort_cuda.py`). Core ML can be wrong
+  without an error, so keep that check when you change its options.
+- **Signature.** The app has an "ad hoc" signature: macOS can tell that it was not
+  changed, but not who made it, so each person allows it once.
+- **OpenCV** finds its compiled module through `sys.path`. Do not put the app's own
+  folder in front of it.
 
 ## How the Windows app is installed
 
