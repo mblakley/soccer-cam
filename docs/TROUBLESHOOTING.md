@@ -99,17 +99,31 @@ soccer-cam asks YouTube whether each video plays, and only then marks the game
 
 ### Ball tracking is taking a long time
 
-Finding the ball is the slow part, and can take many hours without a graphics
-card. While it runs, Status shows how much is done under the recording's steps
+Finding the ball is the slow part. Soccer-Cam uses the PC's graphics chip, also
+one built into the processor. A 90-minute game took 7.6 hours on the one laptop
+we timed (Core i7-1270P with Iris Xe graphics), without making the video. On a PC
+without graphics it can use, it runs on the processor: about 35 hours for that
+game on the same laptop, estimated from a 15-second clip. Other PCs can be slower
+or faster.
+
+That is the fast search, for recordings at least 7680 pixels wide. For others,
+and when it cannot be used, Soccer-Cam searches the whole field with the larger
+model, which takes several times as long. The log says which one runs, after
+"detect: searching the". To always search the whole field, set
+`fast_search = false` under `[PIPELINE.ball_detect]` in `config.ini`.
+
+While it runs, Status shows how much is done under the recording's steps
 and, after the first minutes, about how long is left, from the speed of the last
 minutes. That covers finding the ball only; making the video comes after it. The full-field
 video uploads without waiting. If the computer or the service restarts, the
-percentage starts again.
+percentage starts again; the fast search reads the video twice and does not
+repeat a first reading that was finished.
 
 ### Processing failed, but the full-field video uploaded
 
 When a processing step fails (field detection, ball detection or the render),
-the recording keeps the status `pipeline_failed` and Status shows the step that
+or the recording is stored upside down or shows no field Soccer-Cam can find, the
+recording keeps the status `pipeline_failed` and Status shows the step that
 failed with its error. The full-field video is already on YouTube, or still
 uploads with your usual settings, and is published on its own; the ball-following (Tracked) view
 is not uploaded, because a failed run can leave a partial render behind. The

@@ -206,6 +206,7 @@ review_packets/*
 # see .gitattributes) so the feature works out of the box. Keep it tracked
 # despite the blanket *.onnx ignore above.
 !video_grouper/models/person.onnx
+!video_grouper/models/fast_search/hare.onnx
 certs/
 
 # Claude Code local state

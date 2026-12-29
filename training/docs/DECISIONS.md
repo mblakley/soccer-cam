@@ -6,6 +6,52 @@ Append-only. Never delete entries — if a decision is reversed, add a new entry
 third-party detector file names use the generic `ball_detector` name. Text-only rename; no entry's
 content or decision changed.*
 
+## 2026-12-28: The fast ball search is the default where it can be used
+
+**Decided.** `ball_detect` searches the fast way (a small model points at the tiles the ball model then reads)
+unless `fast_search = false`. It is off by itself, and the ball model searches the whole field, when:
+
+- this copy of Soccer-Cam comes without the small model, or its files are damaged;
+- the ball model is not the public one, a near model is set, or no person model is there;
+- `detect_frame_interval` is set to something else than 4: the fast way always looks at every 8th frame;
+- the recording does not say its frame rate, or is under 7680 pixels wide. The fast way was measured on the
+  7680-pixel panorama only;
+- its two readings of the recording give different frames.
+
+An error of the graphics card is not a reason to search the whole field: that takes several times as long and would
+fail the same way.
+
+**Why.** On the laptop it was timed on, a 90-minute game takes 7.63 hours from loading the models to the chosen
+path; the whole-field search takes several times that. On one game the small model had not seen, the ball
+was inside the film's picture at 165 of 176 checked moments, against 167 with the path of the slower search it is
+compared with. The position itself was right at 122 of the 176, against 137.
+
+**What it does not do well.** It loses the ball for long stretches at some restarts and in open play on the far
+side, and on the far side its position is right about half the time (51 of 98 on that game).
+
+**Kept with it.** The clip framer doubts far balls only beside the field; its two further checks (confirming finds,
+holding the camera at exits) stay off, as in the measured runs. A setting, not the saved results, holds the choice:
+results of an earlier whole-field search are still used again.
+
+**Not covered.** With a stabilisation setting that shares its motion with the ball search, the motion is measured in a
+decode of its own. A selector of one's own, or the clip framer turned off, was not measured with the fast way; there
+`fast_search = false` is the right setting.
+
+**Still refused, in both ways.** A recording with a rotation tag, and one in which no field outline is found, stop at
+the field step. The full-field video is uploaded all the same.
+
+## 2026-12-28: The small model of the fast ball search is released openly (Mark)
+
+Mark chose to release this model openly, under GPL-3.0, with Soccer-Cam 1.0.0. It is in
+`video_grouper/models/fast_search/`.
+
+## 2026-12-28: Equal cells of the fixed-response search are taken in a fixed order
+
+The search for things that never move (`fixed_responses.py`) went through equally full cells in an order the sort did
+not promise, so two PCs could give a different result for one recording. The sort is now stable. This is for
+everyone, with or without the fast search: where cells are equally full, the finds that are set aside can differ from
+those of earlier releases.
+
 ## 2026-12-26: A ball far from the players can be doubted only beside the field
 
 When Soccer-Cam picks the ball among what the detector found, a find far from every player costs extra. That

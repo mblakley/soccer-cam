@@ -9,7 +9,8 @@ The clip has a field, two rows of player-sized figures and a moving ball. The
 check does not judge tracking quality: it passes when every step ran, the camera
 path came from the clip framer (the solver the released models use), and the
 finished video has the clip's frames. The public ball model is downloaded once
-into the work folder.
+into the work folder. The clip is searched the fast way when the program comes
+with the small model for it (``fast_search`` in the result says so).
 """
 
 import asyncio
@@ -81,6 +82,7 @@ async def run_check(work: Path) -> dict:
     runtime = select_onnx_runtime()
     disable_ort_telemetry()
 
+    from video_grouper.inference.hare_search import bundled_model
     from video_grouper.pipeline import register_steps  # noqa: F401
     from video_grouper.pipeline.base import StepContext, StepSpec
     from video_grouper.pipeline.presets import get_preset
@@ -97,6 +99,7 @@ async def run_check(work: Path) -> dict:
         json.dumps({"source_size": [WIDTH, HEIGHT], "polygon": _field_outline()}),
         encoding="utf-8",
     )
+    small_model = bundled_model()
     specs = []
     for step_id, step_type, config in get_preset("homegrown"):
         if step_type == "field_detect":
@@ -105,6 +108,9 @@ async def run_check(work: Path) -> dict:
             config["phase_step_seconds"] = 0.5  # the default is longer than the clip
         elif step_type == "ball_detect":
             config["detect_frame_interval"] = 10  # seconds per frame without a GPU
+            if small_model is not None:
+                # Named, because by itself the fast way is for wider pictures.
+                config["hare_model_path"] = str(small_model)
         specs.append(StepSpec(step_id, step_type, config))
     # In a child process, as the service runs it, so this also checks that the
     # built program can start one.
@@ -124,7 +130,13 @@ async def run_check(work: Path) -> dict:
     if result.ok:
         report["clip_framer"] = (group / "clip-framer-camera-path.json").is_file()
         report["frames"] = _frame_count(output)
-        report["ok"] = report["clip_framer"] and report["frames"] == FRAMES
+        detections = json.loads(source.with_name("detections.json").read_bytes())
+        report["fast_search"] = "hare" in detections
+        report["ok"] = (
+            report["clip_framer"]
+            and report["frames"] == FRAMES
+            and report["fast_search"] == (small_model is not None)
+        )
     return report
 
 

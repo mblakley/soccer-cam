@@ -11,7 +11,6 @@ from __future__ import annotations
 from typing import Any
 
 import numpy as np
-from scipy.spatial import cKDTree
 
 BLOCK = 200  # looks worked on at once
 WORKERS = 4
@@ -45,6 +44,8 @@ def persistence(
 ) -> np.ndarray:
     """For every find, the share of the looks more than ``far_s`` away in which there is a find of ``sure`` or
     more within ``pers_px`` of its place. ``frames`` are the looks, ``counts`` their number of finds."""
+    from scipy.spatial import cKDTree  # noqa: PLC0415 - slow to load, needed only here
+
     radius = float(constants["pers_px"])
     far = float(constants["far_s"]) * fps
     start = np.concatenate([[0], np.cumsum(counts)])

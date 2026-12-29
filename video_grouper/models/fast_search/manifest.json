@@ -1,0 +1,21 @@
+{
+ "input": {
+  "aug": [],
+  "pre": [],
+  "extra": [],
+  "drop": 0.0,
+  "offsets": [
+   -2,
+   0,
+   2
+  ],
+  "crop": 256,
+  "diff": true,
+  "colour_all": false,
+  "pos": false,
+  "radius": 4,
+  "store": 768,
+  "channels": 7
+ },
+ "onnx_sha256": "a8dda93071579a49f680858ff6a7af21c747c2e7656cf748539fe2c387b84efa"
+}
