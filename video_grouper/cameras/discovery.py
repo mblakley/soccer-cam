@@ -8,6 +8,7 @@ import logging
 import select
 import socket
 import struct
+import sys
 import time
 import uuid
 import xml.etree.ElementTree as ET
@@ -388,6 +389,17 @@ _CONNECT_TIMEOUT = 0.5
 _MIN_PREFIX = 22
 
 
+def _address_towards_the_internet() -> str:
+    """This computer's address on the network with the router, or "". A Mac's own
+    name can stand for its VPN address alone, or for none. Sends nothing."""
+    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sock:
+        try:
+            sock.connect(("192.0.2.1", 9))  # kept free for examples: nobody's
+            return sock.getsockname()[0]
+        except OSError:  # not on a network
+            return ""
+
+
 def local_ipv4_networks() -> list[ipaddress.IPv4Network]:
     """Return the IPv4 networks this machine is directly attached to.
 
@@ -397,10 +409,15 @@ def local_ipv4_networks() -> list[ipaddress.IPv4Network]:
     empty subnet costs a few hundred milliseconds.
     """
     networks: list[ipaddress.IPv4Network] = []
-    for _family, _type, _proto, _canon, sockaddr in socket.getaddrinfo(
-        socket.gethostname(), None, socket.AF_INET
-    ):
-        addr = ipaddress.IPv4Address(sockaddr[0])
+    found = [_address_towards_the_internet()] if sys.platform == "darwin" else []
+    try:
+        named = socket.getaddrinfo(socket.gethostname(), None, socket.AF_INET)
+        found += [str(sockaddr[0]) for *_, sockaddr in named]
+    except OSError:
+        if not any(found):
+            raise
+    for address in filter(None, found):
+        addr = ipaddress.IPv4Address(address)
         if addr.is_loopback or addr.is_link_local:
             continue
         # getaddrinfo does not give a netmask; assume the common /24, which is

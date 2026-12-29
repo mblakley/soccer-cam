@@ -193,6 +193,7 @@ def test_core_ml_is_used_only_when_it_agrees_with_the_cpu(
     tmp_path, monkeypatch, caplog, right
 ):
     monkeypatch.setattr(Path, "home", lambda: tmp_path)
+    monkeypatch.setattr(ort_cuda.platform, "mac_ver", lambda: ("27.0", (), ""))
     theirs = np.arange(40, dtype=np.float32).reshape(1, 10, 4) + 1
     ours = theirs.copy()
     ours[0, :2] *= 2  # near-equal rows may change places
@@ -217,6 +218,7 @@ def test_core_ml_is_used_only_when_it_agrees_with_the_cpu(
 
 def test_a_model_from_memory_leaves_no_compiled_copy(tmp_path, monkeypatch):
     monkeypatch.setattr(Path, "home", lambda: tmp_path)
+    monkeypatch.setattr(ort_cuda.platform, "mac_ver", lambda: ("27.0", (), ""))
     result = np.ones((1, 10, 4), np.float32)
     opened = []
     ort = _core_ml_ort(result, result, opened)
@@ -229,6 +231,7 @@ def test_a_broken_compiled_copy_is_removed_and_the_model_opened_without(
     tmp_path, monkeypatch
 ):
     monkeypatch.setattr(Path, "home", lambda: tmp_path)
+    monkeypatch.setattr(ort_cuda.platform, "mac_ver", lambda: ("27.0", (), ""))
     result = np.ones((1, 10, 4), np.float32)
     ort = _core_ml_ort(result, result, [])
     working = ort.InferenceSession

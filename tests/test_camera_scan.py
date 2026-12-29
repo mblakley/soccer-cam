@@ -226,16 +226,44 @@ class TestLocalNetworks:
         """169.254/16 is unreachable, and sweeping it wastes the whole budget."""
         from video_grouper.cameras.discovery import local_ipv4_networks
 
-        with patch(
-            "video_grouper.cameras.discovery.socket.getaddrinfo",
-            return_value=[
-                (2, 1, 6, "", ("127.0.0.1", 0)),
-                (2, 1, 6, "", ("169.254.43.45", 0)),
-                (2, 1, 6, "", ("192.168.86.50", 0)),
-            ],
+        with (
+            patch(
+                "video_grouper.cameras.discovery.socket.getaddrinfo",
+                return_value=[
+                    (2, 1, 6, "", ("127.0.0.1", 0)),
+                    (2, 1, 6, "", ("169.254.43.45", 0)),
+                    (2, 1, 6, "", ("192.168.86.50", 0)),
+                ],
+            ),
+            patch(
+                "video_grouper.cameras.discovery._address_towards_the_internet",
+                return_value="",
+            ),
         ):
             nets = [str(n) for n in local_ipv4_networks()]
         assert nets == ["192.168.86.0/24"]
+
+    @pytest.mark.parametrize("named", ["the VPN", "nothing"])
+    def test_a_mac_finds_its_home_network_whatever_its_name_stands_for(self, named):
+        """With a VPN on, only the VPN's network was searched for cameras."""
+        import socket
+
+        from video_grouper.cameras import discovery
+
+        answer = {
+            "the VPN": {"return_value": [(2, 1, 6, "", ("100.64.0.7", 0))]},
+            "nothing": {"side_effect": socket.gaierror("not known")},
+        }[named]
+        with (
+            patch.object(discovery.sys, "platform", "darwin"),
+            patch.object(discovery.socket, "getaddrinfo", **answer),
+            patch.object(
+                discovery, "_address_towards_the_internet", return_value="192.168.86.24"
+            ),
+        ):
+            nets = [str(n) for n in discovery.local_ipv4_networks()]
+        assert nets[0] == "192.168.86.0/24"
+        assert len(nets) == (2 if named == "the VPN" else 1)
 
 
 class TestScanProgress:
