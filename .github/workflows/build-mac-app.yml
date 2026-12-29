@@ -1,0 +1,180 @@
+name: Build Mac App
+
+# Builds Soccer-Cam.app and its disk image, installs it from the image the way a
+# person does, and checks what only the built app can show. On a release tag it adds
+# the image to the release. The app has an "ad hoc" signature: no Apple account.
+
+on:
+  push:
+    branches: [ main ]
+    tags: [ 'v[0-9]*' ]
+  pull_request:
+    branches: [ main ]
+
+concurrency:
+  group: mac-app-${{ github.event.pull_request.number || github.sha }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    name: Build Mac app
+    runs-on: macos-15
+    timeout-minutes: 60
+    permissions:
+      contents: read
+    steps:
+    - uses: actions/checkout@v7
+      with:
+        fetch-depth: 0
+        lfs: true
+
+    - name: Install uv
+      uses: astral-sh/setup-uv@v7
+      with:
+        enable-cache: true
+
+    - name: Install dependencies
+      run: uv sync --frozen --python 3.13 --extra dev --extra tray
+
+    - name: Set the version
+      run: |
+        uv run --no-sync python - <<'PY'
+        import re
+        import subprocess
+        import sys
+        from pathlib import Path
+
+        stamp = subprocess.run(
+            [sys.executable, "scripts/stamp_version.py"], capture_output=True, text=True, check=True
+        ).stdout
+        path = Path("video_grouper/version.py")
+        text = path.read_text()
+        for name in ("VERSION", "BUILD_NUMBER"):
+            value = re.search(rf"^{name}=(.+)$", stamp, re.M).group(1).strip()
+            text, found = re.subn(rf'^{name} = "[^"]*"', f'{name} = "{value}"', text, flags=re.M)
+            assert found == 1, name
+        path.write_text(text)
+        PY
+
+    - name: Add the YouTube credentials and the Team Tech Tools address
+      env:
+        SOCCER_CAM_YT_CLIENT_ID: ${{ secrets.SOCCER_CAM_YT_CLIENT_ID }}
+        SOCCER_CAM_YT_CLIENT_SECRET: ${{ secrets.SOCCER_CAM_YT_CLIENT_SECRET }}
+        SOCCER_CAM_TTT_API_BASE_URL: ${{ secrets.SOCCER_CAM_TTT_API_BASE_URL }}
+      run: |
+        uv run --no-sync python build_ttt_config.py
+        if [ -n "$SOCCER_CAM_YT_CLIENT_ID" ] && [ -n "$SOCCER_CAM_YT_CLIENT_SECRET" ]; then
+          printf 'YT_CLIENT_ID = "%s"\nYT_CLIENT_SECRET = "%s"\n' \
+            "$SOCCER_CAM_YT_CLIENT_ID" "$SOCCER_CAM_YT_CLIENT_SECRET" \
+            > video_grouper/utils/_youtube_secrets.py
+        elif [[ "$GITHUB_REF" == refs/tags/v* ]]; then
+          echo "a release needs the YouTube credentials" >&2
+          exit 1
+        fi
+
+    - name: Build the app and the disk image
+      run: scripts/build_mac_app.sh
+
+    - name: Install it from the disk image
+      run: |
+        hdiutil attach -nobrowse -readonly -mountpoint "$RUNNER_TEMP/image" video_grouper/dist/Soccer-Cam-*.dmg
+        test "$(readlink "$RUNNER_TEMP/image/Applications")" = /Applications
+        ditto "$RUNNER_TEMP/image/Soccer-Cam.app" /Applications/Soccer-Cam.app
+        hdiutil detach "$RUNNER_TEMP/image"
+        codesign --verify --deep --strict /Applications/Soccer-Cam.app
+
+    # From the field outline to the finished video, inside the built app.
+    - name: Check the app can track the ball
+      run: |
+        if ! /Applications/Soccer-Cam.app/Contents/MacOS/Soccer-Cam --tracking-check "$RUNNER_TEMP/tracking.json"; then
+          tail -80 "$RUNNER_TEMP/tracking.log"
+          exit 1
+        fi
+        cat "$RUNNER_TEMP/tracking.json"
+
+    - name: Open the app as a person does
+      run: |
+        set -x
+        base=http://127.0.0.1:8765
+        support="$HOME/Library/Application Support/Soccer-Cam"
+        wait_for() {  # what, seconds, command...
+          local what=$1 left=$2; shift 2
+          until "$@" > /dev/null 2>&1; do
+            left=$((left - 1))
+            if [ "$left" -le 0 ]; then
+              echo "$what did not happen" >&2
+              tail -50 "$HOME"/Library/Logs/Soccer-Cam/* "$support"/logs/* "$HOME"/Movies/Soccer-Cam/logs/* >&2 || true
+              return 1
+            fi
+            sleep 1
+          done
+        }
+        service() { pgrep -f "Soccer-Cam --service"; }
+        no_service() { ! service; }
+        ended() { ! kill -0 "$1"; }
+
+        open /Applications/Soccer-Cam.app
+        wait_for "the setup page" 120 curl -fsS "$base/setup/welcome"
+        curl -fsSL "$base/" | grep -q /static/soccer-cam.css
+        curl -fsS "$base/setup/storage" | grep -q "$HOME/Movies/Soccer-Cam"
+        # The browser opens the setup page by itself; the icon is in the menu bar.
+        sleep 15
+        screencapture -x "$RUNNER_TEMP/screen.png"
+        grep -q /Applications/Soccer-Cam.app "$HOME/Library/LaunchAgents/io.github.mblakley.soccer-cam.plist"
+
+        # The service comes back when it ends, and ends with the app, however that ends.
+        first=$(service)
+        kill -9 "$first"
+        wait_for "the end of the service" 20 ended "$first"
+        wait_for "the service again" 60 curl -fsS "$base/setup/welcome"
+        pkill -9 -f "MacOS/Soccer-Cam$"
+        wait_for "the end of the service with the app" 60 no_service
+
+        open /Applications/Soccer-Cam.app
+        wait_for "the app again" 120 curl -fsS "$base/setup/welcome"
+        osascript -e 'tell application id "io.github.mblakley.soccer-cam" to quit'
+        wait_for "the end of the app" 60 bash -c '! pgrep -f MacOS/Soccer-Cam'
+
+    - name: Keep the screen picture
+      if: always()
+      uses: actions/upload-artifact@v7
+      with:
+        name: mac-screen
+        path: ${{ runner.temp }}/screen.png
+        if-no-files-found: ignore
+
+    - name: Keep the disk image
+      uses: actions/upload-artifact@v7
+      with:
+        name: Soccer-Cam-mac
+        path: video_grouper/dist/Soccer-Cam-*.dmg
+        if-no-files-found: error
+
+  release:
+    name: Add to the release
+    needs: build
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+    - uses: actions/download-artifact@v8
+      with:
+        name: Soccer-Cam-mac
+        path: image
+
+    # The Windows build makes the release, with its text; this only adds a file.
+    - name: Add the disk image
+      env:
+        GH_TOKEN: ${{ github.token }}
+        GH_REPO: ${{ github.repository }}
+      run: |
+        for _ in $(seq 90); do
+          if gh release view "$GITHUB_REF_NAME" > /dev/null 2>&1; then
+            gh release upload "$GITHUB_REF_NAME" image/Soccer-Cam-*.dmg
+            exit 0
+          fi
+          sleep 60
+        done
+        echo "there is no release $GITHUB_REF_NAME after 90 minutes" >&2
+        exit 1

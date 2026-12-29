@@ -19,8 +19,8 @@ concurrency:
 
 jobs:
   unit:
-    # The app ships as a Windows service + tray and as a Linux/Docker
-    # process, so the suite has to pass on both.
+    # The app ships as a Windows service + tray, as a Mac app and as a
+    # Linux/Docker process, so the suite has to pass on all three.
     name: unit tests (${{ matrix.label }})
     runs-on: ${{ matrix.os }}
     timeout-minutes: 20
@@ -33,6 +33,8 @@ jobs:
             label: windows
           - os: ubuntu-latest
             label: linux
+          - os: macos-15
+            label: mac
     steps:
       - uses: actions/checkout@v7
 
