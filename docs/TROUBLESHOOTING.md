@@ -100,10 +100,11 @@ soccer-cam asks YouTube whether each video plays, and only then marks the game
 ### Ball tracking is taking a long time
 
 Finding the ball is the slow part. Soccer-Cam uses the PC's graphics chip, also
-one built into the processor; on a PC without one it can use, it runs on the
-processor and takes much longer. A 90-minute game took 7.6 hours on the one
-laptop we timed (Core i7-1270P with Iris Xe graphics), without making the video.
-Other PCs can be slower or faster.
+one built into the processor. A 90-minute game took 7.6 hours on the one laptop
+we timed (Core i7-1270P with Iris Xe graphics), without making the video. On a PC
+without graphics it can use, it runs on the processor: about 35 hours for that
+game on the same laptop, estimated from a 15-second clip. Other PCs can be slower
+or faster.
 
 That is the fast search, for recordings at least 7680 pixels wide. For others,
 and when it cannot be used, Soccer-Cam searches the whole field with the larger

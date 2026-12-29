@@ -13,6 +13,12 @@
 - Timed on one game and one laptop (Core i7-1270P with its built-in Iris Xe graphics, DirectML): 7.63 hours for 90
   minutes, from loading the models to the chosen path. Finding the field and the game's phases before that and
   making the film after it are not in that time. No other PC has been timed.
+- The installer built for this change was installed over 0.7.2 on that laptop, with its settings kept. 100 seconds of a
+  real game went the fast way by themselves: 509 s, the same speed, and a complete film. On the processor alone 15
+  seconds took 346 s, which would be about 35 hours for 90 minutes. A service that was restarted during the second
+  reading went on with it.
+- A clip of half the size went to the whole-field search: about 15 times its length, so about 23 hours for 90 minutes.
+  A rotated clip and one without a field stopped at the field step with their reason, and the next clip was processed.
 
 ## 2026-12-27 — The ball model can read only the tiles a small model points at (off by default)
 
