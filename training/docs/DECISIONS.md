@@ -6,6 +6,19 @@ Append-only. Never delete entries — if a decision is reversed, add a new entry
 third-party detector file names use the generic `ball_detector` name. Text-only rename; no entry's
 content or decision changed.*
 
+## 2026-12-28: A licensed model may lie unencrypted on a Mac's disk while it is opened (Mark)
+
+Core ML reads models from files only, so without this a licensed model runs on the processor. Mark allowed a
+temporary unencrypted copy: in a folder only that user can read, deleted right after the model is open, and cleaned
+up after a crash or at the next start (`inference/memory_model_mac.py`).
+
+- macOS itself keeps a compiled copy with the weights in the app's cache folder, for good. That one is deleted at the
+  same moment. The model goes on running without either.
+- The cost: macOS compiles the model again each time it is opened, about 25 seconds for a model of the ball model's size.
+- Only the built app does this. From source, macOS's cache folder is shared with every other Python program, so
+  licensed models still run on the processor there.
+- The Mac's own user can read the copy during those seconds.
+
 ## 2026-12-28: On a Mac, Soccer-Cam is one app, and Core ML is checked before it is used
 
 - **One app, no installer and no system service.** `Soccer-Cam.app` is the menu-bar icon, and it starts its own
@@ -22,8 +35,6 @@ content or decision changed.*
   runs on the graphics chip. Core AI was faster in a trial, but needs macOS 27 and a library of our own.
 - **Video is decoded and encoded by the Mac's video chip**, and by the processor when the first picture differs
   or the chip fails.
-- **Models that come encrypted run on the processor.** Core ML needs the model as a file, and writing it
-  unencrypted to the disk is not something to do by default.
 - **The signature is "ad hoc"**, without an Apple account. macOS makes each person allow the app once in System
   Settings. The app reports a newer version and does not install it.
 

@@ -1,3 +1,5 @@
+import contextlib
+import shutil
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import Mock
@@ -6,7 +8,12 @@ import numpy as np
 import pytest
 
 from training.tools import gpu_stage_bench
-from video_grouper.inference import ball_detector, detr_detector, ort_cuda
+from video_grouper.inference import (
+    ball_detector,
+    detr_detector,
+    memory_model_mac,
+    ort_cuda,
+)
 
 CUDA = "CUDAExecutionProvider"
 DML = "DmlExecutionProvider"
@@ -216,14 +223,29 @@ def test_core_ml_is_used_only_when_it_agrees_with_the_cpu(
     assert ("Core ML" in caplog.text) is not right
 
 
-def test_a_model_from_memory_leaves_no_compiled_copy(tmp_path, monkeypatch):
+def _in_folder(monkeypatch, folder):
+    """A model from memory is opened in *folder*, on every system."""
+
+    @contextlib.contextmanager
+    def private_folder():
+        folder.mkdir()
+        yield folder
+        shutil.rmtree(folder)
+
+    monkeypatch.setattr(memory_model_mac, "private_folder", private_folder)
+
+
+@pytest.mark.parametrize("right", [True, False])
+def test_a_model_from_memory_leaves_no_copy(tmp_path, monkeypatch, right):
     monkeypatch.setattr(Path, "home", lambda: tmp_path)
-    monkeypatch.setattr(ort_cuda.platform, "mac_ver", lambda: ("27.0", (), ""))
+    _in_folder(monkeypatch, tmp_path / "private")
     result = np.ones((1, 10, 4), np.float32)
     opened = []
-    ort = _core_ml_ort(result, result, opened)
-    ort_cuda.create_ort_session(ort, b"a model", providers=[COREML, CPU])
-    assert "ModelCacheDirectory" not in opened[0][0][1]
+    ort = _core_ml_ort(result if right else result * 2, result, opened)
+    session = ort_cuda.create_ort_session(ort, b"a model", providers=[COREML, CPU])
+    assert (COREML in session.get_providers()) is right
+    used = Path(opened[0][0][1]["ModelCacheDirectory"])
+    assert used == tmp_path / "private" / "model"
     assert not list(tmp_path.iterdir())
 
 
@@ -249,7 +271,8 @@ def test_a_broken_compiled_copy_is_removed_and_the_model_opened_without(
     assert not list((tmp_path / "Library/Caches/Soccer-Cam/models").iterdir())
 
 
-def test_a_model_core_ml_cannot_compile_runs_on_the_cpu():
+def test_a_model_core_ml_cannot_compile_runs_on_the_cpu(tmp_path, monkeypatch):
+    _in_folder(monkeypatch, tmp_path / "private")
     result = np.ones((1, 10, 4), np.float32)
     ort = _core_ml_ort(result, result, [])
     working = ort.InferenceSession

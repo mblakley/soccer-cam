@@ -209,6 +209,9 @@ half a gigabyte for the ball model) in `~/Library/Caches/Soccer-Cam`.
   with the processor on noise when it is opened, and runs on the processor if they
   differ or Core ML cannot open it (`inference/ort_cuda.py`). Core ML can be wrong
   without an error, so keep that check when you change its options.
+- **Licensed models** are decrypted in memory, but Core ML needs a file. The built app
+  puts one in a private folder while it opens the model, then deletes it together with
+  what macOS compiled from it (`inference/memory_model_mac.py`).
 - **The small model of the fast ball search** runs on the Neural Engine, which only
   takes 16-bit numbers and fixed sizes. The build makes such a copy of `hare.onnx`
   (`scripts/make_neural_engine_copy.py`), and `inference/hare_mac.py` compares it with

@@ -215,6 +215,7 @@ async def _keep_awake(app: "SoccerCamApp") -> None:
 def run() -> int:
     """The service. Returns when it is to end, or to be started again."""
     from video_grouper.__main__ import load_application_config
+    from video_grouper.inference.memory_model_mac import remove_leftovers
     from video_grouper.utils.paths import get_shared_data_path
 
     stopping = threading.Event()
@@ -228,6 +229,7 @@ def run() -> int:
         target=_when_app_ends, args=(app_ended,), name="app-ended", daemon=True
     ).start()
 
+    remove_leftovers()
     config_path = get_shared_data_path() / "config.ini"
     if load_application_config(config_path) is None:
         return 1

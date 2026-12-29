@@ -113,13 +113,33 @@ def create_ort_session(
 def _open_core_ml(ort: Any, model: str | bytes, providers: list, kwargs: dict) -> Any:
     """A session on Core ML, or on the CPU when Core ML can't compile the model or
     gives other results."""
-    choices = [providers]
-    if not isinstance(model, bytes):  # a model from memory is never written to disk
-        folder = _compiled_copy_folder(ort, model)
+
+    def compiled_in(folder: Path) -> list:
         kept = {**_COREML_OPTIONS, "ModelCacheDirectory": str(folder)}
-        choices.insert(
-            0, [(p[0], kept) if p[0] == _COREML_PROVIDER else p for p in providers]
-        )
+        return [(p[0], kept) if p[0] == _COREML_PROVIDER else p for p in providers]
+
+    if isinstance(model, bytes):
+        from video_grouper.inference.memory_model_mac import private_folder
+
+        with private_folder() as private:
+            folder = private / "model"
+            folder.mkdir()
+            choices = [compiled_in(folder)]
+            return _checked_session(ort, model, providers, choices, folder, kwargs)
+    folder = _compiled_copy_folder(ort, model)
+    choices = [compiled_in(folder), providers]
+    return _checked_session(ort, model, providers, choices, folder, kwargs)
+
+
+def _checked_session(
+    ort: Any,
+    model: str | bytes,
+    providers: list,
+    choices: list,
+    folder: Path,
+    kwargs: dict,
+) -> Any:
+    """The first of *choices* that opens, if its results are the CPU's, else the CPU."""
     for choice in choices:
         try:
             session = ort.InferenceSession(model, providers=choice, **kwargs)
