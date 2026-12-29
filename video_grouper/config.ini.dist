@@ -171,6 +171,10 @@ type = ball_detect
 #   otherwise  : the openly published public model, downloaded once, checked
 #                against its pinned sha256 and cached (no account needed).
 #                Set public_model_url empty to turn it off.
+# fast_search (on unless set to false): a small model that comes with Soccer-Cam
+# searches the whole field and the public ball model reads only where it points.
+# Not used for recordings under 7680 pixels wide or with another ball model.
+# fast_search = true
 # For box-query models, person_model_path defaults to the bundled person model;
 # set person_model_path empty to turn it off.
 # For six-column box exports without declared output semantics, set box_format:

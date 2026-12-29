@@ -173,6 +173,17 @@ else:
         "Run `git lfs pull` before building a release."
     )
 
+# The small model of the fast ball search. Without it Soccer-Cam still works and
+# searches the whole field, but a release build refuses to go on without it (the
+# tracking check in build-windows-service.yml).
+_FAST_SEARCH = os.path.join(PROJECT_ROOT, "video_grouper", "models", "fast_search")
+_FAST_SEARCH_MODEL = os.path.join(_FAST_SEARCH, "hare.onnx")
+if os.path.exists(_FAST_SEARCH_MODEL) and os.path.getsize(_FAST_SEARCH_MODEL) > 100_000:
+    PHASE_MODEL_DATAS.append((_FAST_SEARCH, "models/fast_search"))
+    print(f"SoccerCam.spec: bundling the fast search from {_FAST_SEARCH}")
+else:
+    print(f"SoccerCam.spec: no fast search model at {_FAST_SEARCH_MODEL}")
+
 # The web UI's shared stylesheet. chrome.py reads it from beside the package
 # (``video_grouper/web/static``), and the FastAPI app mounts the directory at
 # startup: without it the dashboard, wizard and sign-in server refuse to start
