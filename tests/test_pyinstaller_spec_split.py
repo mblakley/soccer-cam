@@ -77,12 +77,12 @@ def _compiled_scipy_modules() -> list[str]:
     )
 
 
-def _record_build():
+def _record_build(platform: str = "win32"):
     """Run SoccerCam.spec against a recording PyInstaller; return what it asked for."""
     # The DirectML runtime is fetched only for real builds.
     os.environ.setdefault("SOCCERCAM_ALLOW_NO_DIRECTML", "1")
     analyses: list[SimpleNamespace] = []
-    calls: dict[str, list] = {"EXE": [], "COLLECT": []}
+    calls: dict[str, list] = {"EXE": [], "COLLECT": [], "BUNDLE": []}
 
     def analysis(scripts, **kwargs):
         record = SimpleNamespace(
@@ -130,10 +130,13 @@ def _record_build():
             "PYZ": recorder("PYZ"),
             "EXE": recorder("EXE"),
             "COLLECT": recorder("COLLECT"),
+            "BUNDLE": recorder("BUNDLE"),
             "MERGE": lambda *a, **k: None,
         }
         calls["PYZ"] = []
-        exec(compile(SPEC.read_text(encoding="utf-8"), str(SPEC), "exec"), scope)
+        with pytest.MonkeyPatch.context() as patch:
+            patch.setattr(sys, "platform", platform)
+            exec(compile(SPEC.read_text(encoding="utf-8"), str(SPEC), "exec"), scope)
     finally:
         for name, module in saved.items():
             if module is None:
@@ -141,6 +144,9 @@ def _record_build():
             else:
                 sys.modules[name] = module
 
+    if platform == "darwin":
+        (app,) = analyses
+        return SimpleNamespace(app=app, calls=calls)
     assert len(analyses) == 2, "SoccerCam.spec should analyse the service and the tray"
     service, tray = analyses
     return SimpleNamespace(service=service, tray=tray, calls=calls)
@@ -237,6 +243,19 @@ def test_entry_points_and_bundle_name_match_the_installer(build):
     assert collect[1]["name"] == "SoccerCam"
     nsi = (_PACKAGE / "installer" / "installer.nsi").read_text(encoding="utf-8")
     assert r'File /r "..\dist\SoccerCam\*"' in nsi
+
+
+def test_the_mac_app_carries_what_the_windows_service_does(build):
+    mac = _record_build("darwin")
+    (main,) = mac.app.scripts
+    assert Path(main) == _PACKAGE / "mac" / "main.py"
+    assert set(mac.app.datas) >= set(build.service.datas)
+    assert mac.app.kwargs["hiddenimports"] == build.service.kwargs["hiddenimports"]
+    assert mac.app.kwargs["excludes"] == build.service.kwargs["excludes"]
+    ((_, app),) = mac.calls["BUNDLE"]
+    assert app["name"] == "Soccer-Cam.app"
+    # Without this text macOS does not let the app reach the camera.
+    assert app["info_plist"]["NSLocalNetworkUsageDescription"]
 
 
 def test_service_bundle_ships_web_static_dir(build):

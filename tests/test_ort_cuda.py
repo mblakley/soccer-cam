@@ -2,6 +2,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import Mock
 
+import numpy as np
 import pytest
 
 from training.tools import gpu_stage_bench
@@ -161,3 +162,85 @@ def test_windows_bench_checks_fallback_with_cuda_options(
         gpu_stage_bench.open_session(
             Path("model.onnx"), cpu=False, cuda_options={"use_tf32": "0"}
         )
+
+
+COREML = "CoreMLExecutionProvider"
+
+
+def _core_ml_ort(ours, theirs, opened):
+    """An ONNX Runtime whose Core ML gives *ours* and whose CPU gives *theirs*."""
+
+    def open_model(model, *, providers):
+        names = [p if isinstance(p, str) else p[0] for p in providers]
+        opened.append(providers)
+        value = SimpleNamespace(name="x", shape=[1, 4], type="tensor(float)")
+        return SimpleNamespace(
+            get_providers=lambda: names,
+            get_inputs=lambda: [value],
+            run=lambda wanted, feed: [ours if COREML in names else theirs],
+            end_profiling=lambda: None,
+        )
+
+    return SimpleNamespace(
+        __version__="1",
+        get_available_providers=lambda: [COREML, CPU],
+        InferenceSession=open_model,
+    )
+
+
+@pytest.mark.parametrize("right", [True, False])
+def test_core_ml_is_used_only_when_it_agrees_with_the_cpu(
+    tmp_path, monkeypatch, caplog, right
+):
+    monkeypatch.setattr(Path, "home", lambda: tmp_path)
+    theirs = np.arange(40, dtype=np.float32).reshape(1, 10, 4) + 1
+    ours = theirs.copy()
+    ours[0, :2] *= 2  # near-equal rows may change places
+    if not right:
+        ours[0, :6] *= 2
+    model = tmp_path / "model.onnx"
+    model.write_bytes(b"a model")
+    opened = []
+    ort = _core_ml_ort(ours, theirs, opened)
+
+    session = ort_cuda.create_ort_session(ort, str(model), providers=[COREML, CPU])
+
+    assert (COREML in session.get_providers()) is right
+    name, options = opened[0][0]
+    assert name == COREML
+    # Other settings were measured to give wrong player boxes without an error.
+    assert options["ModelFormat"] == "MLProgram"
+    assert options["MLComputeUnits"] == "CPUAndGPU"
+    assert Path(options["ModelCacheDirectory"]).is_dir()
+    assert ("Core ML" in caplog.text) is not right
+
+
+def test_a_model_from_memory_leaves_no_compiled_copy(tmp_path, monkeypatch):
+    monkeypatch.setattr(Path, "home", lambda: tmp_path)
+    result = np.ones((1, 10, 4), np.float32)
+    opened = []
+    ort = _core_ml_ort(result, result, opened)
+    ort_cuda.create_ort_session(ort, b"a model", providers=[COREML, CPU])
+    assert "ModelCacheDirectory" not in opened[0][0][1]
+    assert not list(tmp_path.iterdir())
+
+
+def test_a_broken_compiled_copy_is_removed_and_the_model_opened_without(
+    tmp_path, monkeypatch
+):
+    monkeypatch.setattr(Path, "home", lambda: tmp_path)
+    result = np.ones((1, 10, 4), np.float32)
+    ort = _core_ml_ort(result, result, [])
+    working = ort.InferenceSession
+
+    def open_model(model, *, providers):
+        if any("ModelCacheDirectory" in p[1] for p in providers if len(p) == 2):
+            raise RuntimeError("half a model")
+        return working(model, providers=providers)
+
+    ort.InferenceSession = open_model
+    model = tmp_path / "model.onnx"
+    model.write_bytes(b"a model")
+    session = ort_cuda.create_ort_session(ort, str(model), providers=[COREML, CPU])
+    assert COREML in session.get_providers()
+    assert not list((tmp_path / "Library/Caches/Soccer-Cam/models").iterdir())
