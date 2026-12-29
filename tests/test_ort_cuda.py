@@ -212,7 +212,7 @@ def test_core_ml_is_used_only_when_it_agrees_with_the_cpu(
     # Other settings were measured to give wrong player boxes without an error.
     assert options["ModelFormat"] == "MLProgram"
     assert options["MLComputeUnits"] == "CPUAndGPU"
-    assert Path(options["ModelCacheDirectory"]).is_dir()
+    assert Path(options["ModelCacheDirectory"]).is_dir() is right
     assert ("Core ML" in caplog.text) is not right
 
 
