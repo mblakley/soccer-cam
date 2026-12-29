@@ -3,6 +3,7 @@
 import asyncio
 import os
 import plistlib
+import re
 import subprocess
 import sys
 import time
@@ -203,3 +204,16 @@ def test_the_app_starts_when_it_cannot_be_set_to_open_at_login(tmp_path, monkeyp
 )
 def test_the_app_does_not_run_from_the_disk_image(app, lasting):
     assert mac.in_a_lasting_place(Path(app)) is lasting
+
+
+def test_only_the_menu_bar_programs_import_the_mac_s():
+    """PyInstaller would add its PyQt6 to the Windows service, where PyQt6's
+    libraries keep ONNX Runtime from loading."""
+    root = Path(__file__).resolve().parents[1] / "video_grouper"
+    users = [
+        str(path.relative_to(root))
+        for path in root.rglob("*.py")
+        if path.parent.name not in ("mac", "tray")
+        and re.search(r"mac\.main|mac import main", path.read_text(encoding="utf-8"))
+    ]
+    assert not users

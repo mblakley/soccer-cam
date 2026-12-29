@@ -15,6 +15,8 @@ import tempfile
 from collections.abc import Iterator
 from pathlib import Path
 
+from video_grouper.mac import BUNDLE_ID
+
 logger = logging.getLogger(__name__)
 
 _PREFIX = "soccer-cam-model-"
@@ -31,8 +33,6 @@ def _compiled_by_macos() -> list[Path]:
     if not allowed():
         return []
     import pwd
-
-    from video_grouper.mac.main import BUNDLE_ID
 
     # Not Path.home(): macOS does not go by the HOME setting here.
     home = Path(pwd.getpwuid(os.getuid()).pw_dir)  # type: ignore[attr-defined]

@@ -11,11 +11,11 @@ import subprocess
 import sys
 from pathlib import Path
 
+from video_grouper.mac import BUNDLE_ID
 from video_grouper.mac.service import SERVICE_ARG
 
 logger = logging.getLogger(__name__)
 
-BUNDLE_ID = "io.github.mblakley.soccer-cam"
 # macOS starts the app with this when the person logs in: no page is opened then.
 AT_LOGIN_ARG = "--at-login"
 
