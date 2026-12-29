@@ -6,6 +6,7 @@ it directly from that path — no marker file involved.
 """
 
 import os
+import sys
 import time
 
 import pytest
@@ -53,7 +54,8 @@ def test_a_stopped_tray_is_red_however_new_its_log_is(storage):
     _write_tray_log(storage, "just now\n")
     out = _render_tray_section(storage, False)
     assert "status-dot bad" in out
-    assert "open Soccer-Cam from the Start menu" in out
+    place = "Applications" if sys.platform == "darwin" else "the Start menu"
+    assert f"pen Soccer-Cam from {place}" in out
 
 
 def test_not_knowing_is_not_red(storage):
