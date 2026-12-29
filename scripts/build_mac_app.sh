@@ -38,5 +38,10 @@ trap 'rm -rf "$folder"' EXIT
 ditto "$app" "$folder/Soccer-Cam.app"
 ln -s /Applications "$folder/Applications"
 rm -f "$image"
-hdiutil create -volname Soccer-Cam -srcfolder "$folder" -format ULFO -ov "$image"
+# "Resource busy" now and then, while macOS itself still looks at the new files.
+for try in 1 2 3 4 5; do
+    hdiutil create -volname Soccer-Cam -srcfolder "$folder" -format ULFO -ov "$image" && break
+    [ "$try" -lt 5 ] || exit 1
+    sleep 10
+done
 echo "$image"
