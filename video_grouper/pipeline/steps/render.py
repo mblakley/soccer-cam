@@ -73,12 +73,14 @@ from video_grouper.pipeline.steps.render_stitch import (
     NativeStitchCorrection,
 )
 from video_grouper.pipeline.steps.render_video import (
+    APPLE,
     FRAMES_AHEAD,
     WARP_THREADS,
     DecodeTimes,
     ReadAhead,
     YuvPlanes,
     add_render_stream,
+    apple_decode_suitable,
     hardware_decode_available,
     hardware_decode_suitable,
     hardware_encode_available,
@@ -163,13 +165,13 @@ class RenderStepConfig(BaseModel):
     render_yaw_padding_deg: float = 8.0
     render_video_bitrate: str = "8M"
     # Where the source is decoded. "auto" uses the decoder of an Intel graphics chip
-    # where there is one that gives the CPU's pixels, and the CPU otherwise.
+    # or of a Mac where there is one that gives the CPU's pixels, and the CPU otherwise.
     # "hardware" also tries other chips, through Windows' D3D11 video interface.
     # A chip is used only for untagged limited-range 4:2:0 sources, and a render
     # that fails on it starts again on the CPU.
     render_decoder: Literal["auto", "software", "hardware"] = "auto"
-    # "auto" uses Intel's encoder where it works, at a quarter more than the bitrate
-    # above, which gives the quality of libx264. "software" is libx264. "hardware"
+    # "auto" uses Intel's or a Mac's encoder where it works, at a quarter more than the
+    # bitrate above, which gives the quality of libx264. "software" is libx264. "hardware"
     # also tries other chips through Windows Media Foundation, which looks worse.
     # A render that fails on a chip starts again on the CPU.
     render_encoder: Literal["auto", "software", "hardware"] = "auto"
@@ -576,16 +578,22 @@ def _render_video(
     try_decoder = cfg.render_decoder != "software" and intel_video.chip_allowed
     try_encoder = cfg.render_encoder != "software" and intel_video.chip_allowed
     intel_decode = try_decoder and intel_decode_suitable(input_path)
-    hardware_decode = intel_decode or (
-        try_decoder
-        and cfg.render_decoder == "hardware"
-        and hardware_decode_available()
-        and hardware_decode_suitable(input_path)
+    hardware_decode = (
+        intel_decode
+        or (try_decoder and apple_decode_suitable(input_path))
+        or (
+            try_decoder
+            and cfg.render_decoder == "hardware"
+            and hardware_decode_available()
+            and hardware_decode_suitable(input_path)
+        )
     )
     standstill.moved()
     intel_encode = try_encoder and intel_encode_available()
     hardware_encode = intel_encode or (
-        try_encoder and cfg.render_encoder == "hardware" and hardware_encode_available()
+        try_encoder
+        and (APPLE or cfg.render_encoder == "hardware")
+        and hardware_encode_available()
     )
     standstill.moved()
     if hardware_decode or hardware_encode:
@@ -743,7 +751,7 @@ def _render_once(
             hardware_encode,
             intel_encode,
         )
-        if intel_encode:
+        if hardware_encode:
             logger.info("render: encoding on the graphics chip (%s)", out_stream.name)
         times = (
             DecodeTimes(in_video.average_rate, in_video.time_base)

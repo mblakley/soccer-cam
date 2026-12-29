@@ -1,5 +1,5 @@
-"""Open ONNX Runtime sessions: CUDA library discovery first, and DirectML
-sessions run one at a time."""
+"""Open ONNX Runtime sessions: CUDA library discovery first, DirectML sessions run
+one at a time, and Core ML sessions are checked against the CPU."""
 
 from __future__ import annotations
 
@@ -16,6 +16,19 @@ logger = logging.getLogger(__name__)
 
 _CUDA_PROVIDER = "CUDAExecutionProvider"
 _DML_PROVIDER = "DmlExecutionProvider"
+_COREML_PROVIDER = "CoreMLExecutionProvider"
+# Core ML's older model format, ONNX Runtime's default, gave wrong player boxes on an
+# M5 without any error, and is slower. This one gives the CPU's answers. The GPU,
+# because the Neural Engine is several times slower with these models.
+_COREML_OPTIONS = {
+    "ModelFormat": "MLProgram",
+    "MLComputeUnits": "CPUAndGPU",
+    "RequireStaticInputShapes": "1",
+}
+# A result row agrees when it is within 2% of the CPU's. Right settings gave 86% of
+# rows or more on noise, wrong ones 57% or less: the order of near-equal rows differs.
+_COREML_ROW_TOLERANCE = 0.02
+_COREML_MIN_AGREEING = 0.75
 # DirectML failed with "DmlFusedNode ... 80004005" when two sessions ran at once
 # on two threads (EXP-DEV-11). Every DirectML run in the process takes this lock,
 # whichever session, step or job it belongs to.
@@ -64,7 +77,7 @@ def create_ort_session(
             with _preload_lock:
                 _preload_once(preload)
 
-    providers = [_with_directml_device(p) for p in providers]
+    providers = [_with_device_options(p) for p in providers]
     libraries_ready = time.monotonic()
     session = ort.InferenceSession(model, providers=providers, **kwargs)
     logger.info(
@@ -83,11 +96,48 @@ def create_ort_session(
         )
     if _DML_PROVIDER in _providers(session):
         return OneAtATime(session)
+    if _COREML_PROVIDER in _providers(session) and not _agrees_with_cpu(
+        ort, model, session
+    ):
+        session.end_profiling()
+        logger.warning(
+            "Core ML gives other results than the processor with this model on this "
+            "Mac; running it on the processor"
+        )
+        return ort.InferenceSession(model, providers=["CPUExecutionProvider"], **kwargs)
     return session
 
 
-def _with_directml_device(provider: Any) -> Any:
-    """DirectML on the stronger graphics chip (see ``runtime_select``)."""
+def _agrees_with_cpu(ort: Any, model: str | bytes, session: Any) -> bool:
+    """Whether Core ML's results on noise are the CPU's. It can be wrong without an
+    error, depending on the chip and the macOS version."""
+    import numpy as np
+
+    noise = np.random.default_rng(0)
+    feed = {}
+    for value in session.get_inputs():
+        if not all(isinstance(n, int) for n in value.shape):
+            return True  # not given to Core ML (RequireStaticInputShapes)
+        kind = np.float16 if value.type == "tensor(float16)" else np.float32
+        feed[value.name] = noise.random(value.shape, np.float32).astype(kind)
+    cpu = ort.InferenceSession(model, providers=["CPUExecutionProvider"])
+    for ours, theirs in zip(session.run(None, feed), cpu.run(None, feed), strict=True):
+        ours, theirs = np.atleast_1d(ours), np.atleast_1d(theirs)
+        width = theirs.shape[-1]
+        size = np.abs(theirs).reshape(-1, width).max(1) + 1e-3
+        apart = np.abs(ours - theirs).reshape(-1, width).max(1)
+        agreeing = float((apart <= _COREML_ROW_TOLERANCE * size).mean())
+        if not agreeing >= _COREML_MIN_AGREEING:
+            logger.warning("Core ML: %.0f%% of a result agrees", agreeing * 100)
+            return False
+    return True
+
+
+def _with_device_options(provider: Any) -> Any:
+    """Core ML with the settings above, and DirectML on the stronger graphics chip
+    (see ``runtime_select``)."""
+    if provider == _COREML_PROVIDER:
+        return (_COREML_PROVIDER, dict(_COREML_OPTIONS))
     if provider != _DML_PROVIDER:
         return provider
     from video_grouper.inference.runtime_select import directml_device

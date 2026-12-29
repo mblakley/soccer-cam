@@ -228,7 +228,9 @@ def _decrypt_artifact(
 
 
 def _select_providers() -> list[str]:
-    """Return the preferred-first list of available ONNX Runtime providers."""
+    """Return the preferred-first list of available ONNX Runtime providers.
+
+    Not Core ML: it writes the decrypted model to a temporary folder."""
     available = _onnxruntime().get_available_providers()
     preferred = (
         "CUDAExecutionProvider",

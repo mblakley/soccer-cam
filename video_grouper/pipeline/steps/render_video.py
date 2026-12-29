@@ -2,8 +2,9 @@
 
 Hardware video goes through Intel's own decoder and encoder (QSV) where the PC has
 them, and otherwise through interfaces Windows offers for every graphics vendor:
-D3D11 video decoding and Media Foundation encoding. ``av`` and ``cv2`` are imported
-inside the functions so the tray bundle, which has neither, can import the step.
+D3D11 video decoding and Media Foundation encoding. On a Mac it goes through Apple's
+VideoToolbox. ``av`` and ``cv2`` are imported inside the functions so the tray bundle,
+which has neither, can import the step.
 """
 
 import functools
@@ -36,8 +37,9 @@ WARP_THREADS = 2
 # Output pictures in progress. Each can hold one decoded panorama.
 FRAMES_AHEAD = 4
 _POLL_SECONDS = 0.2
-_HARDWARE_DECODER = "d3d11va"
-_HARDWARE_ENCODER = "h264_mf"
+APPLE = sys.platform == "darwin"
+_HARDWARE_DECODER = "videotoolbox" if APPLE else "d3d11va"
+_HARDWARE_ENCODER = "h264_videotoolbox" if APPLE else "h264_mf"
 _INTEL_ENCODER = "h264_qsv"
 # Do not add look_ahead: together with mbbrc it wrote an unusable film without an
 # error (Iris Xe, FFmpeg 8).
@@ -54,6 +56,7 @@ _INTEL_ENCODER_OPTIONS = {
 _INTEL_REORDER = 2
 # Needs about a quarter more data than libx264 for the same PSNR and SSIM.
 _INTEL_BITRATE_PERCENT = 125
+_APPLE_BITRATE_PERCENT = 125
 _TRIAL_PICTURES = 60
 _TRIAL_BITRATE = 900_000
 _TRIAL_MAX_ERROR = 8.0  # mean levels
@@ -62,7 +65,7 @@ _UNSPECIFIED_COLORSPACE = 2
 
 
 def hardware_decode_available() -> bool:
-    if sys.platform != "win32":
+    if sys.platform not in ("win32", "darwin"):
         return False
     from av.codec.hwaccel import hwdevices_available
 
@@ -70,7 +73,7 @@ def hardware_decode_available() -> bool:
 
 
 def hardware_encode_available() -> bool:
-    if sys.platform != "win32":
+    if sys.platform not in ("win32", "darwin"):
         return False
     import av
 
@@ -163,15 +166,30 @@ def hardware_decode_suitable(path: str) -> bool:
 
 def intel_decode_suitable(path: str) -> bool:
     """Whether Intel's decoder works here and gives the CPU's first picture exactly."""
+    return (
+        sys.platform == "win32"
+        and hardware_decode_suitable(path)
+        and _same_first_picture(path, intel=True)
+    )
+
+
+def apple_decode_suitable(path: str) -> bool:
+    """Whether VideoToolbox works here and gives the CPU's first picture exactly."""
+    return (
+        APPLE
+        and hardware_decode_available()
+        and hardware_decode_suitable(path)
+        and _same_first_picture(path, intel=False)
+    )
+
+
+def _same_first_picture(path: str, *, intel: bool) -> bool:
     import av
 
-    if sys.platform != "win32" or not hardware_decode_suitable(path):
-        return False
-
-    def first_picture(intel: bool) -> "VideoFrame | None":
-        with av.open(path) as container:
+    def first_picture(chip: bool) -> "VideoFrame | None":
+        with open_render_source(path, chip and not intel) as container:
             video = container.streams.video[0]
-            decoder = IntelDecoder(video) if intel else None
+            decoder = IntelDecoder(video) if chip and intel else None
             try:
                 for packet in container.demux(video):
                     for frame in native_frames(packet, path, decoder):
@@ -184,7 +202,7 @@ def intel_decode_suitable(path: str) -> bool:
     try:
         ours, chip = first_picture(False), first_picture(True)
     except (av.error.FFmpegError, OSError, ValueError) as exc:
-        logger.info("render: no Intel decoder for this video (%s)", exc)
+        logger.info("render: no graphics chip decoder for this video (%s)", exc)
         return False
     return (
         ours is not None
@@ -240,6 +258,9 @@ def add_render_stream(
     stream.codec_context.bit_rate = bitrate
     if intel:
         stream.options = _set_intel_encoder(stream.codec_context, bitrate)
+    elif hardware and APPLE:
+        stream.codec_context.bit_rate = bitrate * _APPLE_BITRATE_PERCENT // 100
+        stream.options = {"profile": "high", "realtime": "0"}
     elif hardware:
         # Media Foundation defaults to the weakest H.264 profile.
         stream.codec_context.profile = "High"

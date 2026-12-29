@@ -136,8 +136,11 @@ def sess(model_path):
     """Cached ONNX session for ``model_path`` (keyed by path — one model per run)."""
     s = _SESS_CACHE.get(model_path)
     if s is None:
+        chip = "CoreML" if sys.platform == "darwin" else "Dml"
         s = create_ort_session(
-            ort, model_path, providers=["DmlExecutionProvider", "CPUExecutionProvider"]
+            ort,
+            model_path,
+            providers=[f"{chip}ExecutionProvider", "CPUExecutionProvider"],
         )
         _SESS_CACHE[model_path] = s
     return s
