@@ -210,6 +210,15 @@ __BODY__
 </html>
 """
 
+# macOS asks at the first scan, and nothing is found until the person has answered.
+_NONE_ANSWERED = (
+    "No cameras answered. If macOS asked whether Soccer-Cam may find devices on your "
+    "local network, click Allow and scan again."
+    if sys.platform == "darwin"
+    else "No cameras answered. They may be on another network, or blocked by this "
+    "machine's firewall."
+)
+
 _CAMERA_SCAN_JS = """
 <script>
 (function () {
@@ -285,8 +294,7 @@ _CAMERA_SCAN_JS = """
     hideProgress();
     if (devices.length === 0) {
       out.textContent =
-        "No cameras answered. They may be on another network, or blocked by " +
-        "this machine's firewall. Enter the camera manually below.";
+        "NONE_ANSWERED Enter the camera manually below.";
       const manual = document.querySelector("details.panel");
       if (manual) manual.open = true;
     } else {
@@ -360,7 +368,7 @@ _CAMERA_SCAN_JS = """
 
 })();
 </script>
-"""
+""".replace("NONE_ANSWERED", _NONE_ANSWERED)
 
 CAMERA_TEST_JS = """
 <script>
