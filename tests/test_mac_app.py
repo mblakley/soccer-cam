@@ -77,6 +77,16 @@ def test_a_service_that_does_not_end_is_killed(tmp_path, monkeypatch):
     running._start_now.set()
 
 
+def test_starting_the_service_leaves_the_import_path_alone():
+    """With the app's own folder first in it, OpenCV's loader found itself instead of
+    its compiled module, and the service had no ball-tracking steps."""
+    script = (
+        "import sys; before = list(sys.path); import video_grouper.__main__; "
+        "sys.exit(sys.path != before)"
+    )
+    assert subprocess.run([sys.executable, "-c", script]).returncode == 0
+
+
 @pytest.mark.parametrize("by_itself", [True, False])
 def test_the_service_ends_cleanly_by_itself_and_with_the_app(by_itself):
     """Waiting for the app in ``sys.stdin`` made Python abort at every restart."""

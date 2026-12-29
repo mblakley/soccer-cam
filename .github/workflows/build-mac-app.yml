@@ -122,6 +122,20 @@ jobs:
         screencapture -x "$RUNNER_TEMP/screen.png"
         grep -q /Applications/Soccer-Cam.app "$HOME/Library/LaunchAgents/io.github.mblakley.soccer-cam.plist"
 
+        # Setup without a camera. The service then starts again with those settings,
+        # and has every step that makes a film.
+        step() { curl -fsS -c "$RUNNER_TEMP/cookies" -b "$RUNNER_TEMP/cookies" -H "Origin: $base" -o /dev/null "$@"; }
+        log="$HOME/Movies/Soccer-Cam/logs/video_grouper.log"
+        step "$base/setup/welcome"
+        step --data-urlencode "storage_path=$HOME/Movies/Soccer-Cam" "$base/setup/storage"
+        step -X POST "$base/setup/camera/skip"
+        step -d tracking=homegrown "$base/setup/tracking"
+        step -X POST "$base/setup/ttt/skip"
+        step -X POST "$base/setup/youtube/skip"
+        step -X POST "$base/setup/finish"
+        wait_for "the start with the new settings" 90 grep -q "config-driven pipeline active" "$log"
+        if grep "register_steps.*unavailable" "$log"; then exit 1; fi
+
         # The service comes back when it ends, and ends with the app, however that ends.
         first=$(service)
         kill -9 "$first"

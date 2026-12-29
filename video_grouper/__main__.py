@@ -1,7 +1,6 @@
 #!/usr/bin/env python
 import argparse
 import asyncio
-import os
 import sys
 from pathlib import Path
 
@@ -15,10 +14,6 @@ from video_grouper.video_grouper_app import SoccerCamApp
 # Configure basic logging first, will be updated with config later
 setup_logging(level="INFO", app_name="video_grouper")
 logger = get_logger(__name__)
-
-# Add the parent directory to sys.path to allow absolute imports
-parent_dir = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
-sys.path.insert(0, parent_dir)
 
 # Global variable to track tasks
 tasks: list[asyncio.Task[None]] = []
