@@ -66,8 +66,7 @@ DECODE_PATHS: dict[str, str] = {
     "training/worker/fop/bseg_run.py": "refuses-inline",
     "training/player_tracks/ball_height.py": "refuses",
     "training/player_tracks/restart_strips.py": "refuses",
-    "training/player_tracks/playing_time.py": "refuses",
-    "training/player_tracks/view_names.py": "refuses",
+    "training/player_tracks/frames.py": "refuses",
     # autodetect
     "video_grouper/inference/phase_detector.py": "autodetect",
     "training/data_prep/phase_detect.py": "autodetect",

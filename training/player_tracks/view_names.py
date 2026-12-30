@@ -178,11 +178,10 @@ def choose(args):
 
 
 def read(args):
-    import av
     import torch
 
+    from training.player_tracks.frames import pictures
     from training.player_tracks.numbers import load_reader, shirt
-    from video_grouper.utils.video_rotation import refuse_rotated
 
     game = json.loads(args.game_json.read_text(encoding="utf-8-sig"))
     if game.get("video_rotation", 0):
@@ -219,32 +218,15 @@ def read(args):
         if not mine:
             continue
         path = os.path.join(args.video_dir, seg["seg"] + ".mp4")
-        with av.open(path) as container:
-            stream = container.streams.video[0]
-            stream.thread_type = "AUTO"
-            now, frames = None, None
-            for frame_no in sorted(mine):
-                local = frame_no - start
-                if now is None or local <= now or local - now > 60:
-                    container.seek(
-                        int(local / args.fps / stream.time_base),
-                        stream=stream,
-                        backward=True,
-                    )
-                    frames = container.decode(stream)
-                for picture in frames:
-                    now = round(float(picture.pts * stream.time_base) * args.fps)
-                    if now >= local:
-                        break
-                refuse_rotated(picture, path)
-                image = picture.to_ndarray(format="bgr24")
-                for view in mine[frame_no]:
-                    x0, y0, x1, y1 = (int(round(v)) for v in view["box"])
-                    crop = image[max(0, y0) : y1, max(0, x0) : x1]
-                    if crop.size:
-                        batch.append((view, crop))
-                if len(batch) >= 64:
-                    flush()
+        for local, picture in pictures(path, [f - start for f in mine]):
+            image = picture.to_ndarray(format="bgr24")
+            for view in mine[start + local]:
+                x0, y0, x1, y1 = (int(round(v)) for v in view["box"])
+                crop = image[max(0, y0) : y1, max(0, x0) : x1]
+                if crop.size:
+                    batch.append((view, crop))
+            if len(batch) >= 64:
+                flush()
         flush()
         print(f"{seg['seg']}: {len(out)} reads", flush=True)
     args.output.write_text(json.dumps(out), encoding="utf-8")

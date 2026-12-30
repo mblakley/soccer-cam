@@ -18,7 +18,7 @@ Commands::
     # a check that does not use the software's names: shirts at random moments
     python -m training.player_tracks.playing_time moments (same inputs) --output views.json
     python -m training.player_tracks.playing_time sheets --views views.json \
-        --game-json game.json --video-dir DIR --fps 19.995 --output SHEET_DIR
+        --game-json game.json --video-dir DIR --output SHEET_DIR
     python -m training.player_tracks.playing_time score --estimate est.json \
         --answers answers.json --output score.json
 
@@ -302,10 +302,9 @@ def moments(args):
 
 def sheets(args):
     """Draw one row of enlarged shirts per person, six people to a picture."""
-    import av
     import cv2
 
-    from video_grouper.utils.video_rotation import refuse_rotated
+    from training.player_tracks.frames import pictures
 
     game = json.loads(args.game_json.read_text(encoding="utf-8-sig"))
     if game.get("video_rotation", 0):
@@ -324,36 +323,19 @@ def sheets(args):
         if not mine:
             continue
         path = args.video_dir / (seg["seg"] + ".mp4")
-        with av.open(str(path)) as container:
-            stream = container.streams.video[0]
-            stream.thread_type = "AUTO"
-            now, frames = None, None
-            for frame_no in mine:
-                local = frame_no - start
-                if now is None or local <= now or local - now > 60:
-                    container.seek(
-                        int(local / args.fps / stream.time_base),
-                        stream=stream,
-                        backward=True,
+        for local, picture in pictures(path, [f - start for f in mine]):
+            image = picture.to_ndarray(format="bgr24")
+            for r, v, (x0, y0, x1, y1) in wanted[start + local]:
+                tall = y1 - y0  # shoulders to hips, a little wider than the box
+                side = 0.42 * tall
+                cx, top = (x0 + x1) / 2, y0 + 0.08 * tall
+                a, b = max(0, int(cx - side / 2)), int(cx + side / 2)
+                c, d = max(0, int(top)), int(top + side * height / width)
+                crop = image[c:d, a:b]
+                if crop.size:
+                    tiles[r, v] = cv2.resize(
+                        crop, (width, height), interpolation=cv2.INTER_CUBIC
                     )
-                    frames = container.decode(stream)
-                for picture in frames:
-                    now = round(float(picture.pts * stream.time_base) * args.fps)
-                    if now >= local:
-                        break
-                refuse_rotated(picture, path)
-                image = picture.to_ndarray(format="bgr24")
-                for r, v, (x0, y0, x1, y1) in wanted[frame_no]:
-                    tall = y1 - y0  # shoulders to hips, a little wider than the box
-                    side = 0.42 * tall
-                    cx, top = (x0 + x1) / 2, y0 + 0.08 * tall
-                    a, b = max(0, int(cx - side / 2)), int(cx + side / 2)
-                    c, d = max(0, int(top)), int(top + side * height / width)
-                    crop = image[c:d, a:b]
-                    if crop.size:
-                        tiles[r, v] = cv2.resize(
-                            crop, (width, height), interpolation=cv2.INTER_CUBIC
-                        )
         print(f"{seg['seg']}: {len(tiles)} shirts", flush=True)
     by_moment = defaultdict(list)
     for r, row in enumerate(rows):
@@ -432,9 +414,8 @@ def main():
     for command in ("estimate", "moments", "sheets", "score"):
         p = sub.add_parser(command)
         p.add_argument("--output", type=Path, required=True)
-        if command in ("estimate", "moments", "sheets"):
-            p.add_argument("--fps", type=float, required=True)
         if command in ("estimate", "moments"):
+            p.add_argument("--fps", type=float, required=True)
             p.add_argument("--tracks", type=Path, required=True)
             p.add_argument("--camera", type=Path, required=True)
             p.add_argument("--team", choices=("A", "B"), required=True)
