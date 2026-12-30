@@ -2,6 +2,7 @@
 
 Rule, fixed before any draw: N frames drawn uniformly without replacement, numpy default_rng(SEED), from the
 frames of playing time (kickoff up to halftime, second half up to the end), shown whole, in time order, no hint.
+Where N is a file of frame numbers, one a line, made elsewhere, those looks are shown in the file's order instead.
 
     python look_set.py <game dir> <set name> <N> <SEED> <K,H,S,E frames> <far_label dir> [<video, one-file games>]
 """
@@ -19,7 +20,9 @@ from training.data_prep.segment_decode import iter_frames_from_segments
 
 def main() -> None:
     game_dir, name, n, seed, times, far = sys.argv[1:7]
-    game_dir, n, seed = Path(game_dir), int(n), int(seed)
+    game_dir, seed = Path(game_dir), int(seed)
+    listed = None if n.isdigit() else [int(x) for x in Path(n).read_text().split()]
+    n = int(n) if listed is None else len(listed)
     game = json.loads((game_dir / "game.json").read_bytes())
     if int(game.get("video_rotation") or 0):
         raise SystemExit("a rotated game")
@@ -32,8 +35,12 @@ def main() -> None:
         files = [dict(segs[0], seg=str(video))]
     k, h, s, e = (int(x) for x in times.split(","))
     play = np.concatenate([np.arange(k, h), np.arange(s, e)])
-    drawn = np.random.default_rng(seed).choice(play, n, replace=False)
-    wanted = sorted(int(x) for x in drawn)
+    order = listed or sorted(
+        int(x) for x in np.random.default_rng(seed).choice(play, n, replace=False)
+    )
+    wanted = sorted(set(order))
+    if len(wanted) != n:
+        raise SystemExit("a look is listed twice")
     out = Path(far) / name
     (out / "strips").mkdir(parents=True, exist_ok=False)
     w, height = int(segs[0]["w"]), int(segs[0]["h"])
@@ -51,7 +58,7 @@ def main() -> None:
     if seen != set(wanted):
         raise SystemExit(f"missing frames {sorted(set(wanted) - seen)[:10]}")
     frames = []
-    for g in wanted:
+    for g in order:
         seg, f = locate_frame(segs, g)
         frames.append(
             {
@@ -91,7 +98,9 @@ def main() -> None:
         "polygon_source": game.get("field_polygon_source"),
         "priority": 1,
         "use": "test only, never training",
-        "selection": {"rule": "look_set.py, uniform over playing time", "seed": seed},
+        "selection": {"rule": "look_set.py, uniform over playing time", "seed": seed}
+        if listed is None
+        else {"rule": "look_set.py, a list made elsewhere, in its order"},
         "n_frames": n,
         "frames": frames,
     }
@@ -101,7 +110,7 @@ def main() -> None:
         if (row["seg"], row["f"]) != (r["seg"], r["f"]):
             raise SystemExit(f"frame {r['frame_idx']} maps elsewhere")
     (out / "manifest.json").write_text(json.dumps(manifest), encoding="utf-8")
-    print("DONE", name, n, "frames of", len(play), "playing")
+    print("DONE", name, n, "frames", "listed" if listed else len(play))
 
 
 if __name__ == "__main__":
