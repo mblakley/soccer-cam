@@ -3,6 +3,7 @@
 import numpy as np
 
 from training.player_tracks.playing_time import (
+    agreed_numbers,
     intervals,
     moment_times,
     play_bins,
@@ -70,9 +71,25 @@ def test_moments_are_the_same_every_time_and_inside_play():
     assert all(any(a <= t * 20 <= b for a, b in play) for t in times)
 
 
-def test_unread_people_are_not_counted_against_the_software():
-    spans = {"7": [[0, 100]], "9": [[0, 100]], "4": [[0, 100]]}
-    answers = [{"t": 50, "numbers": ["7", "12"], "unknown": 1}]
-    got = score_moments(spans, answers)
-    assert got["read_on_field"] == 2 and got["missed"] == 1
-    assert got["certainly_wrong_on"] == 1
+def test_only_numbers_both_readers_saw_count():
+    views = [{"moment": 0, "t": 50, "row": r} for r in range(4)]
+
+    def reader(*rows):
+        return [
+            {"moment": 0, "row": r, "kind": k, "number": n}
+            for r, (k, n) in enumerate(rows)
+        ]
+
+    a = reader(("team", "7"), ("team", "3"), ("other", "9"), ("team", None))
+    b = reader(("team", "7"), ("team", "8"), ("other", "9"), ("team", "12"))
+    assert agreed_numbers(views, a, b) == [
+        {"t": 50, "numbers": ["7"], "disputed": ["12", "3", "8"]}
+    ]
+
+
+def test_wrong_on_counts_only_what_open_places_cannot_explain():
+    spans = {n: [[0, 100]] for n in ("7", "9", "4")}
+    got = score_moments(spans, [{"t": 50, "numbers": ["7", "12"]}], places=3)
+    assert got["read_on_field"] == 2 and got["said_on_of_those"] == 1
+    assert got["missed"] == [{"minute": 0.8, "number": "12"}]
+    assert got["surely_wrong_on"] == 1

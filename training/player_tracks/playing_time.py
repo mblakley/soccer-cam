@@ -20,7 +20,7 @@ Commands::
     python -m training.player_tracks.playing_time sheets --views views.json \
         --game-json game.json --video-dir DIR --output SHEET_DIR
     python -m training.player_tracks.playing_time score --estimate est.json \
-        --answers answers.json --output score.json
+        --views views.json --readers a.json b.json --output score.json
 
 The sheets show players: they stay on the machine that made them and are never committed.
 """
@@ -364,41 +364,84 @@ def sheets(args):
     print(f"{len(by_moment)} moments drawn", flush=True)
 
 
-def score_moments(spans, answers, numbers=None):
-    """Compare on/off with the numbers people read at each moment.
+def agreed_numbers(views, first, second):
+    """What both readers saw: ``{"t", "numbers", "disputed"}`` per moment.
 
-    ``answers``: ``{"t": s, "numbers": [...], "unknown": k}``; ``k`` people were on the
-    field whose number could not be read. ``missed``: read on the field, but the software
-    says off. ``extra``: the software says on, not read, and more of these than ``k``
-    unread people could explain; the count is the certain part only.
+    A number counts when both read it, each on its own, on the same person of the team
+    (or a keeper). Where they name different numbers, or only one names one, it is
+    ``disputed`` and counts for nothing.
     """
-    read = on_right = extra = said_on = 0
+    kinds = ("team", "keeper", "mixed")
+    answers = [
+        {(r["moment"], r["row"]): r for r in reader} for reader in (first, second)
+    ]
+    out = {}
+    for row in views:
+        here = out.setdefault(
+            row["moment"], {"t": row["t"], "numbers": set(), "disputed": set()}
+        )
+        a, b = (reader[row["moment"], row["row"]] for reader in answers)
+        said = {str(r["number"]) for r in (a, b) if r["number"] and r["kind"] in kinds}
+        both = a["number"] and str(a["number"]) == str(b["number"])
+        if both and a["kind"] in kinds and b["kind"] in kinds:
+            here["numbers"] |= said
+        else:
+            here["disputed"] |= said
+    for here in out.values():
+        here["disputed"] -= here["numbers"]
+    return [
+        {
+            **here,
+            "numbers": sorted(here["numbers"]),
+            "disputed": sorted(here["disputed"]),
+        }
+        for _, here in sorted(out.items())
+    ]
+
+
+def score_moments(spans, answers, places=ON_FIELD):
+    """Compare on/off with the numbers read at each moment.
+
+    ``missed``: read on the field, but the software says off. ``surely_wrong_on``: the
+    software has more others on than there are places left beside the numbers read, so at
+    least this many of them were off.
+    """
+    read = right = wrong_on = said_on = 0
+    misses = []
     for row in answers:
         on = {
             n for n, parts in spans.items() if any(a <= row["t"] < b for a, b in parts)
         }
         there = set(row["numbers"])
-        if numbers is not None:
-            there &= numbers
         read += len(there)
-        on_right += len(there & on)
+        right += len(there & on)
         said_on += len(on)
-        extra += max(0, len(on - there) - row["unknown"])
+        wrong_on += max(0, len(on - there) - max(0, places - len(there)))
+        misses += [{"minute": round(row["t"] / 60, 1), "number": n} for n in there - on]
     return {
         "read_on_field": read,
-        "said_on_of_those": on_right,
-        "missed": read - on_right,
+        "said_on_of_those": right,
+        "share": round(right / read, 3) if read else None,
         "said_on": said_on,
-        "certainly_wrong_on": extra,
+        "surely_wrong_on": wrong_on,
+        "missed": sorted(misses, key=lambda m: m["minute"]),
     }
 
 
 def score(args):
     est = json.loads(args.estimate.read_text(encoding="utf-8"))
-    answers = json.loads(args.answers.read_text(encoding="utf-8"))
-    out = {m: score_moments(s, answers) for m, s in est["methods"].items()}
+    views = json.loads(args.views.read_text(encoding="utf-8"))
+    readers = [json.loads(p.read_text(encoding="utf-8")) for p in args.readers]
+    answers = agreed_numbers(views, *readers)
+    out = {
+        "moments": answers,
+        "methods": {m: score_moments(s, answers) for m, s in est["methods"].items()},
+    }
     args.output.write_text(json.dumps(out, indent=1), encoding="utf-8")
-    print(json.dumps(out, indent=1))
+    for name, got in out["methods"].items():
+        print(name, {k: v for k, v in got.items() if k != "missed"})
+        if name == "solved":
+            print("  missed:", got["missed"])
 
 
 def frames_range(text):
@@ -427,7 +470,14 @@ def main():
     sub.choices["sheets"].add_argument("--game-json", type=Path, required=True)
     sub.choices["sheets"].add_argument("--video-dir", type=Path, required=True)
     sub.choices["score"].add_argument("--estimate", type=Path, required=True)
-    sub.choices["score"].add_argument("--answers", type=Path, required=True)
+    sub.choices["score"].add_argument("--views", type=Path, required=True)
+    sub.choices["score"].add_argument(
+        "--readers",
+        type=Path,
+        nargs=2,
+        required=True,
+        help="two blind readers' answers",
+    )
     args = parser.parse_args()
     commands = {
         "estimate": estimate,
