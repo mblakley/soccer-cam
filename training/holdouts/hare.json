@@ -1,5 +1,5 @@
 {
-  "note": "Never train the hare on these. Test games: Pittsford 05.07, Fairport 06.06, Sullivan 06.06, West Seneca 05.31, Fairport 2025.07.22 (the last two from v8; v7 trained on them). Gate games and Cleveland: evaluation only. Irondequoit 06.15: frame offsets unresolved. West Seneca and Kenmore 07.11: untouched, kept for the final test. Sets: held out on games the hare trains on.",
+  "note": "Never train the hare on these. Test games: Pittsford 05.07, Fairport 06.06, Sullivan 06.06, West Seneca 05.31, Fairport 2025.07.22 (the last two from v8; v7 trained on them). Gate games and Cleveland: evaluation only. Irondequoit 06.15: frame offsets unresolved. West Seneca and Kenmore 07.11: untouched, kept for the final test. From 2026-12-30 the locked test set is Lakefront 07.08, West Seneca 05.31 and Fairport 06.06; Pittsford 05.07 left it (the shipped Detector B trained on it) and stays held out here. Sets: held out on games the hare trains on.",
   "sets": [
     "framer-gufc-dense-blind-clock-20261208",
     "framer-lakefront-20250702-blind-clock-20261208",
