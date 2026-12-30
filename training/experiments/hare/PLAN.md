@@ -821,3 +821,18 @@ Counting (no run's measure is computed until the review session says so in writi
   median the person drew on that game).
 - Two runs are compared on the same looks: how many one has in the picture and the other has not, both ways.
 - These marks are test marks only: never training labels, and nothing is tuned on these games.
+
+## 2026-12-30: was B trained on the balls it is blind at? (rule fixed before the count)
+
+Rows: the M5's list (game, whole-game frame from 0, blind far case or control), records only.
+
+- A row's hand mark is the judged ball mark at that game and frame; its stored action is reported as stored.
+- "A box within 2 frames" is any of B_conv's training ball boxes of the same game with a frame no more than
+  2 from the row's.
+- Ball width: the mark's human size where it has one; else the median native width of B's training boxes of
+  the same game and the same near/far class. Which was used is counted.
+- Each row falls in one group: a box within 2 frames with its centre within 3 ball widths of the mark; boxes
+  within 2 frames but none that close; no box within 2 frames. With several boxes, the nearest counts.
+- Reported for cases and controls apart: the three counts, and among the first group the share stored
+  "obscured" and the median box width and height, at native size and after the 560 px tile's resize to 512.
+- Where a box came from is reported only where the record shows it; else "cannot be shown".
