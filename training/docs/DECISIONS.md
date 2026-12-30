@@ -5475,3 +5475,10 @@ a recording carries itself", 2026-12-25) was lost in the video people keep.
   written, the file is cut back to what it was, and the game goes on without it.
 - **The ball-following film Soccer-Cam makes carries the note too.** It shows the same stretch of the game, so
   the note is copied. Clips and highlight reels don't: they are other cuts, and have no note.
+
+## 2026-12-17 — Player tracks: dark-hue kit colour and a 1.0 join-cost cap are the default
+
+Kit colour now also uses the hue of dark but clearly coloured pixels, and no join costing more than 1.0 is
+accepted (was 1.4). Chosen because on human answers it removed every wrong join on the two development clips
+and on the held-out Niagara clip while keeping or adding right joins (EXPERIMENTS.md, 2026-12-17). Neither
+assumes any turf, wall or kit colour. `--no-dark-hues` and `--set join_limit=1.4` restore the old behaviour.

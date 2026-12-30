@@ -313,6 +313,42 @@ Not done: a run of this program against the research run it was built from, and 
 - A 60-frame native Reolink comparison reproduced every pre-encode projected RGB
   byte, all video timestamps, 49 original audio packets, and 12 corrected frames.
 
+## 2026-12-25 — Player tracks: shirt numbers from chosen views
+
+**First thing to do for whoever continues:** run `view_names.py read` end to end on one game. That step
+(video to reads) has never been run. The numbers below come from reads made by a separate run script with
+the same views, cut and weights; only `choose` and `name` were checked, against those stored reads.
+
+Reading the tuned reader only on views at least 90 px tall (running away from the camera, plus one every
+2 s) and naming a piece on 3 agreeing confident reads takes named time from 62.3% to 66.7% on Pittsford and
+62.9% to 65.8% on Niagara, with no names on pieces whose number a person cannot read (EXP-TRACKS-08).
+The largest remaining part is track pieces with no confident read; about half of those judged by eye were readable. Rules in `training/player_tracks/view_names.py`;
+not wired into `run`. Next, if anything: a better reader, or linking pieces by appearance across gaps.
+
+## 2026-12-24 — Player tracks: shirt numbers, what limits them
+
+Named pieces per player fell from 10.1 to 5.3 with the named share unchanged at 57.1% (EXP-TRACKS-04).
+The limit is weak and conflicting number reads, then adults counted as players and mixed tracks. Naming a
+track by one clear read gains about 1 point and is less accurate, so it is off. No goal scorer is named.
+Next: keep non-players out, try a better number reader, track the goal mouth at every frame.
+
+## 2026-12-24 — Player tracks: whole game analysed on the 1060
+
+All 14 clips of Spencerport 2026-05-31 have tracks and stats, and every stage has a scorecard
+(EXP-TRACKS-03). Our ball track beats the captured `autocam_gui` box by a wide margin, so ball stats stay
+on it. Tracking the game as one timeline keeps players in far fewer pieces. Next: remove duplicate numbers
+at the same moment, name scorers, make throw-ins and free kicks reliable, and port to a product step that
+tracks the trimmed game in one pass.
+
+## 2026-12-18 — Player tracks and stats: paused
+
+Research on `feat/player-tracks-events`, not merged. Nine of fourteen 5-minute clips of Spencerport
+2026-05-31 have tracks, shirt numbers and draft stats. The software finds the kick at all four
+development goals and the striker's track at two; it does not name strikers yet (EXP-TRACKS-02).
+Passes, shots and possession are not reliable enough to use: the ball is not followed for 60% of the time
+covered. Next: finish the remaining clips, test upright shirt cuts for reading numbers, then test striker
+naming on the shots.
+
 ## 2026-12-16 — One stitch map per recording
 
 Automatic stitch preflight fits one map from crossings anywhere in the recording and ignores match

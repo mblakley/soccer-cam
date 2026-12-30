@@ -353,6 +353,1133 @@ correct it?
 **Outcome:** sharp joins stay uncorrected (DECISIONS 2026-12-17 (c)). The code is kept on the
 branch `feat/stitch-sharp-join-correction`.
 
+## EXP-TRACKS-08: why a third of the time goes unnamed, and reading chosen views only (2026-12-25)
+
+Games: Pittsford 2026-05-07 (the game the choices below were made on) and Niagara 2026-07-12 (nothing
+chosen on it). Both were tracked with the default reader; names below are added on top of those.
+Reader: the tuned weights of EXP-TRACKS-05 (sha256 a4b9c89e7dd71cf7, commit ffdf83a7, trained on
+Spencerport crops only), on today's shirt cut, GTX 1060. Measure: share of player-time on the field in
+play that carries a number, after people mostly off the field and adults at a touchline are left out.
+Code: `training/player_tracks/view_names.py` (this commit), which gives the same 66.7% and 65.8% from the
+stored reads.
+
+**Camera or reader?** 40 random unnamed Pittsford pieces over 60 s, 12 largest views each, judged by eye:
+25 of 34 players show a readable number in at least one view, mostly single digits (9, 3, 1, 7); 9 never
+show the back or stay under about 90 px; 6 were adults at the touchline. Clear reads from about 110 px,
+weak ones from 80 to 90 px. On the 59 views where a number was seen, the default reader got 7 right (3 of
+36 single digits), the tuned reader 42 (27 of 36). Confident (0.9+) tuned reads on the 349 views with no
+number: 2. Re-voting the stored default reads with stricter filters (96 settings) never passed 62% named.
+A player running away from the camera (over 1 m/s, within 60 degrees of straight away) shows the number in
+48% of views, against 14% of all views; running towards it, 1 in 93.
+
+**Rule.** Views at least 90 px tall: running away (1 s apart, up to 40 a piece) plus one every 2 s. A piece
+is named when 3 or more reads of 0.9+ agree and lead every rival 2 to 1. For the team whose roster is known,
+numbers off it never count. Adults at a touchline: a piece of 60 s or more keeping 90% of its positions
+within 5 m of a spot that lies within 4 m of a touchline; it separated all 10 adults from all 70 players
+in the 80 pieces judged, removed 5.9% of Pittsford's on-field track time and nothing on Niagara.
+
+| | Pittsford | Niagara |
+| --- | --- | --- |
+| Views read | 30,911 | 28,941 |
+| Named before (default reader) | 62.3% | 62.9% |
+| Named, 2 agreeing reads | 68.9% | 68.4% |
+| Named, 3 agreeing reads (the rule) | 66.7% | 65.8% |
+| New names that differ from an earlier name, 3 reads | 9 of 153 | 5 of 98 |
+| New names off the roster without the roster filter, 3 reads | 2.6% of their time | 20.4% |
+
+- By eye (Pittsford, 40 pieces judged before and 40 fresh pieces judged before any read was seen): with 3
+  reads, 0 of 25 pieces without a readable number got a name; 12 of 41 readable pieces were named right,
+  1 wrong (57 as 67). With 2 reads, 4 of the 25 got a name.
+- The tuned reader reads a true 1 as 11 and never names a 1 under this rule; on a team with an 11 that is
+  safer than a wrong name.
+- Where the unnamed time goes (Pittsford / Niagara, share of on-field time), per track piece, not per
+  player: big enough but no confident read 11.5% / 21.9%; always under 90 px 10.6% / 2.3%; some confident reads but fewer than 3 agree
+  7.5% / 7.5%; piece under 10 s 3.8% / 2.6%; hidden in a crowd most of the time 0 / 0.
+- "No confident read" does not mean the back was never seen. On Pittsford those are 308 pieces, median
+  26 s, and of the 19 that were judged by eye (all over 60 s) 9 had a number a person could read.
+
+**Right owner and a named piece at the same mark.** The rule above never ran on Spencerport 2026-05-31, so
+this uses the best naming that exists there: EXP-TRACKS-07's tuned one-timeline tracks, whose reader was
+trained on crops of this same game. Of the 209 stable owner marks of EXP-TRACKS-06, the owner is right and
+that player's piece carries a number at 101 (48%) with our ball track, 90 (43%) with autocam_gui linked and
+103 (49%) with both. The two shares multiplied give 45%, 40% and 47%, so they are close to independent.
+These are upper limits: whether the number is the right one was not checked at these marks, and the 101
+marks fall on only 34 track pieces. Kept from ball-tracker work, like all Spencerport results.
+
+**Idea, not built:** name by elimination. Each number is worn once per team, so a piece that overlaps in time
+with named pieces of its team cannot carry their numbers.
+
+**Conclusion.** Reading alone stops at about two thirds, with almost no wrong names, on a game nothing was
+chosen on as well. The largest remaining part is pieces with no confident read. About half of those
+judged by eye were readable, so a better reader could still gain there; linking pieces by appearance across
+gaps is the other thing to try. Two thirds is enough for
+rates (top speed, distance per minute played, share of a team's touches), not for totals or per-player
+pass completion. Open: the person detector is a published COCO model under AGPL-3.0; its licence needs a
+decision before any product use.
+
+---
+
+## EXP-TRACKS-07: the tuned shirt reader over two whole games (2026-12-24)
+
+Both games re-read on the GTX 1060 and tracked as one timeline with `--reader` (tuned weights, two reads at
+0.95, Heat held to its roster). Spencerport 2026-05-31 gave the training crops; Niagara 2026-07-12 was
+never trained or tuned on. Code 58fc85b9, plus the final roster filter of a93f4c9a applied to its output;
+weights sha256 a4b9c89e7dd71cf7. "Stock" is the published reader's reads tracked by the same code.
+
+| Named share of on-field track time | Spencerport | Niagara |
+| --- | --- | --- |
+| Scorecard before (stock, clip by clip) | 56.0% | 47.1% |
+| Stock, one timeline | 57.0% | 52.9% |
+| Tuned, one timeline | 61.6% | 50.6% |
+| Pieces per numbered player per clip (before, stock one timeline, tuned) | 1.28, 1.46, 1.73 | 2.2, 1.50, 1.55 |
+
+- One number on two tracks at once: none in any one-timeline run.
+- By eye, 20 tracks per game that the tuned reader newly named or renamed. Spencerport: 15 right, 3 wrong,
+  1 mixed, 1 unreadable. Niagara: 13 right, 3 wrong, 1 mixed, 3 unreadable. Several wrong or unreadable
+  ones had no confident read of their own: tracking handed them the name.
+- **The gain does not carry to the held-out game.** The 75.9% of the held-out tracks in EXP-TRACKS-05 is
+  not what a whole game gives: 61.6% on the trained game, and below stock on Niagara.
+- **The two-read rule never names a player wearing 1.** Stock gives "1" 21 min on Spencerport and 66 min on
+  Niagara (1.5 and 4.3 points of share); at least one Heat player at Niagara clearly wears it. How much of
+  the rest is stripes read as "1" was not checked.
+- Not the default. Outputs: `scorecard-reader2.json` beside each game's earlier scorecard.
+
+## EXP-TRACKS-06: who is nearest the ball at each human mark (2026-12-24)
+
+**Question.** Can the existing human ball marks say who has the ball, by the same rule the pass
+code uses, so a ball tracker can be judged by whether it gives the same player?
+
+**Method.** `passes.py owners` (`mark_owners`). For each human mark on a frame with tracked
+players, the touch rule's reach (0.60 body heights) and margin (0.15) give one of: a player in
+reach, two players equally close, nobody in reach, nobody near. This is "nearest in reach", not a
+touch: a ball rolling past a player counts. Rules:
+- Exact frames only. Boxes are saved on every 4th frame, and a sprinting player moves about 0.3
+  body heights in two frames, twice the margin.
+- A mark is stable when moving it by the click error (3 px or 0.05 body heights, the larger) in
+  eight directions keeps the answer. Marks carry no uncertainty of their own.
+- The full touch verdict (velocity change or ball moving with the player) is given only where a
+  measured mark lies within 0.45 s on each side.
+- Obscured marks get an owner, reported apart, and never count as a measured ball.
+- Each ball track is judged on the same frames. Claiming a ball where the mark says there is none
+  is an error, not a skip.
+
+**Marks available** (human, `ball` / `obscured`): Spencerport 2026-05-31 1,445 / 207; 939 / 162
+on a saved box frame, 1,147 gaps of 8 frames or less between marks. Niagara 2026-07-12 162 / 23;
+37 / 6 on a box frame, 2 such gaps, so no touch verdicts there. No other game has saved person
+boxes.
+
+**First trial, Niagara, tracks before the retrained reader** (code at this commit, tracks
+`game-tracks.json` of job 366, our per-clip ball tracks): of 37 ball marks on box frames, 10 have a
+player in reach, 2 two equally close, 5 nobody in reach, 20 nobody near; 30 are stable. Our ball
+track claims a ball on 33 and gives the same answer on 24 of the 30 stable marks. One of 3
+not-visible marks has a ball claimed. Too few marks with an owner to judge a tracker; Spencerport
+follows after its tracks are rebuilt.
+
+**Spencerport, rebuilt tracks (job 380) and the three tracks behind stage10-v3** (saved with
+`ball_link --tracks-out`, scores identical to v3; labels sha256 `136eebfc`): 988 ball marks on
+tracked frames; 276 in reach, 17 two equally close, 144 nobody in reach, 551 nobody near; 845
+stable. On the 209 stable marks with an owner, the same owner from our track 147 (70%),
+autocam_gui detections linked 131 (63%), both linked 153 (73%); ours alone right 32, the other
+alone right 16, exact two-sided p 0.03. Most misses are no ball claimed while a player has it (45,
+50, 33); a different player is named 3, 11+3 and 5+2 times. A ball is claimed on 103, 115 and 132 of
+221 not-visible marks. Obscured: 91 marks, 23 stable with an owner, too few to judge. Touch verdicts
+where three marks are close: 129 touches, 52 balls running past, 316 marks too far apart.
+Conclusion: the marks separate the trackers, and the biggest loss for player stats is the ball
+lost exactly while a player has it, not the ball put at the wrong player. Spencerport is a held-out
+game for ball-tracker work, so these results are kept from that work.
+
+**Filling tracker gaps for owner, possession and involvement** (`--fill-s`, straight line between
+the measured positions around a gap, written as `<track>_filled`; touches stay on measured
+positions). Ours on the 209 stable owner marks, measured only / gaps up to 0.5 s / up to 1 s:
+same owner 147 / 159 / 168; different player 3 / 4 / 4; no ball 45 / 27 / 13; a player named where
+the marked ball is free 30 / 34 / 45 of 636; a ball claimed on not-visible marks 103 / 112 / 153 of
+221. Fused: 153 / 163 / 167; 5 / 6 / 6; 33 / 17 / 4; 52 / 58 / 66; 132 / 153 / 174. Agreement rises
+but so do wrong names, so filling stays off by default (rule: keep only if agreement rises
+without more wrong names). Not yet checked by a blind second reader.
+
+**Keeping the owner across a short gap** (`--fill keep --fill-s 1.0`): no ball position is filled;
+a gap of up to 1 s gets an owner only when the same player is in reach at both measured ends.
+Rule fixed before the run: keep if the same owner rises by 8 or more of 209, wrong names by 1 at
+most, names on a free ball by 5 of 636 at most. Ours: same owner 147 -> 155, different player 3 ->
+4, named on a free ball 30 -> 32, no answer 45 -> 36; on not-visible marks the measured ball stays
+103 and a kept player is named on 2. Fused: 153 -> 160, 5 -> 6, 52 -> 57. Autocam linked: 131 ->
+141, 11 -> 11, 82 -> 94. Gaps refused (ours): too long 219, nobody in reach at an end 188,
+different players at the ends 18, two equally close at an end 10. Ours meets the rule exactly at
+its edge; fused falls one short of +8; autocam linked names 12 more players on free balls. This
+is the third variant on the same Spencerport marks, so it only suggests: the version is fixed
+here (keep, 1.0 s) and Pittsford 2026-05-07's marks decide once its boxes exist. No further
+variants are tried on Spencerport.
+
+**Not run: AI touch labels from video.** Kept as the design if the marks do not carry far enough.
+- Blind question on a 2-3 s strip at every frame, zoomed on the ball, player ids drawn, no answer
+  shown: which id plays the ball, at which frame, or nobody / can't tell. A confirm-this question
+  fails: on restarts Sonnet saw a stoppage in 41% of decoys.
+- Clear cases only: near half, ball visible, at most two players in reach. Far side reported apart.
+- Checks: a labelled touch must sit at a change in the marked ball's direction or speed where marks
+  are dense; 20% decoys of a ball running past a player and 10% with the true id swapped, and a
+  batch accepting over 10% of decoys is discarded; Sonnet twice with different crops, agreed items
+  only, Opus on 50 as a ceiling; the confirmed goals as a sanity check.
+- Stop: decoys accepted over 10%, or the two crops agree under 85%, and the labels are not used.
+- Blind reader check of the owner rule: 25 owner, 15 two close, 10 nobody frames; under 45 of 50
+  agreements and the owner labels are not used.
+
+---
+
+## EXP-TRACKS-05: a better shirt-number reader (2026-12-24)
+
+Spencerport 2026-05-31, GTX 1060. 552 tracks (124,136 crops) held out from training; "coverage" is the
+share of their track time that gets a number. Truth: (eye) 52 of them labelled by an AI from ten crops
+each, 32 with a readable number and 20 without; (T4) 103 benchmark crops, chosen partly by the published
+reader's own reads, so they favour it; (halves) the published reader's vote on one half of a track
+against the other half, which also favours it and counts two-player tracks as errors.
+
+| Reader and rule | Coverage | Eye right / wrong | Named of 20 unreadable | Halves wrong | T4 right / wrong at 0.95 |
+| --- | --- | --- | --- | --- | --- |
+| Published, track vote (today) | 64.9% | 26 / 0 | 0 | 2 of 94 | 50 / 0 |
+| Published, digits held to the roster, vote | 64.9% | 26 / 0 | 0 | 1 of 94 | 50 / 0 |
+| Published, tight torso crop, vote | 70.1% | 29 / 1 | 0 | 2 of 93 | 52 / 0 |
+| Published, five test-time views, roster, vote | 65.4% | 26 / 0 | 0 | 0 of 86 | 7 / 0 |
+| Open soccer-trained reader, three views, vote | 54.2% | 17 / 5 | 4 | 23 of 83 | 35 / 1 |
+| Tuned on our reads, same vote | 84.3% | 29 / 1 | 10 | 13 of 107 | 78 / 0 |
+| **Tuned, two reads at 0.95 (`sure_number`)** | **75.9%** | **31 / 0** | **0** | 6 of 99 | 78 / 0 |
+
+- **Adopt the tuned reader with `sure_number`, not with the old vote.** It names 35% of the time today's
+  vote leaves unnamed. Of 30 names it added with one read at 0.95 or better, checked blind by eye, the 20
+  with two or more such reads were all right; the other 10 held 7 where no number could be seen.
+- All 6 "halves" disagreements under that rule, checked by eye: the reader was right every time. Five
+  are tracks that change player, one is a published-reader misread ("6" read as "76").
+- Fine-tune: 9,042 crops of 23 numbers from other tracks (benchmark frames excluded), 4 epochs, about
+  7 minutes. With three numbers never shown in training it read them 25 right, 0 wrong (published 24, 0).
+  Only this game's shirts were tested.
+- The soccer-trained reader is licensed CC BY-NC 3.0, so it could not be shipped in any case.
+
+**Not done.** Nothing calls `sure_number` yet, and the game has not been re-read with the tuned weights,
+so named share on the scorecard is unchanged. No second game or kit has been tried.
+
+## EXP-TRACKS-04: what keeps on-field time unnamed, and naming by one clear read (2026-12-24)
+
+Spencerport 2026-05-31 as one timeline. Input: `game-tracks.json` and `game-tracks_nodup.json` (code
+`52132e2c`). "Play" below means the two play windows with bystanders removed.
+
+**Unnamed on-field time** (33.8% of play time), by the piece's reads:
+
+| Why | Share of unnamed |
+| --- | --- |
+| Reads conflict (no number twice as strong as the next) | 54% |
+| Reads agree but below the vote threshold | 24% |
+| No read at all | 9% |
+| Number held by another track at that moment | 8% |
+| Voted a number but not named | 5% |
+| Piece under 2 s | 1% |
+
+88% of unnamed time is on pieces with no read at 0.95 confidence or better, so the conflicts are weak
+misreads, not two clear numbers. Some are on plainly visible digits (an 8 read as "18" and "1").
+Checked by eye on 24 unnamed pieces drawn by duration: about 60% are one player, 20% two or more people,
+and 20% adults or bench in the black kit, who count as on-field time and can never be named.
+
+**Changes.** A contested number is taken only for stretches of 1 s or more, and a piece under 2 s joins
+the one neighbour of its team it runs into (`holders.py`).
+
+| | Before | After | After + one-read rule (0.95) |
+| --- | --- | --- | --- |
+| Named share, all team time (scorecard) | 57.1% | 57.1% | 58.0% |
+| Named share, play | 66.2% | 66.1% | 67.3% |
+| Play, with the game-wide solve | 74.6% | 74.3% | 74.8% |
+| Pieces per numbered player | 10.1 | 5.3 | 5.9 |
+| Named pieces under 2 s | 237 | 9 | 12 |
+
+**One clear read names a track** (`HolderRules.sure`, off by default). The read must be from an
+uncrowded box at least 70 px tall, of a number the team is voted to wear, with no other clear number on
+the piece and not outweighed by its weaker reads. Held out (name from one half of a piece, check against
+the other half's vote): 58 of 62 right at 0.95, 70 of 70 at 0.99. At 0.99 it adds only 0.2 points.
+By eye the names it adds are worse than voted names: of 24 pieces (before the last filter), 5 were
+clearly wrong and 9 could not be confirmed. Without the height filter it named adults on the sideline.
+So it stays off.
+
+**The automatic wrong-name measures miss most errors.** Heat numbers off the roster are 0.5% of named
+white time and no number is on two tracks at once, both unchanged by any variant. The roster holds most
+small numbers, so a wrong read usually lands on it. By eye, about 4 of 24 voted names from before this
+change were wrong or mostly another person (an adult on the sideline carried one for 593 s).
+
+**Half-time was never processed.** Person detection covered only the play windows, so the return to the
+field was not tested as a naming point. Unnamed time on tracks already alive at the kick-off, the most
+it could name directly, is 1.1% of the first half and 3.1% of the second.
+
+**Scorers: 0 of 4 named** (known 19, 21, 21, 21). The every-frame trace with these tracks:
+
+| Goal frame | Result | Known |
+| --- | --- | --- |
+| 13472 | kick found at 13460, the kicker has no box there; 19's track is beside the goal | 19 |
+| 21804 | striker is a track from 2 s before, which has no read at all | 21 |
+| 28676 | striker hidden | 21 |
+| 31892 | striker has no track | 21 |
+
+**Next.** Keep adults and the bench out of the team tracks, read numbers with a better reader (most
+unnamed time has only weak reads), and track the goal mouth at every frame.
+
+---
+
+## EXP-TRACKS-03: whole game, ball sources, AI reviewers, restarts and ball height (2026-12-23/24)
+
+Spencerport 2026-05-31, all 14 clips, GTX 1060 server. Scorecard: `training/player_tracks/evaluate.py`;
+page: `report_page.py`. Commits 53538db7 to b9e16e0a on `feat/player-tracks-events`.
+
+- **Ball source.** Against 648 human ball positions and 171 human "not visible" frames (same frames, every
+  4th): our ball track has a median error of 0.43 m (near 0.17 m, far 0.76 m), 66% within 1 m, and 72% of play
+  measured. The `autocam_gui` captured box has a median error of 22.3 m, with 6% within 1 m. Its frames line up
+  exactly; the box is the provider's smoothed camera target, not the ball. Ball stats stay on our track. Not
+  checked: whether any of these human positions trained our detector.
+- **AI reviewers, blind, against existing human answers.** Sonnet: player box 18/19, shirt number 36/40,
+  goal strip 21/24, ball grid cell 39/50. Haiku: 8/19, 33/40, 10/24, 25/50. Same player from 4 crops a side:
+  no model is usable (Opus 17/30 on a subset). The 19 derived "one player" box answers are excluded, because
+  many of those boxes hold two people.
+- **Speed.** Number reading and looks ran on the CPU: the code never moved the model to the GPU, and
+  `--index-strategy unsafe-best-match` picked PyPI's CPU-only torch. On the cu126 index (torch 2.11, sm_61),
+  a clip takes about 15 min end to end, with 2 GB peak RAM.
+- **Shirt numbers over the game.** Joining tracks across clip cuts: named share 59.8% to 62.8%. Recognising a
+  player by DINOv2 look: right 23% of the time (rejected). A game-wide solve from weak reads, with one piece
+  per (team, number) at a time and Heat numbers on the roster: 70.6%, and 84% right on hidden strong pieces.
+  Of unnamed time, 77% has reads below the vote threshold and 9% none. Sonnet could read 5 of 40 unnamed pieces.
+- **One timeline.** Tracking the 14 clips as one: pieces per numbered player 9.0 to 1.8; named share 56.0% to
+  60.5% (72.6% with the game-wide solve). One (team, number) on two tracks at once: 21% to 27% of frames.
+  31 min and 2.0 GB on the 1060. The product step should track the trimmed game in one pass.
+- **Ball height (F1, first version).** 586 flights, 82 lofted. Lofted vs ground agrees with blind Sonnet
+  strips on 55 of 56; peak band 47 of 56. Bounce check 0 of 4. Size cross-check unusable.
+- **Restarts (F2).** Kickoffs 6 of 6 (v3). Blind review of zoomed strips: stoppage in 55% of candidates and
+  41% of decoys. Confirmed: corner 7/7, goal kick 22/36, throw-in 19/43, free kick 2/7. About a third of
+  measured ball positions fall outside the field, mostly airborne balls (players' feet rarely do).
+
+## EXP-TRACKS-02: finding the kick before a goal (2026-12-18)
+
+**Question:** can the software work back from a goal to the kick, and name the player who took it?
+
+**Data:** the four first-half goals of Spencerport 2026-05-31. These were used to design the rules, so
+this is a development result, not a held-out test. Kick frames come from an AI reviewer; the scorer of
+one goal is a human answer. Labels `strikes-by-eye.json` sha256 `71d6057615b4`, every-frame windows
+`strike-windows/summary.json` sha256 `b23410093ead`. Code `ea3b342d`.
+
+| | Before | After |
+|---|---|---|
+| Kick found within 3 frames, every frame sampled | 1 of 4 | 4 of 4 |
+| Kick is the last touch found, every frame sampled | 1 of 4 | 4 of 4 |
+| Striker named by the software | 0 of 4 (two wrongly called clear) | 0 of 4 (none wrongly called clear) |
+
+**Why it failed before**
+- A kick spreads over two frames when every frame is sampled. The ball had left the player before full
+  speed, and that speed-up was ruled out as impossible.
+- Velocity from neighbouring frames is noisier; the allowance was set for every 4th frame.
+- The cost of one more touch outweighed a run of good sightings of the real ball.
+- The net slowing the ball counted as a touch.
+- With the striker hidden behind an opponent, an earlier touch was called clear.
+
+The touch cost was swept from 0.15 to 0.6: 0.15 to 0.3 give the same kicks, 0.4 and above lose the
+ball at one goal. At every 4th frame the trace is still wrong on two or more of the four, so every-frame
+sampling around an event is needed.
+
+**What still stops a name**
+- Two strikers were detected but had no track: pieces under 1 s are dropped, and weak boxes cannot
+  start a track. At one goal the striker is hidden at the kick.
+- Shirt numbers: the clearest view is often just after the kick, on a leaning or fallen player. Turning
+  the cut to the lean let the reader get one scorer's number (up to 0.98) at hand-placed positions.
+  On blurred shirts the turned cuts add wrong reads, so it is not in the normal run.
+- On known 21s under 75 px tall, 2 of 26 confident reads said 11. One scorer reads 21 before the goal
+  and 11 after it; that name stays uncertain.
+
+**Update, same day (code `c81a6055`): the striker is found at two goals, still not named**
+- **Why two strikers had no track.** The drawn field outline joins the corners with straight lines, but
+  goal lines curve in a panorama. It cut off up to 44 px, and tracks there were dropped as off the field.
+  `run.py --camera` uses the fitted camera's outline. At one goal the striker's own box now has a track
+  that starts 400 frames before the goal.
+- **Hidden striker.** At another goal only the goalkeeper is seen at the kick. (An earlier reading, that
+  the box there was the striker's, was wrong.) `hidden_striker` picks the team-mate whose running puts him
+  there: fit 0.21, the next 9.38, limit 1. `trail` links his tracks back to 400 frames before the goal.
+- **21 or 11, settled.** On one unbroken track of that striker the shirt looks like 11 at frames -266 to
+  -262 and is a plain 21 by -258. The 11 seen after the goal was blur; that name is now strong.
+- **The reader is the limit.** It read that clear 21 with confidence once. Cutting shirts upright by the
+  camera's own lean was being tested when work paused; there is no result.
+- **Not a gain for whole clips.** On one 5-minute clip the camera outline gave 271 tracks for 285, but
+  18,190 numbered frames for 18,804. It is off by default.
+- The other two goals have not been run with this code.
+
+**Next:** finish the reading test, run the other two goals, then test on the shots, which were not used
+here.
+
+---
+
+## EXP-TRACKS-01: one consistent track per player on a 60 s clip, 2026-12-16 to 12-17
+
+**Goal.** Before any per-player stat, each player should stay one track through a short clip.
+Targets were fixed before tuning: identity agreement (IDF1 over named boxes) at least 0.85,
+at most 1.5 tracks per player, at most 2 wrong joins per minute. They are met only when the
+held-out clip passes.
+
+**Clips.** Development: Flash indoor, frames 22372-23560 (60 s), and Spencerport 2026-05-31,
+frames 14016-15184. Held out, untouched: Niagara 2026-07-12, frames 18228-19404.
+
+**Method.** Code is in `training/player_tracks/`. The stages are:
+
+1. **Person boxes:** tiles at three sizes, with the smaller tiles on the far row only.
+2. **Bad boxes dropped:** half bodies and two-player boxes, judged against an expected-height
+   model.
+3. **Team kits:** found from the clip itself.
+4. **Short-range tracking:** works in body heights. Weak boxes may continue a track but never
+   start one.
+5. **Cuts:**
+   - where a read shirt number changes;
+   - where teammates' boxes overlap.
+6. **Whole-clip joining:** greedy. It refuses close calls, a player's own later pieces never
+   count as rivals, and an optional look embedding settles calls between teammates.
+
+**Scoring.** The reference labels name the player on each 0.5 s crop of 78 tracks. An AI
+reviewer made them from crop strips. They are not human-checked. An audit against confident
+kit calls found 2% of labelled boxes contradicted and one confident error, which was corrected.
+A wrong join is an identity change held for 1 s or longer: a change of team, or a change
+between two named players. Tracks per player is the fewest tracks that together hold 90% of a
+player's named boxes. The older count let one stray labelled box add a track.
+
+Labels sha256 `e277a6b59a018237…`; boxes `68b6ae658c48ba4b…`.
+
+| Flash run | Change | Identity | Tracks/player | Wrong joins |
+|---|---|---|---|---|
+| r01 | earlier kit step, no numbers | 0.790 | 1.94 | 3 |
+| r03 | kits from shirt brightness | 0.796 | 1.94 | 5 |
+| r02 | + shirt numbers | 0.794 | — | 5 |
+| r05/r06 | weak kit leans block matches (lean 0.4 / 0.75) | 0.699 / 0.770 | — | 4 / 3 |
+| r07 | later own pieces are not rivals | 0.831 | — | 5 |
+| r10 | team hints block joins; join compares end with next start (bug fix) | 0.839 | 1.89 | 3 |
+| r11 | blips and off-field pieces dropped before joining | 0.858 | 1.78 | 3 |
+| r12 | cut where any boxes overlap (IoU 0.3 / 0.5) | 0.813 / 0.847 | 2.22 / 1.78 | 1 / 3 |
+| r13 | cut only same-team overlaps (IoU 0.3) | 0.837 | 2.00 | 2 |
+| r14 | refuse on different numbers only when both are well read | 0.839 | 1.94 | 2 |
+| r15 | + looks at joins | 0.841 | 1.94 | 1 |
+| **r16** | join size over 15 end boxes | **0.855** | **1.83** | **1** |
+| r17 | same-team cuts at IoU 0.2 (reverted) | 0.795 | 2.17 | 4 |
+
+A dash marks a run scored before the 90% count existed.
+
+**Findings.**
+
+- **Shirt numbers.** They are read reliably only in bursts, when a player faces the camera
+  (navy 15). Elsewhere the reads are sparse and noisy, and misreads such as 19 recur. Numbers
+  settle a join when both pieces carry the same number. Refusing a join on different numbers
+  needs about five good reads on each side.
+- **Looks.** One-second windows were embedded with an open general image model. For same-team
+  pairs within 3 s of each other, these embeddings separate different players with AUC 0.85,
+  against 0.66 for the shirt-colour histogram. Across the whole clip the AUC is 0.63, so looks
+  only help at joins. They cost about 0.2 s a crop on CPU, so only a few boxes at each piece end
+  are embedded, and the results are cached.
+- **More cuts are not better.** Every cut is another join decision. Cutting at lower overlap
+  produced wrong rejoins across the navy 15/29 crossing.
+
+**Spencerport (second development clip).**
+
+- **Labels.** Two AI reviewers labelled the 108 tracks of run r14. The crops are low
+  resolution, so most labels say "unknown".
+- **Label corrections.** A consistency check found one label on two tracks at the same time,
+  1.4 to 32 body heights apart. There were 14 cases on Spencerport and 4 on Flash.
+  - Officials (up to three on Spencerport) became "official", which is scored for team only.
+  - Where two players carried the same number, both sides became "<team> unknown".
+  - This is conservative and can hide a real swap. For example, Spencerport track 7 changed
+    from white 30 to another white player.
+- **Hashes.** Spencerport labels sha256 `b483fab0f72dbd77…`, Flash labels after correction `46c873dd9325da51…`. Every correction is listed
+  inside each label file.
+
+**Scores after the label corrections.**
+
+| Run | Clip | Identity | Tracks/player | Wrong joins |
+|---|---|---|---|---|
+| r14 (no looks) | Flash | 0.849 | 1.78 | 1 |
+| r16 | Flash | 0.864 | 1.72 | 0 |
+| r14 (no looks) | Spencerport | 0.838 | 2.00 | 0 |
+| r16 | Spencerport | 0.855 | 1.93 | 1 |
+| **r18:** a same-number join beats any rival without that number | Flash | **0.864** | **1.72** | **0** |
+| r18 | Spencerport | **0.866** | **1.93** | **1** |
+
+**Where the breaks are.** Long gaps between one player's pieces are not detection misses. In
+all four gaps longer than 4 s, the player's boxes were present and tracked, inside a piece
+whose number was never read. The breaks are the joins the tracker refused across teammate
+crossings, where motion, colour and looks were too close to call.
+
+**Status (2026-12-17).** Both development clips meet the identity target (at least 0.85) and
+the wrong-join target (at most 2). Neither meets tracks per player (1.72 and 1.93 against
+1.5). The held-out clip has not been run.
+
+**Decision (Mark, 2026-12-17).** Accept about 1.8 tracks per player for now and start ball
+stats on these tracks. The held-out run waits.
+
+### 2026-12-17: one sure read names a piece (r19)
+
+A shirt number is worn all game, so one sure read (confidence >= 0.85) now names a piece when the team is
+already known to wear that number. Two joins by the same number no longer count as rivals, and pieces with
+the same number may overlap by up to 0.25 s where a cut left them. Measured against the AI-reviewer labels:
+
+| clip | run | IDF1 | tracks per player | wrong joins |
+|---|---|---|---|---|
+| Flash | r18 | 0.864 | 1.72 | 0 |
+| Flash | r19 | 0.866 | 1.72 | 1 (navy 29 to navy 77 at 23036) |
+| Spencerport | r18 | 0.866 | 1.93 | 1 |
+| Spencerport | r19 | 0.908 | 1.79 | 1 |
+
+Of 20 leftover pieces before the change, 11 held at least one sure, correct read of the player's number,
+buried under partial reads ("1", "2", "7" from a sideways number). The change now names most of them, but
+the named pairs still do not join because they run at the same time: two tracks claim the same number for
+long stretches. One player cannot be in two places, so each such track has taken on a second player at a
+crossing that was not cut. Undetected swaps, not lost sight of players, are the main cause of extra tracks.
+
+### 2026-12-17: cut a piece where its number turns up on a teammate (r20, rejected)
+
+When two same-team pieces claimed one number at once, the piece whose sightings stopped before the
+other's began was cut at its closest pass with a teammate between them. Flash got worse (IDF1 0.866 to
+0.852, tracks per player 1.72 to 1.83, wrong joins 1 to 3); Spencerport was unchanged (0.908, 1.79, 1).
+The cut pieces carry no number, so joining them back fell to motion and looks, which made the new
+wrong joins. Reverted; r19 stays the best run.
+
+### 2026-12-17: why r20 failed, and naming a piece by one read only when it is safe (r21)
+
+Each r20 cut was checked against the reviewed labels. None of its 9 cuts on Flash fell on a real
+identity change: 7 had the same labelled player on both sides or no labels, and the one cut near a real
+change landed at 23112 against the change at 23160. Six of the nine came from the misreads "9" (an
+upside-down 6) and "19", which had entered the team's number list. The windows between one piece's last
+read and the other's first spanned up to 17 s, so "closest teammate pass" picked the wrong pass.
+
+The clashes r20 reacted to were mostly made by r19 itself. Lasting identity changes inside tracks happen at
+joins (Flash 5, Spencerport 1), not inside pieces: the 26 within-piece changes on Flash are 1 to 3 sample
+flickers onto the player in front. Three of the Flash join changes were same-number joins named by one
+sure read, e.g. a "17" read on a white 5 piece, most likely a teammate's shirt showing in a crowded crop.
+So the idea (a number belongs to one player at a time) was right, but it was applied at the wrong stage.
+
+r21 applies it where a piece is named: (a) a lone read counts only from a box no other player overlaps;
+(b) a lone read cannot name a piece while a piece wearing that number by vote is on the field.
+
+| run | Flash IDF1 | Flash tracks/player | Flash wrong joins | Spencerport IDF1 | Sp. tracks/player | Sp. wrong joins |
+|---|---|---|---|---|---|---|
+| r19 | 0.866 | 1.72 | 1 | 0.908 | 1.79 | 1 |
+| r21a (clear crop) | 0.867 | 1.72 | 0 | 0.908 | 1.79 | 1 |
+| r21b (one wearer) | 0.872 | 1.67 | 0 | 0.908 | 1.79 | 1 |
+| r21ab (both, kept) | 0.874 | 1.67 | 0 | 0.908 | 1.79 | 1 |
+
+Spencerport's remaining wrong join (black 17 to black 11 at 14894) is a look/motion join (cost 0.65), not a
+number join, so neither rule touches it. Caveat: the labels were made on older runs, so boxes these runs put
+in new places can be unlabelled and go unscored.
+
+### 2026-12-17: match unnamed pieces to numbered players by look (r22, rejected; commit ce917dca)
+
+**Idea.** A number is worn all game, so each numbered track gives that player's look. A piece that never
+shows a number joins the numbered teammate it looks most like (DINOv2 small, 8 crops spread along each
+piece), only while that player is off the field and could have got there, and only on a clear best match
+(look distance at most 0.30 and 0.06 better than the next candidate).
+
+| run | Flash IDF1 | Flash tracks/player | Flash wrong joins | Spencerport IDF1 | Sp. tracks/player | Sp. wrong joins |
+|---|---|---|---|---|---|---|
+| r21ab | 0.874 | 1.67 | 0 | 0.908 | 1.79 | 1 |
+| r22 gallery | 0.887 | 1.56 | 13 | 0.921 | 1.57 | 9 |
+
+IDF1 and tracks per player improved, but the wrong joins rule it out. None of its 24 Flash matches is a
+confirmed right match (3 join two pieces both labelled only "navy unknown", which cannot be checked); on
+Spencerport 4 of 22 are confirmed right (white 30, white 11 twice, white 21) and 3 cannot be checked.
+
+**Why it failed.** For every unnamed piece left after r21ab joining, its distance to every numbered
+teammate was compared with the labels (55 Flash pieces, 81 Spencerport pieces):
+
+- *The look cannot tell teammates apart across a minute.* On Flash, 10 pieces belong to a player who
+  has a numbered track; in none of them is that player the closest look. Wrong teammates sit at 0.07 to
+  0.11, the right one at 0.09 to 0.18. The earlier AUC of 0.85 was for windows under 3 s apart, where
+  pose, size and position in the panorama barely change. Spencerport had the right player closest in all
+  4 such cases, too few to rely on.
+- *Most unnamed pieces have no numbered player to match.* On Flash only 10 of the 35 identifiable pieces
+  belong to a player with a numbered track. The rest are players whose number is never read (e.g. labelled
+  no-number players), keepers and officials, so a forced choice among numbered teammates is wrong for them.
+- *The "clear best" check was weak as built.* It compared only candidates off the field at that moment.
+  Often that left one teammate, which passed with no rival at all.
+
+**What would make the idea work.** A look that separates teammates across the clip (a model trained to
+re-identify players, not a general image model), and a "none of them" choice for players with no read
+number. Separately, long unnamed pieces (white 7 for 50 s, white 2 for 45 s on Flash) are better served by
+finding why their numbers never get a vote.
+
+### 2026-12-17: Flash runs scored on human answers (set flash-0321-a)
+
+The set is 143 questions after 4 pairs with opposite shirt colours were dropped (p027, p059, p065, p069). Its
+labels.json sha256 starts 2f5be225b04fd785. Answers: pairs 30 same, 34 different, 3 unsure; ball 44 on a player,
+26 loose, 7 unseen or out of play. A pair counts only when both of its pieces are kept in the run.
+
+| run | same, joined | same, broken | different, apart | different, joined (wrong) |
+|---|---|---|---|---|
+| r18 | 10 | 18 | 27 | 3 |
+| r19 | 9 | 19 | 26 | 4 |
+| r21ab | 11 | 17 | 27 | 3 |
+| r22 gallery (rejected) | 13 | 17 | 22 | 10 |
+
+- The AI-reviewer labels showed 0 wrong joins for r18 and r21ab; the human answers find 3 (p047, p052, p058).
+  All three are look/motion joins in one crowded stretch, frames 22568 to 22620, with costs 0.80, 0.63 and 0.32.
+- The human answers confirm the r22 rejection: it adds 7 wrong joins for 2 right ones.
+- Joins the tracker made that have a human answer: the 10 right ones cost 0.20 to 0.61; the wrong ones cost
+  0.32 to 0.80. A cutoff near 0.62 would drop 2 wrong and 0 right joins, but 13 joins is too few to set a rule
+  from; it needs testing on both clips.
+- The 4 dropped pairs were all tracker candidates whose kit vote failed to tell white from navy, often against
+  the yellow wall. Kit assignment is weaker than assumed and is a tracking problem in its own right.
+
+### 2026-12-17: detect prepares tiles on worker threads (adopted; commit c12b9b76)
+
+On the 4070 the detect step ran at 1.10 s/frame with the GPU about a third busy: each frame's 17 tiles were
+resized, letterboxed and converted to float on the main thread, one at a time, with the detector waiting.
+`TilePipeline` prepares tiles on `--prepare-threads` workers (default 4) and queues the next frame before
+running the current one. Same 40 Flash frames (22372-22452, stride 2, tiles 2560/1920/1280), back to back:
+d927323c 1.10 s/frame, c12b9b76 0.62 s/frame, d927323c again 1.10 s/frame (1.77x); the boxes files are
+byte-identical. Further headroom left: batching a frame's tiles in one call, or two processes on interleaved frames.
+
+### 2026-12-17: crops kept outside memory (commits a82e572d, 9ea03349)
+
+A five-minute clip has about 186,000 boxes. Appearance kept every crop in a list and then copied them into one
+array (about 21 GB private memory on Spencerport); numbers and tracking loaded the whole compressed array (about
+9.6 GB) and a 16 GB machine's memory guard stopped numbers. Crops now go straight into `<name>.crops.npy` beside
+the `.npz`, memory-mapped by every reader; `appearance --split` moves an older file's crops out in chunks (Niagara
+first half: 12,652 crops in 19 s, byte-identical).
+
+### 2026-12-17: cutting pieces where one player hides behind another (r26, rejected; commit 2e1396f7, reverted)
+
+Aimed at the "A/B is 2+ players" answers (one box over two overlapping players). Rule: where a piece goes
+unseen (its end, start, or a gap it is carried across), if its box lies at least half inside another piece's box
+within 0.6 s, cut that other piece there. Result on human answers: Flash same-joined 12 -> 4, not kept 9 -> 46;
+Spencerport 10 -> 3, not kept 6 -> 29; Niagara same-broken 11 -> 7 only because most pairs dropped out; Flash
+AI-label IDF1 0.91 -> 0.76 with joins 38 -> 169. Why: pieces skip single samples constantly (1353 internal gaps
+across 455 Spencerport pieces), so nearly every missed detection beside a neighbour counted as hiding.
+A stricter test, the player vanishing into and reappearing out of the same box (gap of 3+ samples, 80% inside),
+still fires 106 times in the Spencerport minute and 60 in Flash, catches only 1 of the 6 distinct mixed pieces
+the answers name, and marks boxes in 10 pieces answered "same". Box geometry is the wrong signal. Next: motion in
+field metres (position, speed and turning limits, carrying a hidden player along their path), per the
+answerer's note that players cannot jump or turn instantly.
+
+### 2026-12-17: motion in field metres, physics limits, carrying a hidden player (r27, all rejected)
+
+**Idea.** Players cannot teleport, turn or speed up instantly, and they keep moving while hidden. Each piece
+gets a Kalman model of its foot point on the field: position and velocity in metres through
+`build_field_geometry` (valid on all three clips), with foot noise mapped from the image. Field size is
+not in the crops header, so the metres assume a 95 x 60 m field and are nominal. Code: commits b671f911,
+e7755997 and bedfe89f, all behind `Settings` options that stay off.
+
+**Values measured from the data,** on stretches of r25 tracks whose boxes overlap no other box:
+
+| quantity | value |
+|---|---|
+| foot point noise about a local fit | 0.02-0.025 body heights per axis |
+| image depth | one body height up the image is 6-15 m along the line of sight; one across is 1.5-5 m |
+| speed, 99th / 99.9th percentile | 8.0-9.9 / 10.5-15 m/s, so `top_speed` 9 |
+| velocity change over 0.5 s, 99th / 99.9th percentile | 3.1-4.2 / 4.9-6.3 m/s², so `top_accel` 6 |
+| random acceleration | 1.5 m/s² puts the median match surprise at 1.2-1.3 (chi-square expects 1.39), so `accel` 1.5 |
+| width of one player against their own median | 1.45 times at the 99th percentile, so `combined_width` 1.5 |
+
+Human answers are pairs that are the same and joined (SJ), the same and broken (SB), different and apart
+(DA), not kept (NK), or different and joined (wrong). Mixed answers are counted as A joined to B / A and B
+apart / not kept. The AI-reviewer columns are IDF1, tracks per person and wrong joins.
+
+| run (settings) | Flash SJ/SB/DA/NK/wrong | Flash AI | Spencerport SJ/SB/DA/NK/wrong, mixed | Sp. AI | Niagara SJ/SB/DA/NK/wrong, mixed |
+|---|---|---|---|---|---|
+| r25 (default) | 12/14/28/9/0 | 0.910, 1.56, 1 | 10/12/11/6/0, 1/3/4 | 0.928, 1.64, 2 | 10/11/7/2/0, 2/5/2 |
+| first build (`metres`, both parts) | 14/13/20/13/3 | 0.829, 1.83, 0 | 9/13/10/7/0, 0/3/5 | 0.877, 1.93, 4 | 11/8/7/4/0, 2/5/2 |
+| step 1, frame to frame (`metres`) | 13/15/27/8/0 | 0.869, 1.72, 0 | 8/13/10/8/0, 1/2/5 | 0.918, 1.57, 2 | 11/10/7/1/1, 2/5/2 |
+| step 1 + joins (`metres_join`) | 13/15/26/8/1 | 0.869, 1.72, 0 | same as row above | same | same as row above |
+| step 2 (`physics`, all limits) | 9/14/24/16/0 | 0.728, 2.44, 4 | 8/13/8/10/0, 1/2/5 | 0.824, 2.14, 4 | 7/10/5/7/1, 2/7/0 |
+| step 2, join limits only | 12/15/25/10/1 | 0.837, 1.83, 0 | — | — | — |
+| step 2, frame-to-frame gate only | 10/14/23/15/1 | 0.717, 2.33, 4 | — | — | — |
+| step 2, speed limit on joins only | 13/15/26/8/1 | 0.854, 1.78, 0 | — | — | — |
+| step 2, surprise as a soft cost, no gate | 15/12/25/10/1 | 0.869, 1.61, 2 | — | — | — |
+| step 3 (`metres`, `hide_seconds=4`) | 13/15/27/8/0 | 0.869, 1.72, 0 | 9/12/10/8/0, 1/2/5 | 0.898, 1.79, 1 | 11/10/7/1/1, 2/5/2 |
+| step 3 + edges (`combined_width=1.5`) | 10/19/28/6/0 | 0.858, 1.67, 0 | — | — | — |
+
+Notes on the runs:
+
+- Step 2 rows add to `metres` + `metres_join`. Step 3 rows add to `metres` only.
+- The "frame-to-frame gate only" and "soft cost" rows also lifted `top_speed`, which affects the velocity
+  clamp too. They are diagnostics, not candidates.
+- A dash marks a Flash-only diagnostic.
+- Metres on joins alone (`metres_join` without `metres`) left Flash identical to r25: costs moved but no
+  decision changed.
+- Runs took 51-263 s each at a peak of 1.3-2.5 GB.
+
+**Why each step failed.**
+
+- **The first build** anchored the predicted foot at the filtered field position. Box matching compares
+  both ends of the last box, so foot jitter also shifted the head end. Replayed on track boxes, the
+  median miss was 0.044 body heights against 0.031 for pixel velocity. After the fix, prediction moves
+  the last box by the predicted motion only, and the misses match (0.031 against 0.031).
+- **Step 1, frame to frame,** still makes more pieces. On Flash without joining it gives 80 pieces
+  against 73 and IDF1 0.728 against 0.760, with fewer within-piece swaps (AI wrong joins 0 against 2).
+  Of 19 places where the pixel tracker carried a piece on and the metric one broke it, most had the
+  next box within the gate. Another piece took that box in a crowd, so the motion model mostly changes
+  who wins a crowded assignment. Niagara's new wrong join (p029) is one of those: inside a single piece,
+  onto a box r25 never kept.
+- **Step 1 on joins** added Flash p019: a 0.4 s look/motion join at cost 0.91 that pixel prediction
+  refused.
+- **The step 2 frame-to-frame gate** (surprise above 40 squared noise units) breaks tracks. Box noise
+  has heavy tails, from legs, clipped boxes and the head end, so 1.2% of matches between isolated boxes
+  and 2.4% between crowded ones exceed 40. At about 600 samples a track, that is several breaks per track.
+- **The step 2 join limits** refused 10 joins that are made without them (Flash, run without looks). By
+  the AI labels about 6 were right and 3 wrong. The right ones were 0.1-0.2 s rejoins across crossing
+  cuts, with velocity changes of 3-9.5 m/s between piece ends. Those end velocities are fitted on the
+  combined boxes the cut sits in, so the turning limit distrusts exactly the joins it most needs to
+  allow.
+- **Step 3** rarely fires. In the Flash minute only 5 hidden pieces were carried past the 1.5 s
+  `lost_seconds` (gaps of 1.6-1.8 s), and all 5 survived the crossing cuts. Occlusions here are almost all
+  shorter than 1.5 s, which the existing tracker already bridges. A piece holds a combined box because
+  one box over two players has to go to one of them, not because the hidden player was dropped.
+- **Edge reading of wide boxes** mostly fires on one player. Of 301 kept boxes wider than 1.5 times
+  their piece's usual width, 202 overlap no other tracked box (stride, arms, turning sideways). Reading
+  those by one edge moves the foot point sideways, and breaks rose from 15 to 19.
+
+**What this leaves.** Motion is not what is missing: the pixel gate already bounds jumps, and the field
+model only reshuffles crowded assignments. The two-people pieces come from the detector drawing one box.
+Fixing them needs a second box for the hidden player, from the detector or a split of the wide box, not
+more tracking rules.
+
+### 2026-12-17: splitting boxes drawn over two players (r28, all rejected)
+
+**Idea.** r27 found that a piece mostly mixes two people where the detector draws one box over two overlapping
+players. Two cheap, generic ways to give the hidden player a box of their own were tested, each behind `Settings`
+options that stay off (commits 26b5faaa and eb209a72):
+
+- **Use the detector's own inner box** (`inner_boxes`, `inner_trim`). The detector often draws both: a box
+  over the pair and a full-height box for one of them inside it. `whole_players` dropped the inner one, because
+  it lies at least 75% inside the other. Counted on the crops files, 1178 (Flash), 1491 (Spencerport) and 566
+  (Niagara) such boxes were dropped. When the outer box is wide (width/height above 0.7), the inner box is about
+  0.6 of its width. `inner_boxes` ranks boxes wider than the clip's usual player shape lower (median
+  width/height of confident boxes: 0.49, 0.49, 0.44). It then drops a second full-height box only as a near
+  copy (IoU 0.65) or when the pair has no room for two players (union under 1.4 times the narrower box;
+  `inner_room=0` turns that check off). `inner_trim` also cuts the outer box down to the player beside the
+  inner box.
+- **Split by prediction** (`split_wide`). A piece that finds no box this frame may be predicted inside a box
+  that another piece took. If that box is at least `split_wide` times the wider piece's usual width, each piece
+  gets its own width at its own side of the box. The sides come from the predicted positions, so momentum
+  decides who is who. The taker keeps the detector box's key, so scoring and crops still find it. The other
+  part is a guess with no key, and a piece lives on guesses for at most `split_seconds` (1.5 s). `split_inner`
+  splits only where the detector also drew an inner box, and uses that box as one part.
+
+Scored as in r27, against `r28-base`, the default settings on this commit. Spencerport and Niagara give slightly
+different human counts from the r25 files of the r27 table: r25 files give Spencerport 10/12/11/6/0 and
+Niagara 10/11/7/2/0. Both rows run at the same settings, so the difference comes from the code or the cached
+looks, not from any setting. Columns are SJ/SB/DA/NK/wrong, then mixed answers as A joined to B / A and B
+apart / not kept. The AI columns are IDF1, tracks per person and wrong joins.
+
+| run (settings) | Flash human | Flash AI | Spencerport human, mixed | Sp. AI | Niagara human, mixed |
+|---|---|---|---|---|---|
+| r28-base (default) | 12/14/28/9/0 | 0.910, 1.56, 1 | 11/11/11/6/0, 1/3/4 | 0.928, 1.64, 2 | 9/11/7/3/0, 2/3/4 |
+| `inner_boxes` | 3/4/4/51/1 | 0.698, 3.28, 1 | 6/4/2/27/0, 0/1/7 | 0.710, 2.50, 2 | 6/7/2/15/0, 0/3/6 |
+| `inner_boxes`, `inner_room=0` | 2/4/3/54/0 | 0.586, 3.72, 1 | — | — | — |
+| `inner_boxes` + `inner_trim` | 7/4/7/45/0 | 0.612, 3.61, 1 | — | — | — |
+| split, first build (`split_wide=1.2`) | 9/11/20/23/0 | 0.827, 1.89, 0 | — | — | — |
+| split, guesses not cut as crossings | 12/10/27/14/0 | 0.871, 1.78, 0 | — | — | — |
+| split, final (`split_wide=1.2`) | 13/10/25/13/2 | 0.860, 1.78, 1 | 10/12/11/6/0, 1/4/3 | 0.903, 1.64, 1 | 11/9/6/3/1, 0/4/5 |
+| split, final, guesses cut (`split_uncut=false`) | 11/10/23/18/1 | 0.895, 1.72, 1 | 10/12/11/6/0, 1/4/3 | 0.904, 1.64, 2 | 10/8/5/6/1, 1/2/6 |
+| split on inner boxes (`split_wide=1.0`, `split_inner`) | 9/10/23/19/2 | 0.897, 1.61, 0 | 8/10/10/11/0, 0/3/5 | 0.887, 1.71, 2 | 9/10/7/3/1, 2/1/6 |
+
+A dash marks a Flash-only step. The second and third split rows ran on development states between the two
+commits: the first build is 26b5faaa, and the next row adds only the crossing exemption. Runs took 58-343 s at a
+peak of 1.3-2.5 GB. Inner-box runs were the slowest because each new piece end needs new look embeddings.
+
+**Why each one failed.**
+
+- **Inner boxes make the tracker worse, not better.** Only 398 of the 1110 inner boxes kept on Flash have a new
+  box at the same place one frame later. The detector draws the inner box intermittently, at scores of 0.12 to
+  0.55. Each strong one starts a piece: 91 Flash pieces start on an inner box, 32 of them shorter than 0.5 s.
+  The inner and outer boxes overlap, so they set off the teammate crossing cut every frame. Of 884 overlapping
+  entries, 813 involve an inner box, and pieces after cuts rise from 250 to 1288. The output has 141 tracks
+  against 62, and the pairs mostly fall out (not kept 9 to 51). Trimming the outer box does not help (1161
+  pieces after cuts), because the flicker, not the outer box, is the problem.
+- **First split build.** A wide box is narrower than the two players' widths together, so the two parts overlap.
+  The crossing cut then cut every split stretch into a piece of its own, which was dropped as a blip: not kept
+  9 to 23, IDF1 0.827. Exempting guessed boxes from the crossing cut fixed that (IDF1 0.871) and showed two more
+  faults:
+  - *A guess reset the gate.* Each guessed box counted as a sighting, so the gate stayed tight. At 22496-22498 a
+    piece fed two guesses at x 4639-4650 could no longer reach its own player, who reappeared at x 4702 with the
+    head end 50 px away. The player became a one-box piece.
+  - *Duplicates fed each other.* Two pieces on one player (23196-23224, x about 4340) took turns splitting each
+    other's box, which is only 1.3 times one player's width there, so neither expired.
+  - The final build matches from the last real box, lets guesses leave velocity unchanged, and refuses to split
+    two pieces predicted within a quarter width of each other.
+- **The final split still swaps.** It makes new wrong joins: Flash p019 and p040, and Niagara p029, the same
+  box r27's metre model got wrong. In p019 (frames 22542-22550) a piece took the taker's side of a wide box,
+  then a guess, then a box 40 px lower: another player. Without splitting, a crossing cut sat there and the
+  join stage, with looks, refused to rejoin. Exempting guesses from crossings removes that safety. Keeping the
+  cuts (`split_uncut=false`) halves the new wrong joins, but they still appear. IDF1 drops on both development
+  clips (Flash 0.910 to 0.860-0.897, Spencerport 0.928 to 0.887-0.904) with the same named-box count. The drop
+  is real mixing, not lost keys.
+- **Width barely marks these merges.** Where a track ends inside another's box, or starts out of one, the box
+  2 frames inside the hiding is median 1.08, 1.01 and 1.04 times the holder's own running median width. Only
+  27%, 22% and 20% reach 1.2 times, against 13%, 11% and 14% of all boxes. Most occlusions here are along the
+  camera's line of sight, one player straight behind another, as in the Spencerport p022 sheet. Width cannot
+  find most hidden players. Where it does, sides from predicted motion over 0.1-0.5 s are not reliable
+  enough, so any split that turns down the crossing cut trades breaks for wrong joins.
+- **Measurement note.** Human pairs sit at piece ends, exactly where these changes act, so they drop out
+  ("not kept") before anything else. Only 40-46 of about 11,500 tracked Flash keys were lost, but 8-10 of them
+  were pair boxes. The AI-label IDF1 covers about 7,800 boxes and is the steadier signal here.
+
+**Conclusion.** Rejected; r25 stays the default. The detector's inner box is real evidence of two players, but it
+is too intermittent to track as a box of its own. A split needs something that says who is who across the
+occlusion: a look that tells two specific players apart, or a detector trained to draw both players when one
+partly hides the other. Box geometry and short-range motion are not enough. If the inner box is used again,
+use it only as a flag that a crossing happened (so a cut is placed there), never as a box to track.
+
+### 2026-12-17: outside review ideas, kits per piece, shirt-number reads, joining order (r29; new default)
+
+An outside reviewer proposed seven changes. Three were tested here, one at a time, each behind its own
+`Settings` options, against `r28-base` (r25 settings on the r28 code; `r29-base` on the new code reproduced
+it exactly on Flash). Its claims about the code were checked first.
+
+**What the code did, against the review's claims.**
+
+- **Kits (idea 5).**
+  - *True:* `Kits.assign` gives a weak lean (`~A`/`~B`) to any box clearly nearer one kit, however far it is from
+    both. On Flash, 4,444 of the 4,923 weak leans fall on boxes beyond the kit limit. 377 of the keeper's 566 boxes
+    lean to navy (the review's "69%" is these plus 14 strong calls).
+  - *Wrong:* the leans do not make keepers and officials a team in the output. A track's team (`Piece.team`)
+    counts strong calls only. The Flash keeper's 14 strong navy calls and the referee's 19 are over 70% of their
+    strong calls, so both tracks come out navy. Capping the leans leaves both navy.
+  - *Wrong:* "all three Niagara not-a-player errors are a referee assigned to a team" does not hold for the
+    output. The tracks holding those boxes already had no team in r28-base.
+  - *Close:* Spencerport black boxes left without a team or called white are 25.9%, not 27.5%.
+- **Shirt numbers (idea 1).**
+  - *True:* `clean` scales misread-prone digits ("1" 0.35, "2" 0.5, "4" 0.5, "7" 0.7, "11" 0.5). A lone read is
+    compared with 0.85 after that scaling, so these digits can never name a piece alone. Crowded reads are
+    filtered only on the lone-read path, so they still count in votes and in the team's number list. The number
+    list and the wearers are built once before joining and never updated.
+  - *Wrong:* this does not explain why Flash white 7 and white 2 never get a vote. White 2's own "2" reads never
+    reach 0.85 even unscaled (best 0.82). Its vote fails the lead rule: weighted "2" is 3.08 against a rival "3"
+    at 2.19, and the lead must be twice. White 7 has 10 "7" reads among 90, spread over three tracks, with one
+    sure read. "7" is not on the white number list in any case.
+  - *Missing from the review:* the weighting protects. On Flash, "2" is the reader's misread of a blurred white 9.
+    That track gets 39 "2" reads, at up to 0.92 confidence (checked by eye on a crop sheet). Its true number "9"
+    gets 3 reads.
+- **Joining order (idea 2).**
+  - *True:* a same-number join costs about −1, so the first pass takes it, however long the gap. A piece inside
+    that gap can then join neither end: the gap is no longer at either end of the track. On Flash in r28-base,
+    navy 77's join 22536→22710 left two navy 77 pieces (22540-22572, 22582-22684) inside its gap. Navy 29's join
+    22520→22738 left 22522-22616 inside its gap. Each of these was then a track of its own.
+  - *Not tested:* the colour check in `join_cost` runs before the same-number shortcut (also true in the code).
+    It was not asked for here.
+
+**What was built.** Code commits b4e07fe3 to 5093c453.
+
+- **Kits.**
+  - `kit_lean_cap`: a box farther than this many times the kit limit from both kits gets no lean.
+  - `piece_kits`: a piece's team comes from the median kit features of its uncrowded boxes. A piece farther from
+    its nearest kit than that kit's own clearly called boxes stray is no team's. That radius is the 95th
+    percentile, measured on the clip itself: Flash white 2.58, navy 3.04; Spencerport black 2.94, white 2.76.
+  - A piece within 1.0 of both kits keeps the per-box vote. So does a piece with fewer than 5 uncrowded boxes.
+- **Numbers.**
+  - `lone_raw`: a misread-prone digit names a piece by one read at raw confidence 0.9.
+  - `vote_raw`: votes use the raw confidence.
+  - `vote_clear` and `crowded_weight`: crowded reads are dropped, or counted at half weight.
+  - `roster_live`: the number list and the wearers are rebuilt after every join.
+- **Joining order.**
+  - `shirt_defer`: a same-number join over a gap longer than 1.5 s waits until all other joins have had their
+    passes, then runs.
+  - `splice`: after joining, a leftover unnamed piece that lies inside a gap of a longer track goes into that gap.
+    The join costs at its ends must be under the limit, and each must beat every rival by the join margin. Rivals
+    are other pieces in the gap, and other tracks the piece could follow or lead into.
+  - `splice_one_end`: one clear end is enough. An unused end that is acceptable must not lose to a rival.
+  - `splice_limit`: caps the cost of a splice end.
+
+**Scores.** Human columns are SJ/SB/DA/NK/wrong, then the mixed answers (as in r27/r28). AI columns are IDF1,
+tracks per person and wrong joins. Flash has no mixed answers; Niagara has no AI labels.
+
+| run (settings) | Flash human | Flash AI | Spencerport human, mixed | Sp. AI | Niagara human, mixed |
+|---|---|---|---|---|---|
+| r28-base | 12/14/28/9/0 | 0.910, 1.56, 1 | 11/11/11/6/0, 1/3/4 | 0.928, 1.64, 2 | 9/11/7/3/0, 2/3/4 |
+| `kit_lean_cap=1.2` | 12/15/29/7/0 | 0.910, 1.56, 1 | 11/11/11/6/0, 1/3/4 | 0.928, 1.64, 2 | 9/10/7/4/0, 2/3/4 |
+| `piece_kits`, first build (steers joins; unsure = no team) | 12/14/28/9/0 | 0.910, 1.56, 1 | 9/13/11/6/0, 1/3/4 | 0.922, 1.71, 2 | 9/11/7/3/0, 4/1/4 |
+| `piece_kits`, unsure keeps the box vote | same | same | 10/11/11/7/0, 1/3/4 | 0.928, 1.64, 2 | 9/11/7/3/0, 4/1/4 |
+| `piece_kits`, + no team only with 20+ boxes | same | same | 11/11/11/6/0, 1/3/4 | 0.928, 1.64, 2 | 8/12/7/3/0, 2/1/6 |
+| `piece_kits`, final: names finished tracks only | 12/14/28/9/0 | 0.910, 1.56, 1 | 11/11/11/6/0, 1/3/4 | 0.928, 1.64, 2 | 9/11/7/3/0, 2/3/4 |
+| `lone_raw=0.9` | same as base | same | same as base | same | same as base |
+| `vote_raw` | 12/14/28/9/0 | 0.910, 1.56, 1 | 11/11/11/6/0, 1/3/4 | 0.835, 2.00, 2 | 7/13/7/3/0, 2/3/4 |
+| `vote_clear` | 12/14/28/9/0 | 0.897, 1.61, 1 | 10/13/11/5/0, 1/3/4 | 0.911, 1.71, 2 | 8/12/7/3/0, 2/3/4 |
+| `crowded_weight=0.5` | 12/14/28/9/0 | 0.910, 1.56, 1 | 11/11/11/6/0, 1/3/4 | 0.923, 1.64, 2 | 9/11/7/3/0, 2/3/4 |
+| `roster_live` | same as base | same | same as base | same | same as base |
+| `shirt_defer=1.5` | 13/13/28/9/0 | 0.933, 1.39, 1 | 15/10/12/2/0, 2/3/3 | 0.931, 1.43, 2 | same as base |
+| `splice` (both ends) | same as base | same | same as base | same | same as base |
+| `splice`, `splice_one_end` | 13/14/29/7/0 | 0.920, 1.44, 1 | 12/11/11/5/0, 1/4/3 | 0.940, 1.43, 2 | same as base |
+| defer + one-end splice | 15/12/28/7/**1** | 0.940, 1.28, 1 | 16/9/12/2/0, 2/3/3 | 0.931, 1.43, 2 | same as base |
+| **defer + one-end splice, `splice_limit=0.7` + piece kits (r29 default)** | **15/12/29/7/0** | **0.937, 1.33, 1** | **15/10/12/2/0, 2/3/3** | **0.931, 1.43, 2** | **9/11/7/3/0, 2/3/4** |
+
+"Same" means the same tracks and joins. The two `piece_kits` builds in the middle rows steered joins on Flash
+without changing a Flash score. The AI wrong joins are the same ones in every row: Flash navy to white at 23216,
+and Spencerport's white 30 / black 17 swap and back. Runs took 31-135 s at a peak of 1.3-2.4 GB, on cached
+boxes, crops, numbers and looks only.
+
+**Team per finished track.** Columns are player tracks with the right team, the wrong team or no team, and the
+same as shares of their labelled boxes. Keepers and officials are listed as their teams (`-` is no team).
+
+| run | Flash tracks (boxes) | Flash keeper / referee | Spencerport tracks (boxes) | Sp. keepers / officials |
+|---|---|---|---|---|
+| r28-base | 51/4/4 (0.991/0.006/0.003) | navy / navy | 62/11/6 (0.967/0.026/0.007) | white, - / -, -, - |
+| piece kits, final | 48/2/9 (0.981/0.002/0.016) | - / - | 61/4/14 (0.965/0.005/0.029) | -, - / -, -, - |
+| r29 default | 43/2/8 (0.982/0.002/0.015) | - / - | 52/4/13 (0.967/0.005/0.027) | -, - / -, -, - |
+
+On Niagara, the tracks holding the three "not a player" answers have no team in every run.
+
+**Why each change was kept or dropped.**
+
+- **Lean cap: dropped (no gain).** Leans only feed `team_hint`, and teams in the output come from strong calls
+  (see above). Three Flash joins changed, and one white 9 box (frame 22580) is now kept. That box turns two "not
+  kept" pairs into a right "apart" (p007) and a "broken" (p024). On Niagara, one "broken" pair (p008) becomes
+  "not kept". IDF1, tracks per person and wrong joins do not move.
+- **Piece kits: kept, naming finished tracks only.** Every keeper, referee and official now ends with no team on
+  both labelled clips. Before, the Flash keeper and referee were navy, and a Spencerport keeper was white.
+  Boxes on a wrong-team track fell from 0.6% to 0.2% on Flash and from 2.6% to 0.5% on Spencerport. In exchange,
+  1.6% and 2.9% of boxes are on tracks left without a team. Each build that let the piece verdicts steer joins
+  broke a right join:
+  - *First build,* Spencerport p001: a black piece (14418-14490, 35 boxes, 9 uncrowded) had a median nearer white
+    than black, by too little to call. Treating "unsure" as no team turned off the same-number join
+    14416→14418 (cost −1.0) that made that pair.
+  - *Second build,* Spencerport p047: a 9-box far-side piece (14018-14034, boxes 64 px tall) had a median past
+    the kit radius. It was called no team's, which blocked its join. Persistent outliers are long:
+    keeper and official pieces had 69-581 uncrowded boxes.
+  - *Third build,* held-out Niagara p016: a piece (18280-18618) holds two overlapping players. The answers mark
+    p003, p010 and p012 as "mixed" there. Its blended kit was called no team's, and the 0.12-cost join 18278→18280
+    of a "same" pair broke.
+
+  A third kit cannot be told from a piece mixing both kits by colour alone. So the verdict only names each
+  finished track, and joining keeps the per-box votes (`piece_kit_joins` stays off).
+- **Numbers: all dropped.**
+  - `lone_raw` changed one track's shown number on Spencerport and nothing else.
+  - `vote_raw` wrecks Spencerport (IDF1 0.928 to 0.835). Raw "1" reads, the first digit of "10", "17" and "19",
+    win votes. 12 tracks come out as number 1, among them white 10, white 30, black 17, the keeper and an
+    official. `split_numbers` cuts white 10's whole-clip track at 14684/14686, where its vote turns from "1" to
+    "10". On Flash it only names white 2 "2", with no join changing.
+  - `vote_clear` loses real numbers, because sure reads come in bursts when players face the camera, often
+    while crowded. Navy 15 has 17 sure reads, only 6 of them uncrowded. Without the others, its piece
+    22382-22616 went unnamed and its same-number join 22616→22670 was not made. Three more Flash same-number
+    joins were lost the same way.
+  - Half weight (`crowded_weight=0.5`) is neutral on Flash and Niagara and costs 0.005 IDF1 on Spencerport.
+  - `roster_live` changed no decision on any clip.
+
+  Naming white 2 and white 7 needs better reads (a reader that sees the "2" on a near-side back at more than
+  0.82), not other weights. That means re-running numbers, which was out of scope here.
+- **Deferred same-number joins: kept.** This is the largest gain: Spencerport same-joined 11 to 15, not kept 6 to
+  2, tracks per person 1.64 to 1.43; Flash IDF1 0.910 to 0.933, tracks per person 1.56 to 1.39. No wrong joins
+  were added on either measure. On Flash, navy 29 now runs 22520→22522 (0.21) through its middle pieces before
+  the number join. Niagara has two same-number joins, both rejoined after the deferral, so it is unchanged.
+- **Splice: kept with one clear end and a cost cap.**
+  - *Both ends* never fired on any clip. A gap usually holds a chain of pieces, not one: of 48 Flash candidates,
+    none had both ends under the limit and clear of rivals. Navy 29's 22522-22616 joins the track's 22520 end at 0.21 (rival 0.70), but
+    its other end is 6.1 s from the gap's end, past `join_seconds`.
+  - *One clear end,* on its own, helped both development clips with no wrong join (Flash 0.920 and 1.44,
+    Spencerport 0.940 and 1.43).
+  - *After deferring,* it made one human-confirmed wrong splice, Flash p058. Piece 22620-22666 went into navy 29's
+    gap at cost 0.77, after an earlier splice had left that gap ending at 22616, the crossing cut where the
+    pieces swap players.
+  - `splice_limit=0.7` refuses it. It keeps the four other Flash splices (0.06 to 0.49) and one on Spencerport
+    (0.44), but also drops a Spencerport splice at 0.73 that had joined one more "same" pair (16 to 15). The cap
+    rests on that one wrong example.
+
+**Combined (r29 default).** `shirt_defer=1.5`, `splice`, `splice_one_end`, `splice_limit=0.7`, `piece_kits`. Its
+scores are in the bold row. Against r28-base:
+
+| clip | same, joined | not kept | wrong joins (human) | tracks per person (AI) | IDF1 |
+|---|---|---|---|---|---|
+| Flash | 12 to 15 | 9 to 7 | 0 | 1.56 to 1.33 | 0.910 to 0.937 |
+| Spencerport | 11 to 15 | 6 to 2 | 0 | 1.64 to 1.43 | 0.928 to 0.931 |
+| Niagara (held out) | 9 (unchanged) | 3 (unchanged) | 0 | none (no AI labels) | none |
+
+Both development clips now meet the 1.5 tracks per person target, with the same AI wrong joins as before. The
+held-out clip is unchanged: no harm, and no evidence of help there yet. The default run with no `--set`
+(`r29-final`) reproduced the combined row's tracks.
+
+### 2026-12-17: the outline-only field geometry bends the inside of the field (camera model added)
+
+**Finding.** `build_field_geometry` fits the ten outline points only. Seen from above, the Flash field should
+be a rectangle with a round centre circle in the middle. It comes out bowed, the circle about 2:1 and at
+50 of 60 m across, and players measure about 45% taller at one side of the field than at the other. The
+earlier scaling of the Flash field to 62 x 39 m from player heights hid this and is withdrawn.
+
+**Change (commit 199e8c1c).** `training/player_tracks/camera.py` holds a calibrated camera (position, angles, vertical
+scale, three lens terms) and `analyze --camera` uses it in place of the outline fit. Default unchanged.
+
+**Flash calibration.** Fitted to painted lines (penalty and goal areas, circle, halfway line, outline) and to even
+player heights of 1.6 m; the goals were held out. Median error 4.9 px, p90 18 px.
+
+| check | result |
+|---|---|
+| field | 85.4 x 59.4 m |
+| goal widths, held out (7.32 m if full size) | 7.10 and 8.22 m |
+| player height across the field, in a fit that did not use heights | median 1.59 m, 3.3% spread between zones |
+| side of the building, from its 72,000 sq ft if square (per Mark) | 81.8 m, against 85.4 m wall to wall |
+
+Circle radius (10.6 m) and box depth (14.4 m) were left free and do not match standard sizes, so some lens error
+remains. Treat distances as good to 5-10%.
+
+**Effect on Flash, 5 minutes, r29 tracks.**
+
+| | outline fit | calibrated |
+|---|---|---|
+| ball "outside the field" | 34.4 s | 3.8 s |
+| navy / white distance | 3.99 / 4.46 km (at 62 x 39) | 4.94 / 5.37 km |
+| possession decided | 28.2 s | 30.0 s |
+| same team as the reviewed ball track, where both name one | 28 of 28 | 28 of 28 |
+
+**Spencerport is not calibrated.** The Flash lens with a new pose puts its goals at 12.3 and 6.9 m; one lens fitted to
+both games puts them at about 10 and 7.4 m. No distances from that game should be used yet.
+
+### 2026-12-18: goals, shots and passes on Spencerport (first version)
+
+Definitions are in the module docstrings: `goals.py`, `shots.py`, `flights.py`, `passes.py`. Goals and
+shots read raw detections, the camera file and measured goal posts for the whole game (about 20 s).
+Passes need player tracks, so they run per clip. **All verdicts below are from an AI looking at broadcast
+stills, not from a human.** The rules were set on this same game, so every precision is optimistic.
+
+| | listed | right | wrong | could not tell |
+|---|---|---|---|---|
+| Goals, whole game | 4 | 4 | 0 | 0 |
+| Shots, whole game (default, 4 are the goals) | 12 | 7 | 2 | 3 |
+| Shots added by `--weak` | 40 | 0 | 36 | 4 |
+| Passes judged completed or incomplete, 5 min (11680-17520) | 15 | 6 | 2 | 7 |
+
+- **Goals.** A goal is a second kick-off from the centre spot; the moment is the last clear ball flight
+  into a mouth before it. Side and team need the kick-off direction and that flight to agree. Missed goals:
+  none seen in second-half stills 12.3 s apart. No reference score was available to prove recall.
+- **Shots.** 13 further flights towards a goal that the rule turned down: 10 were not shots, 3 unclear.
+  Shots where the ball was never detected cannot be found this way, so recall is unknown. Saved, blocked and
+  on target are not told apart (outcome "unknown"). Wrong ones are high balls and crosses.
+- **Passes.** The old rule found 3 releases in the five minutes. The new one lists 36 attempts: 7 completed,
+  8 incomplete, 21 unknown. An earlier pass at 56 attempts had ball-track jumps, jitter between far
+  players and the ball being carried back after a goal; a speed limit, a minimum distance in player heights and
+  `--goals` remove those. Some of those limits were chosen after looking at the same stills. No per-player
+  percentage rests on more than 2 judged passes. How many real passes are missed was not counted.
+- **Where passes are lost.** Of 1460 samples the ball is unmeasured in 515 and nobody is in reach in 419.
+- **Shooter and scorer.** `shooters.csv` names the last attacking touch within 2 s. The one goal inside the
+  clip came out unknown (no touch seen), so naming is tested only by unit tests.
+
+Commands: `python -m training.player_tracks.{goals,shots,passes} --help`.
+
+### 2026-12-17: r25 against human answers on Spencerport and held-out Niagara (adopted as default)
+
+Two new human-answered pair sets, built under r25 settings: `spencerport-0531-a` (50 pairs) and
+`niagara-0712-a` (42 pairs, Niagara 2026-07-12 frames 18228-19404, held out until now). Niagara boxes:
+frames below 18816 from a CPU detect run, the rest from the 4070 run at d927323c (the two runs agree on 99.95%
+of boxes at IoU above 0.9 over 377 shared frames). Pair answers now also allow "A is 2+ players", "B is 2+
+players" and "not a player".
+
+| clip | run | same, joined | same, broken | different, apart | wrong joins |
+|---|---|---|---|---|---|
+| Spencerport | r21ab | 8 | 14 | 7 | 0 |
+| Spencerport | r25 | 10 | 12 | 11 | 0 |
+| Niagara (held out) | r21ab | 10 | 10 | 7 | 1 |
+| Niagara (held out) | r25 | 10 | 11 | 7 | 0 |
+
+r25 (kit colour from dark coloured pixels, join cost capped at 1.0) holds on the held-out clip and becomes the
+default. New finding from the extra answers: a piece shown as A or B already holds two people in 8 of 47
+Spencerport pairs and 9 of 42 Niagara pairs. The answerer describes nearly all as occlusion, one player passing
+in front of another so the detector draws one box over both (in one case players of opposite teams); the boxes
+contain no separate box for the hidden player. All three "not a player" answers on Niagara are a referee in a
+third shirt colour, which the two-kit vote assigns to a team.
+
+### 2026-12-17: local contrast on the frame before person detection (rejected)
+
+CLAHE on the Lab lightness of the whole frame (clip limit 2, 32x9 tiles; generic, no colour assumptions), same
+detector and tiles (2560, 1920, 1280), 8 frames each from the Flash and Spencerport development minutes, boxes near
+the field. Strong boxes (score at least 0.3): Flash 266 without, 262 with; Spencerport 380 without, 363 with.
+Strong boxes found by only one version (IoU under 0.4 with every box of the other): Flash 0 and 0; Spencerport 0
+without, 1 with. The detector already copes with this footage's contrast; not worth a pipeline step.
+
+### 2026-12-17: kit colour from dark coloured pixels (r24, r25; commit 8ad93cb7)
+
+Kit features took hue only from bright pixels, so a dark green keeper, a black kit and navy were all just "dark".
+`--dark-hues` adds the hue of dark but clearly coloured pixels (saturation at least 0.3, value 0.12 to 0.35). It
+assumes no turf, wall or kit colour. Per box it moves the Flash keeper off the navy kit from 99% to 69%, the
+referee from 14% to 7%, and Spencerport black kits called white from 8.7% to 6.0%, with navy and white unchanged.
+Three other per-crop tricks, all generic, were screened the same way and dropped because they hurt one clip or the
+other: Lab colour (keeper moves to the white kit, navy/black errors double), removing the clip's border colours
+(helps Flash white, hurts navy and Spencerport black), and local contrast (CLAHE; worse on both).
+
+| run | Flash IDF1 | Flash tracks/player | Flash wrong joins (AI labels / human) | Flash human same-joined | Sp. IDF1 | Sp. tracks/player | Sp. wrong joins |
+|---|---|---|---|---|---|---|---|
+| r21ab | 0.874 | 1.67 | 0 / 3 | 11 | 0.908 | 1.79 | 1 |
+| r24 dark hues | 0.921 | 1.50 | 3 / 0 | 13 | 0.928 | 1.64 | 3 |
+| r25 dark hues, join_limit 1.0 | 0.910 | 1.56 | 1 / 0 | 12 | 0.928 | 1.64 | 2 (one swap and back) |
+
+r24's new mix-ups were opposite-team look/motion joins costing 1.06 to 1.20, which dark hues let through because some
+pieces lost a clear team; the cap at 1.0 removes them. Spencerport's remaining one is a same-number join on a "30"
+that a black 17 piece seems to carry. r25 is the candidate default; before it becomes one it must hold on the
+held-out Niagara clip.
+
+### 2026-12-17: cap the join cost at 0.62 (r23, rejected; commit 7b46eb3c, `--set join_limit=0.62`)
+
+The human answers put the tracker's right joins at cost 0.20 to 0.61 and two of its three wrong ones at 0.63 and
+0.80, so r23 refuses any join costing more than 0.62.
+
+| run | Flash IDF1 | Flash tracks/player | Flash human wrong joins | Flash human same-joined | Sp. IDF1 | Sp. tracks/player | Sp. wrong joins |
+|---|---|---|---|---|---|---|---|
+| r21ab | 0.874 | 1.67 | 3 | 11 | 0.908 | 1.79 | 1 |
+| r23 | 0.821 | 1.94 | 1 | 11 | 0.876 | 1.86 | 0 |
+
+It removes the two expensive wrong joins but also 9 Flash and 18 Spencerport joins, nearly all right, that the
+human set does not cover. The 13 joins with a human answer were too few to place a threshold; costs of right and
+wrong joins overlap across the clip. Runs took 96 s and 85 s with cached looks; peak RAM 1.3 and 2.1 GB.
+
+### 2026-12-17: who has the ball, against human answers (Flash, r18 stats)
+
+77 ball questions, one every 0.6 s where the ball track is sure. Answers: 44 on a player (38 of them on a
+tracked box), 26 loose, 7 unseen or out of play.
+
+- **Involvement top 3 against the person's top 3 on-ball tracks:** white 2 of 3, navy 1 of 3 (target 2 of 3).
+- **The runner's possession call, at each question time:** of the 38 tracked "on a player" answers it names
+  the right track 8 times, another track once, and nobody 29 times. When it names someone it is nearly always
+  right (also 4 credits during "loose"). The 29 misses: 14 "visible without control", 4 "no close control",
+  3 "outside pitch projection", 3 missing ball, 5 other.
+- **Example:** navy 6 (track 35) had the ball for six answers in a row, 29.4 to 33.0 s. The runner put the ball
+  outside the pitch projection for half of that and saw it without control for the rest, so navy 6 ranks 8th.
+  This is the ball and control rule, not identity.
+- **Nearest player in one frame is no substitute.** Within 0.25 body heights of the lower body it gives 23 right,
+  7 wrong player, 8 missed, and credits someone at 16 of the 33 non-player answers. Loose balls are often next
+  to a player, so control needs the ball moving with the player over several frames.
+
+Next for ball stats: loosen the control rule using motion over several frames, scored on these 77 answers.
+
+### 2026-12-17: how well kit votes match the labelled team (per box)
+
+| clip | team | own kit | other kit | no kit | note |
+|---|---|---|---|---|---|
+| Flash | navy | 93.9% | 0.7% | 5.4% | |
+| Flash | white | 87.2% | 2.5% | 10.3% | |
+| Flash | keeper | 0% | 98.8% (navy) | 1.2% | dark green keeper takes the navy kit |
+| Spencerport | black | 72.5% | 8.7% | 18.8% | |
+| Spencerport | white | 98.6% | 0.0% | 1.4% | |
+
+"Own kit" counts clear and leaning calls. Two failures matter for joining: Flash's keeper carries the navy kit, so
+team cannot keep keeper pieces off navy players, and Spencerport's black kit is often unassigned or called white.
+
+### Ball stats and "most involved" on the Flash tracks (first pass)
+
+**Inputs.**
+
+- Tracks: run r18.
+- Ball: the repaired replay track, which is anchored on human ball clicks. It measures the
+  ball for 49.6 s of the 60 s, at 5 Hz.
+- Runner: the existing stats runner, now fed our tracks (`analyze --tracks`). Without that
+  option, its outputs stay byte-identical to the original runner.
+
+**Touches against the reviewed contact sequences.** 10 contacts have a read shirt number.
+
+- A touch proposal appears within 0.45 s for 5 of the 10, and all 5 are on that player's
+  track.
+- The 5 misses have no proposal at all. That is a ball-track and contact-rule limit, not
+  identity.
+- The known false proposal remains: navy 24 at 56.65 s, where the boot misses the ball.
+
+**Involvement.**
+
+- **Definition.** A spell is a run of measured-ball samples in which a player is the team's
+  closest player within 3 m. A touch outside any spell adds one more. The ranking is per
+  observed minute, with totals shown, and is written to `involvement.csv`.
+- **Players merged by label.** White top three: 5, 17, 2. Navy top three: 77, 15, 29.
+- **Against the reviewed sequences.** White matches 2 of 3. Navy matches 1 of 3 (navy 77 is
+  the reviewed "Track 50").
+- **Why this is not yet a pass/fail.** The reviewed sequences were hand-picked, so they are
+  not a full-minute ranking. A full-minute reviewed list of who is on the ball is needed before
+  the top-3 target can be scored.
+
+---
+
 ## EXP-STITCH-04: can a sharp join be shown to need no correction? 2026-12-16
 
 **Protocol, written before any held-out game was measured.** The limits are frozen at commit 32dd48af.
