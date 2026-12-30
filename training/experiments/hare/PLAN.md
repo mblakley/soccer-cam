@@ -851,3 +851,24 @@ training boxes and the 416 validation boxes, each on its own tile. The tiles wit
   the picture's height, the rule that gave the 200 blind and control rows their side), and by game. Training and
   validation tiles apart. The validation tiles chose the checkpoint.
 - The boxes were the builder's inputs: the training augmentation (flip, scales) is not applied.
+
+## 2026-12-30: B on the labels it was not trained on, and B trained again (rules fixed before any measure)
+
+**Hit rate on unused labels** (`label_tiles.py`): the shipped B on the answered far-labeler balls that are on no
+held-out or judged game and have no B training box within 2 frames (759 of the 772 listed). Each is read on the one
+tile of the product's tile grid that holds it most centrally. Found: a find scoring at least 0.2 with its centre
+within 3 ball widths of the label. The width is the builder's (1.2 times the expected diameter, at least 8 px): the
+labels have no size of their own. Far and near by the 1000-of-2160 rule, by game; a label outside the searched band
+counts as not found and is counted.
+
+**B again** (`b_repro.py`): the command of `005_B_converge` on the same tiles: RF-DETR Small from the same pretrain
+file (sha256 d81979a9), 40 epochs, batch 4 with 4 accumulated, learning rate 1e-4 (encoder 1.5e-4), early stop on
+validation mAP50-95 with patience 5 and 0.001, the Cleveland validation tiles. rfdetr 1.12.1 and torch 2.14.1 as
+on 2026-12-05. Differences, all known before: B had **no seed** (`seed: null`), so none is set and two runs are not
+the same; mixed precision is set to fp16, what B's "auto" resolved to on its GTX 1060 (on an RTX 4070 "auto" would
+take bf16); no periodic checkpoints are written (disk). The result is the best EMA checkpoint.
+
+- The run on all 2,585 boxes must reproduce the shipped B within noise on the M5's quick measure. If it does not,
+  stop: no reference run.
+- Three reference runs, each without every tile (with and without a ball) of one game: Fairport 05.28 (69 boxes),
+  Fairport 05.30 (183), Lakefront 06.07 (560). They wait for the lead's release.
