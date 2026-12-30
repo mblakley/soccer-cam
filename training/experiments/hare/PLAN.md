@@ -803,3 +803,21 @@ slows during confirmation. Once it switches, it ignores the displaced spot withi
 ball diameter while the in-field path has recent support. A supplied phase boundary clears the
 suppression. Compare identity, camera coverage, empty-window claims and additional crops with
 combined recovery on the same footage.
+
+### 2026-12-30: blind test marks on games nothing is tuned on (rule fixed before any set is drawn)
+
+Drawing: `look_set.py`. 200 looks a game, uniform without replacement over playing time (kickoff up to halftime,
+second half up to the end, from the game's hand-set phases or, where there are none, the detector's, said which),
+`numpy.random.default_rng(seed)`, seed 20260708 for the locked game and the game's date (yyyymmdd) for the others.
+Whole frames in time order, no hint. The older-camera sets are the same with 100 looks.
+
+Counting (no run's measure is computed until the review session says so in writing):
+
+- Counted looks are those where the person clicked the ball. "Not visible" and "out of play" are reported as
+  numbers and counted in no share.
+- Headline: share of counted looks with the ball inside the picture of the run's camera path at that frame, the
+  view rebuilt the way `film_score.py` rebuilds it.
+- Beside it: share of counted looks where the ball path is within 3 ball widths of the click (the width is the
+  median the person drew on that game).
+- Two runs are compared on the same looks: how many one has in the picture and the other has not, both ways.
+- These marks are test marks only: never training labels, and nothing is tuned on these games.

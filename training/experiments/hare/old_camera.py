@@ -27,7 +27,13 @@ import numpy as np
 
 def load(run: Path) -> dict:
     track = json.loads((run / "clip-framer-track.json").read_bytes())
-    art = json.loads((run / "candidates.json").read_bytes())
+    if (run / "candidates.json").is_file():
+        art = json.loads((run / "candidates.json").read_bytes())
+    else:  # a saved research run: the same finds in finds.json, the video's facts in its camera path
+        view = json.loads((run / "clip-framer-camera-path.json").read_bytes())
+        art = json.loads((run / "finds.json").read_bytes())
+        art.update(src_w=view["src_w"], fps=view["fps"])
+        art["stride"] = track["frames"][1] - track["frames"][0]
     receipt_path = run / "receipt.json"
     receipt = json.loads(receipt_path.read_bytes()) if receipt_path.is_file() else {}
     return {"track": track, "art": art, "receipt": receipt}
