@@ -28,7 +28,7 @@ dependencies = [
     "pillow>=11.3.0",
     "numpy>=2.2.0",
     # The shared clip framer uses this HiGHS build for the validated camera paths.
-    "scipy==1.17.1",
+    "scipy==1.18.1",
     "opencv-python-headless>=4.13.0",
     # <1.25: 1.24.4 is verified on a GTX 1060 (Pascal). 1.32's CUDA extras bring CUDA 13,
     # which does not run there; 1.25-1.31 are untested (training/docs/DECISIONS.md, 2026-12-04).
