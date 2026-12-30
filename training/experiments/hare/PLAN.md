@@ -872,3 +872,12 @@ take bf16); no periodic checkpoints are written (disk). The result is the best E
   stop: no reference run.
 - Three reference runs, each without every tile (with and without a ball) of one game: Fairport 05.28 (69 boxes),
   Fairport 05.30 (183), Lakefront 06.07 (560). They wait for the lead's release.
+
+Amended 2026-12-30, before any of these runs started (the lead's decisions):
+
+- Every run of the series has the fixed seed 20261230, recorded in its `training_config.json`. B had none, so the
+  reproduction still differs from it in that.
+- "Reproduces": on the M5's quick measure, pooled over the three judged games, the reproduction is within 3 points
+  of the shipped B on far recall and on near recall, and within 20 % (relative) on false finds per tile.
+- The three reference runs are released into the queue behind the reproduction run.
+- Models are exported to ONNX on the server as the shipped B was.

@@ -26,6 +26,7 @@ SETTINGS = {
     "early_stopping_patience": 5,
     "early_stopping_min_delta": 0.001,
     "num_workers": 2,
+    "seed": 20261230,  # every run of this series (lead, 2026-12-30); B had none
     "amp_dtype": "fp16",  # what B's "auto" resolved to on its GTX 1060
     "checkpoint_interval": 1000,  # disk only: no periodic checkpoints
 }
