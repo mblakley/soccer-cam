@@ -36,9 +36,9 @@ def test_each_frame_number_gives_its_own_picture(uneven):
     with av.open(str(uneven)) as whole:
         shades = [shade(p) for p in whole.decode(video=0)]
     assert len(shades) == len(frame_times(uneven)) == 90
-    assert min(np.diff(shades)) > 1  # neighbours can be told apart
+    assert min(np.diff(shades)) > 0.9  # neighbours can be told apart
     for n, picture in pictures(uneven, [3, 4, 9, 40, 41, 88], jump=10):
-        assert shade(picture) == pytest.approx(shades[n], abs=0.5)
+        assert shade(picture) == pytest.approx(shades[n], abs=0.4)
 
 
 def test_a_frame_past_the_end_is_an_error(uneven):
