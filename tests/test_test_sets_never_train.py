@@ -6,7 +6,11 @@ from pathlib import Path
 import pytest
 
 from training.cli import merge_label_sets
-from training.data_prep.game_sidecars import HoldOut, held_set_frames
+from training.data_prep.game_sidecars import (
+    HoldOut,
+    append_label_rows,
+    held_set_frames,
+)
 
 NAMES = ["some_game__test_20260101", "some_game__oldcam_20240101"]
 
@@ -52,3 +56,17 @@ def test_locked_test_games_are_held_out_of_the_far_ball_trainers():
         "heat__2024.06.07_Heat_Tournament",
         "guest__2024.06.22_06.23.2024_-_GUFC_Tournament",
     } <= held
+
+
+def test_an_answer_copied_from_a_test_set_is_left_out(tmp_path):
+    copy = answered_set(tmp_path, "an_ordinary_set")
+    row = json.loads((copy / "labels.json").read_text())[0]
+    (copy / "labels.json").write_text(json.dumps([{**row, "copied_from": NAMES[0]}]))
+    assert held_set_frames(copy, HoldOut()) == {1}
+
+
+@pytest.mark.parametrize("key", ["set", "added_by"])
+def test_a_games_label_file_refuses_it(tmp_path, key):
+    row = {"seg": "s", "f": 1, "a": "not_visible", "src": "human", key: NAMES[0]}
+    with pytest.raises(ValueError, match="test set"):
+        append_label_rows(tmp_path / "ball_labels.jsonl", [row], game_id="g")

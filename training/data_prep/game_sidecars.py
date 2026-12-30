@@ -207,6 +207,8 @@ def append_label_rows(jsonl_path, rows: list[dict], *, game_id: str) -> None:
     batch if a row lacks ``src``, ``seg``, ``f`` or a known ``a``, or is a ball without ``p``.
     A new file starts with the ``_meta`` header for ``game_id``."""
     for row in rows:
+        if any(is_test_set(str(row.get(k) or "")) for k in ("set", "added_by")):
+            raise ValueError(f"a test set's answer is never a game's label: {row}")
         if not isinstance(row.get("src"), str) or not row["src"].strip():
             raise ValueError(f"label row without src: {row}")
         if not row.get("seg") or row.get("f") is None or row.get("a") not in ACTIONS:
@@ -658,6 +660,26 @@ def is_test_set(name: str) -> bool:
     return any(mark in name for mark in TEST_SET_MARKS)
 
 
+def _copied_from_tests(set_dir: Path, registry_path) -> set[int]:
+    """The ``frame_idx`` values of answers that were copied, at any remove, from a test set."""
+    path = set_dir / "labels.json"
+    if not path.exists():
+        return set()
+    copied = [a for a in read_set_answers(path, sources=None) if a.get("copied_from")]
+    out, registry = set(), None
+    for answer in copied:
+        chain = [str(answer["copied_from"])]
+        if not is_test_set(chain[0]):
+            if registry is None:
+                registry = json.loads(
+                    Path(registry_path).read_text(encoding="utf-8-sig")
+                )
+            chain = copy_origin(set_dir, answer, registry)[2]
+        if any(is_test_set(name) for name in chain):
+            out.add(int(answer["frame_idx"]))
+    return out
+
+
 def held_set_frames(
     set_dir, holdout: HoldOut, *, registry_path=REGISTRY
 ) -> set[int] | None:
@@ -667,8 +689,9 @@ def held_set_frames(
     set_dir = Path(set_dir)
     if is_test_set(set_dir.name):  # whatever the hold-out says
         return None
+    tests = _copied_from_tests(set_dir, registry_path)
     if not holdout:
-        return set()
+        return tests
     if set_dir.name in holdout.sets:
         return None
     registry = json.loads(Path(registry_path).read_text(encoding="utf-8-sig"))
@@ -682,14 +705,14 @@ def held_set_frames(
             for answer in read_set_answers(set_dir / "labels.json", sources=None)
         )
         if not copies and not holdout.frames.get(game["game_id"]):
-            return set()
+            return tests
         where = _set_frames(set_dir, registry)
     except (OSError, KeyError, ValueError) as e:
         raise ValueError(
             f"{set_dir.name}: cannot check it against the hold-out ({e}); "
             "add it to the hold-out's sets"
         ) from e
-    return {
+    return tests | {
         index
         for index, keys in where.items()
         if any(

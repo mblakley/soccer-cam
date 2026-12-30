@@ -124,7 +124,7 @@ def set_rows(
                     )
                     if gid != game["game_id"]:
                         raise ValueError(f"the original is from another game ({gid})")
-                    if set(chain) & set(never):
+                    if set(chain) & set(never) or any(is_test_set(n) for n in chain):
                         raise ValueError("copied from a set that is never merged")
                 except ValueError as e:
                     bad.append(
