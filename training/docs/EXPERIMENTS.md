@@ -376,7 +376,7 @@ one, and read 87 of about 150 and 137 of about 200 places. Same model, so shared
 | First to last sighting per half | 83 (95%) | 131 (96%) |
 | Surely wrong "on" (more than the free places allow): solved / first to last | 5 / 39 | 8 / 28 |
 | There, but not named at that moment: solved says on | 8 of 13 | 12 of 24 |
-| Tracker's names against the readers | 71 of 74 right | 107 of 115 right |
+| Names against the readers | 73 of 76 right | 111 of 119 right |
 
 - **Coming on and going off is visible**, and the solved answer beats both simple ones once wrong "on" time
   counts. **Minutes are not good enough to show yet**: in the gaps, where the solver has to decide, it is
@@ -394,16 +394,33 @@ one, and read 87 of about 150 and 137 of about 200 places. Same model, so shared
 2026-12-25 turned a frame number into a time with the average frame rate. The camera does not space frames
 evenly: on a Niagara clip the picture was up to 5 frames off, and 2 or more off on 76% of frames; on
 Pittsford 1 frame. A runner has left the box by then. `training/player_tracks/frames.py` now uses the file's
-own frame times. The reads behind EXP-TRACKS-08 and the table above are the old ones, so Niagara's 65.8%
-named, and its 21.9% "no confident read", are worse than the reader deserves. `restart_strips.py` still uses
-an average rate. Both games are being read again.
+own frame times. The reads behind EXP-TRACKS-08 and the table above are the old ones. `restart_strips.py`
+still uses an average rate.
 
-**Next.** Score both games on the new reads with nothing else changed. Then weigh the reads of a piece
-instead of a yes/no name, read a true 1, and use the bench side: a player who comes on crosses the touchline.
+**Both games read again on the right frames** (reads: code d6eeedd5, tuned reader a4b9c89e, GTX 1060, 40 and
+43 min; scored with 0d63d3ee, rules and answers unchanged):
+
+| Old reads -> new reads | Niagara (held out) | Pittsford |
+| --- | --- | --- |
+| Reads with a confident number | 10.7% -> 13.6% | 24.6% -> 24.9% |
+| On-field time named, both teams | 65.8% -> **68.1%** | 66.7% -> 66.3% |
+| Names against the readers | 73 of 76 -> 76 of 80 | 111 of 119 -> 110 of 118 |
+| Confirmed sightings, solved says on | 80 -> **81 of 87 (93%)** | 125 -> 126 of 137 (92%) |
+| Surely wrong "on" | 5 -> 5 | 8 -> 8 |
+| There, but not named at that moment: solved says on | 8 of 13 -> 6 of 10 | 12 of 24 -> 13 of 24 |
+
+- The fix matters where frame times are uneven: a quarter more confident numbers and 2.3 points more named
+  time on Niagara. Pittsford, 1 frame off before, does not change beyond noise.
+- The one new wrong name is a 1 read as 11, the tuned reader's known weakness.
+- **It does not solve playing time.** One more sighting per game is within noise, and the gaps are still
+  right on only about half. Better pictures were not the limit; deciding the gaps is.
+
+**Next.** Weigh the reads of a piece instead of a yes/no name, read a true 1, and use the bench side: a
+player who comes on crosses the touchline.
 
 Inputs (sha256): tracks f91c3ca9 / camera 7b0953af / reads 5e596f2a / moments a7e76809 / answers 686bb6d2,
-30624098 (Niagara). Pittsford's are in the run log beside the outputs, which stay on the private drive with
-the pictures.
+30624098 (Niagara); new reads 20242fba (Niagara), 0df4803b (Pittsford). Pittsford's other hashes are in the run
+log beside the outputs, which stay on the private drive with the pictures.
 
 ---
 
