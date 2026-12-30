@@ -118,10 +118,17 @@ refused copies out, and 1 when it failed. Stop label editors before a write.
 It never writes a verdict that disagrees with the file's current one from the same source, or two
 sets' disagreeing verdicts; both are listed. It refuses a whole set whose frame basis is `other`,
 whose game cannot be told, whose answers lack `source` (or a person's answer lacks
-`submitted_at`), or that has rows in the game file at other frames. It treats every set alike:
-rows carry no hold-out mark, and an evaluation set is merged like any other.
+`submitted_at`), or that has rows in the game file at other frames. Apart from test sets (below) it
+treats every set alike: rows carry no hold-out mark, and an evaluation set is merged like any other.
 
 Any other writer must use `append_label_rows`, which refuses a row without `src`.
+
+## Test sets
+
+A set whose name holds `__test_` or `__oldcam_` was drawn to test with. Its answers are test marks: `held_set_frames`
+leaves the whole set out whatever the hold-out says, and any answer copied from one; `merge_label_sets` never
+merges either, and `append_label_rows` refuses such a row. Score against them by
+reading the set's `labels.json` directly.
 
 ## Holding labels out
 

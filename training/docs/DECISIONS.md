@@ -6,6 +6,14 @@ Append-only. Never delete entries — if a decision is reversed, add a new entry
 third-party detector file names use the generic `ball_detector` name. Text-only rename; no entry's
 content or decision changed.*
 
+## 2026-12-30: Test sets are never training labels
+
+**Decision.** A labelling set named `__test_` or `__oldcam_` is a test set. Its answers are never merged into a game's
+labels and never handed to a trainer, directly or as a copy. This narrows the 2026-12 rule that the merge treats every
+set alike.
+
+**Why.** These sets exist to judge the pipeline blind. A hold-out list alone depends on each experiment naming them.
+
 ## 2026-12-28: The fast ball search is the default where it can be used
 
 **Decided.** `ball_detect` searches the fast way (a small model points at the tiles the ball model then reads)

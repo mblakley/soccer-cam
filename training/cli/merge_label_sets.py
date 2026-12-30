@@ -34,6 +34,7 @@ from training.data_prep.game_sidecars import (
     append_label_rows,
     copy_origin,
     find_game,
+    is_test_set,
     known_wrong_rows,
     label_verdicts,
     read_label_rows,
@@ -123,7 +124,7 @@ def set_rows(
                     )
                     if gid != game["game_id"]:
                         raise ValueError(f"the original is from another game ({gid})")
-                    if set(chain) & set(never):
+                    if set(chain) & set(never) or any(is_test_set(n) for n in chain):
                         raise ValueError("copied from a set that is never merged")
                 except ValueError as e:
                     bad.append(
@@ -458,8 +459,12 @@ def main(argv: list[str] | None = None) -> int:
         if d.name in never:
             entry = never[d.name]
             print(f"NEVER MERGED {d.name} ({entry['date']}): {entry['reason']}")
-    asked_for_banned = any(n in never for n in args.names or [])
+    asked_for_banned = any(n in never or is_test_set(n) for n in args.names or [])
     set_dirs = [d for d in set_dirs if d.name not in never]
+    for d in set_dirs:
+        if is_test_set(d.name):
+            print(f"NEVER MERGED {d.name}: a test set")
+    set_dirs = [d for d in set_dirs if not is_test_set(d.name)]
     for e in holds["rows"]:
         print(
             f"HELD {len(e['f'])} frame(s) of {e['game_id']} {e['seg']} "
