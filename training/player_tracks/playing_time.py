@@ -6,8 +6,11 @@ read" or "substituted". :func:`solve` decides that for all numbers of a team tog
 
 * a number that is seen is on, unless the sighting is short enough to be a misread;
 * coming on or going off costs something, except over half-time;
-* a team never has more than 11 on. Where 11 others are on, a number that is not seen
-  is off; where places are open, not being seen says nothing.
+* a team never has more than 10 field players on. Where 10 others are on, a number that
+  is not seen is off; where places are open, not being seen says nothing.
+
+The goalkeeper wears another kit, so the tracker does not count them with the team: they
+are not covered here.
 
 Commands::
 
@@ -42,11 +45,11 @@ from training.player_tracks.view_names import (
     players,
 )
 
-ON_FIELD = 11
+FIELD_PLAYERS = 10  # the goalkeeper wears another kit and is not tracked with the team
 BIN_S = 5.0
 RULES = {
     "seen": 3.5,  # evidence for "on" from 30 s of a named piece
-    "unseen": 1.0,  # evidence for "off" from 30 s without one, when 11 others are on
+    "unseen": 1.0,  # evidence for "off" from 30 s without one, when all places are taken
     "switch": 5.0,  # cost of coming on or going off during play
     "guest_minutes": 10.0,  # a number off the roster is a player from here on
 }
@@ -86,7 +89,7 @@ def best_path(gain, switch):
     return on
 
 
-def solve(seen, breaks, step=BIN_S, places=ON_FIELD, rules=RULES, rounds=400):
+def solve(seen, breaks, step=BIN_S, places=FIELD_PLAYERS, rules=RULES, rounds=400):
     """On/off per number and bin.
 
     ``seen``: numbers by bins, the share of each bin a piece with that number is on the
@@ -145,9 +148,13 @@ def load(args):
     worn = roster | guests
     out = []
     for track, world in pieces:
-        number = str(track.get("number") or "")
-        if number not in worn:
-            number = name_from_reads(reads[track["id"]], worn)
+        tracked = str(track.get("number") or "")
+        tracked = tracked if tracked in worn else None
+        number = name_from_reads(reads[track["id"]], worn)
+        if args.names == "tracks-first":
+            number = tracked or number
+        elif args.names == "reads-first":
+            number = number or tracked
         out.append((track, world, number))
     return camera, tracks, out, sorted(worn, key=int), sorted(guests, key=int)
 
@@ -189,13 +196,16 @@ def estimate(args):
     _, _, pieces, numbers, guests = load(args)
     times, breaks = play_bins(args.play, args.fps)
     seen = seen_bins(pieces, numbers, times, args.fps, args.step)
-    answers = {"solved": solve(seen, breaks), **baselines(seen, breaks)}
+    answers = {
+        "solved": solve(seen, breaks, places=args.places),
+        **baselines(seen, breaks),
+    }
     out = {
         "schema": "playing_time/1",
         "team": args.team,
         "guests": guests,
         "play_s": [[a / args.fps, b / args.fps] for a, b in args.play],
-        "rules": RULES,
+        "rules": {**RULES, "names": args.names, "places": args.places},
         "methods": {
             name: {
                 n: intervals(on[i], times, BIN_S)
@@ -367,11 +377,11 @@ def sheets(args):
 def agreed_numbers(views, first, second):
     """What both readers saw: ``{"t", "numbers", "disputed"}`` per moment.
 
-    A number counts when both read it, each on its own, on the same person of the team
-    (or a keeper). Where they name different numbers, or only one names one, it is
+    A number counts when both read it, each on its own, on the same field player of the
+    team. Where they name different numbers, or only one names one, it is
     ``disputed`` and counts for nothing.
     """
-    kinds = ("team", "keeper", "mixed")
+    kinds = ("team", "mixed")
     answers = [
         {(r["moment"], r["row"]): r for r in reader} for reader in (first, second)
     ]
@@ -399,7 +409,7 @@ def agreed_numbers(views, first, second):
     ]
 
 
-def score_moments(spans, answers, places=ON_FIELD):
+def score_moments(spans, answers, places=FIELD_PLAYERS):
     """Compare on/off with the numbers read at each moment.
 
     ``missed``: read on the field, but the software says off. ``surely_wrong_on``: the
@@ -466,6 +476,14 @@ def main():
             p.add_argument("--step", type=int, default=4)
     sub.choices["estimate"].add_argument("--reads", type=Path, required=True)
     sub.choices["estimate"].add_argument("--roster", type=Path, required=True)
+    sub.choices["estimate"].add_argument(
+        "--names",
+        choices=("reads", "reads-first", "tracks-first"),
+        default="tracks-first",
+        help="a piece's number from the chosen-view reads only, those before the "
+        "tracker's own number, or the other way round",
+    )
+    sub.choices["estimate"].add_argument("--places", type=int, default=FIELD_PLAYERS)
     sub.choices["sheets"].add_argument("--views", type=Path, required=True)
     sub.choices["sheets"].add_argument("--game-json", type=Path, required=True)
     sub.choices["sheets"].add_argument("--video-dir", type=Path, required=True)
