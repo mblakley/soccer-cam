@@ -80,6 +80,14 @@
   <button id="bOut" class="warn">Out of play / off field <kbd>O</kbd></button>
   <button id="bObsc" class="warn" title="Ball occluded behind a player - click its best-guess position from the blue/orange ghost path">Obscured <kbd>B</kbd></button>
   <button id="bDist" class="warn" title="Mark each ball-like decoy (bench/sideline/adjacent-field ball) by clicking it — several per frame allowed; press D or Esc to exit">Distractors: click each <kbd>D</kbd></button>
+  <span style="display:inline-flex;gap:4px;align-items:center" title="Optional: how well the ball can be seen. Choose before you click; on an answered frame it is added to the answer.">
+    <span class="pill">seen</span>
+    <button class="ghost vis" data-v="clear">clear <kbd>1</kbd></button>
+    <button class="ghost vis" data-v="streaked">streaked <kbd>2</kbd></button>
+    <button class="ghost vis" data-v="partly_hidden">partly hidden <kbd>3</kbd></button>
+    <button class="ghost vis" data-v="hidden">hidden <kbd>4</kbd></button>
+    <button class="ghost vis" data-v="unsure">unsure <kbd>5</kbd></button>
+  </span>
   <button id="bPrev" class="ghost">◀ Prev <kbd>←</kbd></button>
   <button id="bNext" class="ghost">Next ▶ <kbd>→</kbd></button>
   <button id="bFar" class="primary">▶ Next far to review <kbd>F</kbd></button>
@@ -100,7 +108,8 @@
   <b>Click</b> the ball to fix it, or <kbd>C</kbd> to accept the hint (both auto-advance to the next far ball).
   <kbd>N</kbd> no game ball visible (off-screen, hidden, or a different ball), <kbd>O</kbd> out of play.
   The close-up (right of the frame) shows the native pixels ×4 around the mark, or around the pointer while it is over the frame. <kbd>B</kbd> then click = ball <b>obscured</b> at that spot
-  (dashed yellow circle). <kbd>D</kbd> toggles <b>distractor</b> mode: click each ball-like decoy (orange ✕,
+  (dashed yellow circle). <kbd>1</kbd>–<kbd>5</kbd> (optional) say how well the ball is seen: clear, streaked, partly hidden,
+  hidden, unsure; press it before the click, or on an answered frame to add it. <kbd>D</kbd> toggles <b>distractor</b> mode: click each ball-like decoy (orange ✕,
   several allowed, no auto-advance; <kbd>D</kbd>/<kbd>Esc</kbd> exits — then still judge the game ball itself).
   <b>Step frames</b>: <kbd>,</kbd> / <kbd>.</kbd> view one frame back / ahead of the labelled frame (up to ±10, 20&nbsp;fps; the header shows the offset),
   <kbd>/</kbd> returns to the labelled frame. Neighbouring frames are for looking only: a click there returns to the labelled frame.
@@ -220,6 +229,7 @@ function show(){
   const n=frames.length, done=Object.keys(labels).length;
   document.getElementById("progLbl").textContent=`${done} / ${n}`;
   document.getElementById("progBar").style.width=(100*done/n)+"%";
+  showVis();
   off=0; newItem=true; loadView();
 }
 
@@ -467,6 +477,23 @@ view.addEventListener("pointerup",(e)=>{
   }
 });
 
+// Optional visibility of the game ball. Armed for the next answer on this frame, or added at once to a
+// frame that already has one. Never saved unless chosen.
+const VIS=["clear","streaked","partly_hidden","hidden","unsure"];
+let vis=null, visFrame=null;
+function armedVis(){ return frames.length && visFrame===frame().frame_idx ? vis : null; }
+function showVis(){ const l=frames.length?labels[frame().frame_idx]:null; const on=armedVis() || (l&&l.visibility);
+  document.querySelectorAll(".vis").forEach(b=>b.classList.toggle("primary", b.dataset.v===on)); }
+function chooseVis(v){
+  if (!ready()) return;
+  const f=frame(), old=labels[f.frame_idx];
+  if (old && (old.action==="ball"||old.action==="obscured")){
+    const row={...old}; if (old.visibility===v) delete row.visibility; else row.visibility=v;
+    vis=null; sendRow(row);
+  } else { vis = armedVis()===v ? null : v; visFrame=f.frame_idx; }
+  showVis();
+}
+document.querySelectorAll(".vis").forEach(b=>b.onclick=()=>chooseVis(b.dataset.v));
 async function sendRow(row){
   labels[row.frame_idx]=row; draw();
   try{ await fetch(`${API}/result`,{method:"POST",headers:{"Content-Type":"application/json"},
@@ -479,6 +506,8 @@ async function post(action,x,y,size){
   const f=frame(); const old=labels[f.frame_idx];
   const row={frame_idx:f.frame_idx,action,x:x??null,y:y??null,source:"human"};
   if (size) Object.assign(row,size);   // d_px + size_source:"human", or size_source:"none" for a plain click
+  if (armedVis() && (action==="ball"||action==="obscured")) row.visibility=armedVis();
+  vis=null;
   if (old && old.distractors && old.distractors.length) row.distractors=old.distractors;
   await sendRow(row);
   setTimeout(advanceReview,120);
@@ -543,6 +572,7 @@ addEventListener("keydown",(e)=>{
   else if(e.key==="u"||e.key==="U") gotoUnlabeled();
   else if(e.key==="f"||e.key==="F") gotoFar();
   else if(e.key==="0") resetZoom();
+  else if(e.key>="1"&&e.key<="5"&&!e.ctrlKey&&!e.metaKey&&!e.altKey) chooseVis(VIS[+e.key-1]);
   else if(e.key===",") step(-1);
   else if(e.key===".") step(1);
   else if(e.key==="/") { e.preventDefault(); stepZero(); }

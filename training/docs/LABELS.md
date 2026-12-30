@@ -130,6 +130,10 @@ leaves the whole set out whatever the hold-out says, and any answer copied from 
 merges either, and `append_label_rows` refuses such a row. Score against them by
 reading the set's `labels.json` directly.
 
+**Far-labeler answers may say how well the ball was seen** (`visibility` in the set's `labels.json`:
+`clear`, `streaked`, `partly_hidden`, `hidden`, `unsure`; keys 1 to 5). It is optional: absent means
+not said, never "clear".
+
 ## Holding labels out
 
 **Holding labels out is the training process's job, not labelling's.** Each experiment keeps its own
