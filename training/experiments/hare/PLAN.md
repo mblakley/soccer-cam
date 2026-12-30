@@ -836,3 +836,18 @@ Rows: the M5's list (game, whole-game frame from 0, blind far case or control), 
 - Reported for cases and controls apart: the three counts, and among the first group the share stored
   "obscured" and the median box width and height, at native size and after the 560 px tile's resize to 512.
 - Where a box came from is reported only where the record shows it; else "cannot be shown".
+
+## 2026-12-30: does B find the balls of its own training tiles? (rule fixed before the count)
+
+`own_tiles.py`: the shipped B (`B.onnx` 0207b0c1) on the tiles its builder made (`tiles_link`), every one of the 2,585
+training boxes and the 416 validation boxes, each on its own tile. The tiles without a ball are not read.
+
+- The tile is read as the product reads one (`DetrBoxDetector`: resize, normalisation, decode). No merging over
+  tiles and no cut of finds to 20: one tile at a time.
+- A box is found when a find scoring at least 0.2 has its centre within 3 box widths of the box centre. The best
+  score within that distance is reported (every query counts, whatever its score).
+- Recall by the box's side at the 512 px input (the builder's 8 px minimum, 7.3 at 512; over it to 10; 10 to 15;
+  over 15), by far and near (near: the box centre's height in the whole picture is at least 1000 of 2160, scaled to
+  the picture's height, the rule that gave the 200 blind and control rows their side), and by game. Training and
+  validation tiles apart. The validation tiles chose the checkpoint.
+- The boxes were the builder's inputs: the training augmentation (flip, scales) is not applied.
