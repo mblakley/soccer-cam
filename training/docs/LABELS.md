@@ -123,6 +123,12 @@ rows carry no hold-out mark, and an evaluation set is merged like any other.
 
 Any other writer must use `append_label_rows`, which refuses a row without `src`.
 
+## Test sets
+
+A set whose name holds `__test_` or `__oldcam_` was drawn to test with. Its answers are test marks: `held_set_frames`
+leaves the whole set out whatever the hold-out says, and `merge_label_sets` never merges it. Score against them by
+reading the set's `labels.json` directly.
+
 ## Holding labels out
 
 **Holding labels out is the training process's job, not labelling's.** Each experiment keeps its own

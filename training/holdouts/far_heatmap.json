@@ -1,8 +1,24 @@
 {
-  "note": "The games train_v4_heatmap and build_human_crops already exclude by name.",
-  "sets": [],
+  "note": "Held out of the far-ball trainers: locked test games, and the games the hare experiments keep for testing.",
+  "sets": [
+    "framer-gufc-dense-blind-clock-20261208",
+    "framer-lakefront-20250702-blind-clock-20261208",
+    "upper90__spans_heldout"
+  ],
   "games": [
+    "flash__2026.05.09_vs_Cleveland_Force_SC_White_home",
+    "guest__2024.06.22_06.23.2024_-_GUFC_Tournament",
+    "heat__2024.06.07_Heat_Tournament",
+    "heat__2025.07.22_vs_Fairport_away",
+    "heat__2026.05.07_vs_Pittsford_Mustangs_away_18.28",
     "heat__2026.05.31_vs_Spencerport_gold_2_away",
-    "heat__2026.06.15_vs_Irondequoit_away"
+    "heat__2026.05.31_vs_West_Seneca_Sc_away_14.40",
+    "heat__2026.06.06_vs_Fairport_away",
+    "heat__2026.06.06_vs_Lakefront_SC_Sullivan_away",
+    "heat__2026.06.15_vs_Irondequoit_away",
+    "heat__2026.07.06_vs_Chili_Vortex_away",
+    "heat__2026.07.08_vs_Lakefront_SC_Sullivan_away",
+    "heat__2026.07.11_vs_West_Seneca_away",
+    "heat__2026.07.12_vs_Niagara_Falls_Soccer_Club_away"
   ]
 }

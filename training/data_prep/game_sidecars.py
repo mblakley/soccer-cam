@@ -650,13 +650,23 @@ def load_holdout(
     )
 
 
+#: A set drawn to test with: its answers are test marks, never training labels.
+TEST_SET_MARKS = ("__test_", "__oldcam_")
+
+
+def is_test_set(name: str) -> bool:
+    return any(mark in name for mark in TEST_SET_MARKS)
+
+
 def held_set_frames(
     set_dir, holdout: HoldOut, *, registry_path=REGISTRY
 ) -> set[int] | None:
     """For tools that train on a set's own frames: the ``frame_idx`` values to leave out of this
-    set, or ``None`` to leave out the whole set (it or its game is held out). Raises when a
+    set, or ``None`` to leave out the whole set (a test set, or it or its game is held out). Raises when a
     hold-out is given and the set's frames cannot be checked against it."""
     set_dir = Path(set_dir)
+    if is_test_set(set_dir.name):  # whatever the hold-out says
+        return None
     if not holdout:
         return set()
     if set_dir.name in holdout.sets:

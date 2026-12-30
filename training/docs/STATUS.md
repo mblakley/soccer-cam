@@ -1,5 +1,10 @@
 # Current Status
 
+## 2026-12-30 — Test sets cannot be trained on
+
+- Labelling sets named `__test_` or `__oldcam_` are skipped by the trainers and by the label merger
+  (`training/docs/LABELS.md`). The far-ball hold-out list now also holds out every game the hare list does.
+
 ## 2026-12-28 — The fast ball search is on by default where it can be used
 
 - Where Soccer-Cam comes with the small model, a recording is searched the fast way without any setting:
