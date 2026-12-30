@@ -1,5 +1,14 @@
 # Current Status
 
+## 2026-12-30 — Player tracks: who was on the field, and when
+
+First version of playing time from the video (`training/player_tracks/playing_time.py`, branch
+`exp/playing-time`, research only). On the held-out Niagara game the software has 80 of 87 confirmed
+sightings of a player on the field (92%), but only about half of those where it had not read the number at
+that moment, so minutes are not ready to show (EXP-TRACKS-09). Shirts had been read on frames up to 5 off
+on cameras with uneven frame times; that is fixed, and both whole games are being read again on the GTX 1060.
+Next: the same score on the new reads.
+
 ## 2026-12-28 — The fast ball search is on by default where it can be used
 
 - Where Soccer-Cam comes with the small model, a recording is searched the fast way without any setting:

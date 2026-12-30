@@ -353,6 +353,60 @@ correct it?
 **Outcome:** sharp joins stay uncorrected (DECISIONS 2026-12-17 (c)). The code is kept on the
 branch `feat/stitch-sharp-join-correction`.
 
+## EXP-TRACKS-09: who was on the field, and when (2026-12-30)
+
+**Question.** Can playing time come from the video alone, from track pieces that carry a shirt number for
+only two thirds of the time? Code 76bb7859, `training/player_tracks/playing_time.py`. No new tracking.
+
+**Method.** Each number is on or off in 5 s steps, solved for the whole team: seen means on, a change costs
+something except over half-time, and at most 10 field players are on, so a number not seen is off only where
+others fill the places. The goalkeeper wears another kit, is not tracked with the team, and is not covered.
+
+**Check, without anyone labelling.** One random moment in every 4 minutes of play (seeded, before any answer
+was seen). Everybody of the team on the field then is drawn as up to 12 enlarged shirts within 45 s. Two
+blind AI readers (same model, opposite order, no roster, no software names) read every row; a number counts
+only when both read it. They agreed on 90 of 92 (Niagara) and 147 of 148 (Pittsford) rows where both gave
+one, and read 87 of about 150 and 137 of about 200 places. Same model, so shared misreadings are possible.
+
+| Heat, frozen rules | Niagara 2026-07-12 (held out) | Pittsford 2026-05-07 (choices made here) |
+| --- | --- | --- |
+| Moments, confirmed sightings | 15, 87 | 20, 137 |
+| Software says on: solved | **80 (92%)** | 125 (91%) |
+| Only while a number is seen | 74 (85%) | 113 (82%) |
+| First to last sighting per half | 83 (95%) | 131 (96%) |
+| Surely wrong "on" (more than the free places allow): solved / first to last | 5 / 39 | 8 / 28 |
+| There, but not named at that moment: solved says on | 8 of 13 | 12 of 24 |
+| Tracker's names against the readers | 71 of 74 right | 107 of 115 right |
+
+- **Coming on and going off is visible**, and the solved answer beats both simple ones once wrong "on" time
+  counts. **Minutes are not good enough to show yet**: in the gaps, where the solver has to decide, it is
+  right on about half of the confirmed sightings.
+- 50 (Niagara) and 68 (Pittsford) of the software's "on" answers are filled gaps; the readers confirm 8 and
+  12. The rest are unproven, not wrong: many defenders face the camera throughout.
+- All 11 wrong names come from the published reader (30 read as 10, 11 as 12, 15 as 16), none from the tuned
+  one. Using only the tuned reader is no better on Pittsford (15 missed, 10 surely wrong, against 12 and 8),
+  because it reads a true 1 as 11 and loses that player.
+- A cap of 11 instead of 10 left room for one invented player: 24 surely wrong instead of 8 on Pittsford.
+- The first run (cap 11, all rules fixed before any answer) gave 81 of 87 on Niagara, counting keepers too.
+  Changing one rule value moves a player by 0.5 to 6 minutes on average on Niagara, 0.5 to 3.5 on Pittsford.
+
+**A fault found on the way: shirts were read on the wrong frames.** `view_names read` and its run script of
+2026-12-25 turned a frame number into a time with the average frame rate. The camera does not space frames
+evenly: on a Niagara clip the picture was up to 5 frames off, and 2 or more off on 76% of frames; on
+Pittsford 1 frame. A runner has left the box by then. `training/player_tracks/frames.py` now uses the file's
+own frame times. The reads behind EXP-TRACKS-08 and the table above are the old ones, so Niagara's 65.8%
+named, and its 21.9% "no confident read", are worse than the reader deserves. `restart_strips.py` still uses
+an average rate. Both games are being read again.
+
+**Next.** Score both games on the new reads with nothing else changed. Then weigh the reads of a piece
+instead of a yes/no name, read a true 1, and use the bench side: a player who comes on crosses the touchline.
+
+Inputs (sha256): tracks f91c3ca9 / camera 7b0953af / reads 5e596f2a / moments a7e76809 / answers 686bb6d2,
+30624098 (Niagara). Pittsford's are in the run log beside the outputs, which stay on the private drive with
+the pictures.
+
+---
+
 ## EXP-TRACKS-08: why a third of the time goes unnamed, and reading chosen views only (2026-12-25)
 
 Games: Pittsford 2026-05-07 (the game the choices below were made on) and Niagara 2026-07-12 (nothing
