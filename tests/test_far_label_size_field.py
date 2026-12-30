@@ -41,3 +41,19 @@ def test_human_ball_size_is_stored_and_plain_clicks_are_marked_none(
     assert rows[2]["size_source"] == "none" and "d_px" not in rows[2]
     assert "d_px" not in rows[3] and "size_source" not in rows[3]
     assert "d_px" not in rows[4] and "size_source" not in rows[4]
+
+
+def test_visibility_is_optional_and_only_known_values_are_stored(tmp_path, monkeypatch):
+    monkeypatch.setattr(srv, "FAR_LABEL_DIR", tmp_path)
+    d = tmp_path / "s"
+    d.mkdir()
+    (d / "manifest.json").write_text(json.dumps({"frames": []}))
+    c = TestClient(srv.app)
+    base = {"action": "ball", "x": 1.0, "y": 2.0}
+    for frame, extra in enumerate(
+        ({"visibility": "streaked"}, {}, {"visibility": "guessed"}), 1
+    ):
+        c.post("/api/far-label/s/result", json={**base, "frame_idx": frame, **extra})
+    rows = {r["frame_idx"]: r for r in json.loads((d / "labels.json").read_text())}
+    assert rows[1]["visibility"] == "streaked"
+    assert "visibility" not in rows[2] and "visibility" not in rows[3]

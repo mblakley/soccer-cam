@@ -1754,6 +1754,9 @@ def _load_far_manifest(set_id: str) -> dict:
         return json.load(f)
 
 
+FAR_VISIBILITY = ("clear", "streaked", "partly_hidden", "hidden", "unsure")
+
+
 def _load_far_labels(set_id: str) -> dict[int, dict]:
     p = FAR_LABEL_DIR / set_id / "labels.json"
     if not p.exists():
@@ -1819,7 +1822,9 @@ async def submit_far_label(set_id: str, result: dict):
     "action": "ball"|"obscured"|"not_visible"|"out_of_play"|"none",
     "x": float|null, "y": float|null,
     "distractors": [[x, y], ...] (optional),
-    "d_px": float, "size_source": "human"|"none" (optional)} — all coords SOURCE pixels.
+    "d_px": float, "size_source": "human"|"none" (optional),
+    "visibility": "clear"|"streaked"|"partly_hidden"|"hidden"|"unsure" (optional;
+    absent = not said)} — all coords SOURCE pixels.
 
     ``obscured`` = the game ball is hidden but the annotator marks where it is
     (selector/occlusion GT). ``distractors`` = ball-like objects that are NOT the
@@ -1851,6 +1856,9 @@ async def submit_far_label(set_id: str, result: dict):
             row["size_source"] = "human"
     elif result.get("size_source") == "none":
         row["size_source"] = "none"
+    # how well the ball could be seen: additive; absent means "not said"
+    if result.get("visibility") in FAR_VISIBILITY:
+        row["visibility"] = result["visibility"]
     ds = result.get("distractors")
     if isinstance(ds, list):
         clean = []
