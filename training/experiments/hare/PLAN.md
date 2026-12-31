@@ -951,3 +951,17 @@ is answered.
   stops the arm and is reported as a label finding.
 - **Training, if the design is accepted:** each added positive and negative replaces an ordinary one drawn at random,
   so that samples per epoch, positives per epoch and steps equal the baseline's.
+
+### A2: mining and pass rule (fixed while the search ran, before any count was read)
+
+- **Mining, decided by cost:** if running two same-recipe reruns over the same looks costs no more than about twice the
+  shipped-only search and under about 3 hours on the server's card in all, do it and weight each look of the union by
+  the share of the three models that missed it (rank three or worse): 1/3, 2/3, 1, the hard-example budget unchanged.
+  Otherwise A2 is mined by the shipped model alone.
+- Looks with a find on the ball that is outranked and looks with no find on it are counted apart; the second kind gives
+  no negatives. Examples of one 60-second block of a half are capped (cap proposed with the counts), and overlapping
+  negatives are merged.
+- **Pass, three matched pairs** (A2 against its own control at three seeds; only the recipe differs within a pair): all
+  three differences in far marks in the top two positive; median and mean at least +10 of 317; at least two of the three
+  A2 runs at 256 or more; mean difference positive on at least 3 of 4 judged games; mean near loss at most 5 and the
+  qualifying runs at 231 of 262 or more; the mean far difference still positive with the most favourable passage removed.
