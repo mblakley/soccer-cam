@@ -925,3 +925,29 @@ place counts as "found" when B has a find of 0.5 or more (and, separately, 0.2 o
 widths of it (width at least 6 px, from the camera geometry). Counts by game and by depth band. The mined negatives
 are left out: they were already refused where B had a find. B was itself trained on several of these games, so its
 finds there are not independent evidence. Counts only; nothing is dropped or changed.
+
+## 2026-12-31: arm A2, hard looks among human marks (rule fixed before the counts)
+
+Why: at marks where the fast way missed, the shipped small model mostly had a find on the ball but ranked it low. A2
+adds those looks and the finds that outranked the ball there. Design and counts first; no training until the design
+is answered.
+
+- **Games:** the training games of the shipped selection that hold human ball positives: Cuyahoga 03.21, Upper 90
+  05.10, GUFC 2025.05.13, Chili 05.27, Western NY Flash 05.30, Irondequoit 06.04, BU15 06.07, Hilton 06.08,
+  Lakefront away 06.10. No held-out, development, gate or locked test game.
+- **Marks:** every human "ball" verdict in the halves that is not doubtful and not on or beside a held frame
+  (`mine_finds.marks_of` without thinning). No interpolated looks. A mark is **seen** when the shipped training set
+  has a kept ball sample of that game within 8 frames of it, else **unseen**; the two are reported apart.
+- **Look:** the shipped small model (`hare.onnx` a8dda930) searches the whole field and 200 px around it; finds are
+  merged one per object (`field_score.ranked`), no score cut. The ball's find is the best one within 3 expected ball
+  widths (width at least 6 px) of the mark. **Hard:** its rank is 3 or worse, or there is none (counted apart).
+- **Added negatives (hard looks only):** the finds above the ball's find, best first, at most 3 a look, left out
+  where `mine_finds.refused` says so (the marked ball; B at 0.2 or more within 3 widths or in the 192 px square).
+  For looks with the ball in the top two, the finds above it are only counted.
+- **Caps:** an episode is a run of hard looks of one game no more than 40 frames apart; at most 3 looks an episode,
+  drawn at random (seed 0); at most 100 looks a game. Counts by game and depth band, before and after the caps.
+- **Stop:** under about 100 hard looks in all, send the count and go no further. In a look at 40 (stratified by band,
+  seen and unseen apart: ball at the target, not visible, cannot tell), more than about a quarter without a ball
+  stops the arm and is reported as a label finding.
+- **Training, if the design is accepted:** each added positive and negative replaces an ordinary one drawn at random,
+  so that samples per epoch, positives per epoch and steps equal the baseline's.
