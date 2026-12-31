@@ -25,8 +25,8 @@ from training.data_prep import label_sets as dd
 # the real functions, taken before conftest's autouse mock_file_system patches them
 _REAL_MAKEDIRS, _REAL_EXISTS = os.makedirs, os.path.exists
 
-GAMES = ["heat__2026.05.07_vs_Pittsford_Mustangs_away_18.28"]
-VAL = ["flash__2026.05.09_vs_Cleveland_Force_SC_White_home"]
+GAMES = ["heat__2000.01.01_vs_Sample_away"]
+VAL = ["flash__2000.01.02_vs_Sample_home"]
 
 
 def _applied():
