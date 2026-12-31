@@ -2,6 +2,49 @@
 
 Each experiment has: hypothesis, method, result, conclusion. Failures are as valuable as successes.
 
+## 2026-12-31 — Result: in the view release 1.0.0 films with, the ball is in the picture at 93.4% of the marks, not 96.1%
+
+Rule 9ba00e0e, written before any path in the closer view. Release 1.0.0 (d7dcd666) at its defaults, on the MacBook, counted with 7c775d64. All four are development games.
+
+**Hand marks with the ball in the picture**
+
+| Game | Wider view (counted until now) | Closer view (the film) | Near, closer | Far, closer | Lost / won |
+|---|---:|---:|---:|---:|---:|
+| Sullivan 06.06 | 165 of 176 (93.8%) | 157 of 176 (89.2%) | 69 of 78 | 88 of 98 | 8 / 0 |
+| Lakefront 06.07 | 489 of 504 (97.0%) | 475 of 504 (94.2%) | 97 of 98 | 378 of 406 | 15 / 1 |
+| Fairport 05.30 | 265 of 280 (94.6%) | 263 of 280 (93.9%) | 65 of 70 | 198 of 210 | 2 / 0 |
+| Fairport 05.28 | 90 of 90 (100%) | 86 of 90 (95.6%) | 64 of 67 | 22 of 23 | 4 / 0 |
+| Together | 1009 of 1050 (96.1%) | 981 of 1050 (93.4%) | 295 of 313 (94.2%) | 686 of 737 (93.1%) | 29 / 1 |
+
+Only Fairport 05.28 reaches 95% in the film's view.
+
+**The ball's place** hardly moves: right 884 against 886 of 1050 (84.2 and 84.4%), within 3 widths 749 against 751 (71.3 and 71.5%); both differences are two marks on Lakefront. 28 of the 29 lost marks have
+the same reported place in both views: the narrower picture loses them, not the tracker. The reported place differs at 175, 132, 42 and 109 looks (Sullivan, Lakefront, 05.30, 05.28), because the jump guard's
+"near the old place" is half the narrowest view.
+
+**Times out of the picture**, against other trackers, so they only point at places
+
+| Game | View | 5 s or more, over 8 s, longest | Of these, both references agree | Clock stopped, both agree | 4 s or more |
+|---|---|---|---|---|---|
+| Sullivan | wider | 29, 21, 30.5 s | 3, 2, 30.1 s | 3, 2, 30.1 s | 34 times, 366 s |
+| | closer | 36, 24, 30.9 s | 7, 3, 30.5 s | 7, 3, 30.5 s | 49 times, 474 s |
+| Lakefront | wider | 9, 4, 19.3 s | 3, 0, 8.0 s | 3, 0, 8.0 s | 15 times, 119 s |
+| | closer | 13, 6, 45.3 s | 6, 2, 11.6 s | 5, 2, 11.6 s | 15 times, 172 s |
+| Fairport 05.30 | wider | 9, 2, 20.7 s | 0, 0, 0 s | 0, 0, 0 s | 14 times, 94 s |
+| | closer | 18, 2, 21.1 s | 3, 0, 6.5 s | 3, 0, 6.5 s | 23 times, 154 s |
+| Fairport 05.28 | wider | 11, 7, 12.0 s | 2, 1, 8.8 s | 2, 1, 8.8 s | 17 times, 122 s |
+| | closer | 19, 8, 19.3 s | 5, 2, 11.6 s | 5, 2, 11.6 s | 35 times, 241 s |
+| Together | wider | 58, 34, 30.5 s | 8, 3, 30.1 s | 8, 3, 30.1 s | 80 times, 701 s |
+| | closer | 86, 40, 45.3 s | 21, 7, 30.5 s | 20, 7, 30.5 s | 122 times, 1041 s |
+
+Ten of the closer view's agreed times nobody has read. **Which measure rests on what:** every time out of the picture, with the clock stopped or not, and the seconds in times of 4 s or more rest on the picture. Only the losses of the path (13 looks or
+more apart from the strong path) rest on the reported track: 205 in both views, 1955 and 1951 s.
+
+**The view:** median 45.0, 37.4, 38.5 and 39.2 degrees before, 31.5, 24.4, 25.3 and 26.5 in the film. Wider than 45 degrees: 49.9, 28.4, 26.0 and 30.3% of the halves before; 22.1, 13.9, 7.4 and 16.1% in the film.
+
+**Checks.** The track before the guard is byte for byte the same in both views on all four. 1.0.0 in the wider view gives the stored files exactly on three games; on Fairport 05.28 five of 14,203 looks and 145 camera frames (up to 2.8 px) differ, no mark and
+no count does. Every figure "in the picture" on product paths in the entries of 2026-12-27 and 2026-12-28 is for the wider view and stands corrected here for the plain way; the other ways have not been counted again.
+
 ## 2026-12-31 — Planned: three ways the camera waits for the ball, in the view release 1.0.0 films with
 
 **Why.** The person's rules for a ball out of play: hold the camera where the ball went out until it is back, and widen a little; at a goal line, the goal mouth, wide. Release 1.0.0 (d7dcd666) has
