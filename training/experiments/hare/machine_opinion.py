@@ -15,6 +15,7 @@ import json
 import math
 from pathlib import Path
 
+from training.data_prep.game_sidecars import read_set_answers
 from training.experiments.hare.scoreboard import widths_at
 
 NEAR_PX, FLOOR, WIDTHS = 60.0, 0.2, 3.0
@@ -58,7 +59,8 @@ def counts(answers: dict, places: dict, widths: dict) -> dict:
 
 def answered(set_dir: Path) -> dict:
     path = set_dir / "labels.json"
-    rows = json.loads(path.read_bytes()) if path.is_file() else []
+    # every answer, whoever gave it: a picture that has one is not hinted again
+    rows = read_set_answers(path, sources=None) if path.is_file() else []
     return {int(a["frame_idx"]): a for a in rows}
 
 

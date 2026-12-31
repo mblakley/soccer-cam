@@ -197,7 +197,7 @@ def main(argv=None):
         finds = {t: two.best(tiles_of(t, tiles[t]), two.TOP) for t in frames}
     else:
         if a.every_second:
-            hare = {t: hare[t] for t in two.every_second(looks)}
+            hare = {t: hare[t] for t in two.every_nth(looks, 2)}
         log = a.out.with_suffix(".tiles.jsonl") if a.log_tiles else None
         if log:
             log.unlink(missing_ok=True)

@@ -63,6 +63,7 @@ LABEL_PATHS: dict[str, str] = {
     "training/experiments/hare/label_frames.py": "reader",
     "training/experiments/hare/label_sets.py": "reader",
     "training/experiments/hare/loop_dev.py": "reader",
+    "training/experiments/hare/machine_opinion.py": "reader",
     "training/experiments/hare/mine_finds.py": "trainer",
     "training/experiments/hare/near_feet.py": "reader",
     "training/experiments/hare/panel_test.py": "reader",

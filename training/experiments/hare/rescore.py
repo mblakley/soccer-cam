@@ -227,7 +227,7 @@ def main(argv=None):
     if a.every_second:
         from training.experiments.hare import two_stage_finds  # noqa: PLC0415
 
-        there = set(two_stage_finds.every_second(sorted(finds)))
+        there = set(two_stage_finds.every_nth(sorted(finds), 2))
         left_out = [t for t in finds if t not in there]
         finds = {t: finds[t] for t in finds if t in there}
     parts = json.loads((a.segments / "game.json").read_bytes())["segments"]
