@@ -4,15 +4,32 @@ Each experiment has: hypothesis, method, result, conclusion. Failures are as val
 
 *Shortened on 2026-12-31:* the per-game details of the eight entries of this date were taken out after the results were written. No rule, total or verdict changed.
 
+## 2026-12-31 — Result: rule 2 fails on the fifth game, on one line; the shipped hold stays
+
+Rule: the entry below (bb567d90, pushed before any solve but the release's). Every gate held: the release equals the other machine's byte for byte, the new code gives A, B and C as stored on the four development games, one chosen track in all ways, two routes agree on every mark. Counts of a single game are not told here.
+
+| Rule 2 against the release | |
+|---|---|
+| At most 2 marks newly missed | **fails**, by one |
+| None fewer net | holds, more won than lost |
+| Before the last find / in the gap / after the return | holds in all three |
+| At most 5 points more of the halves wider than 45 degrees | holds |
+| No half held for more than 15% | holds |
+| 3 marks more than B in the gap and after together | holds, exactly 3 |
+
+The same on all marks and without those near an end of a half. Way C fails by the same marks. B keeps its lines, but it is the yardstick and was not judged; choosing it from this table would be choosing after the count.
+**The game's own level:** the release has the ball in the picture less often at these marks than on the development games, and within 3 widths much less often. The marks were picked at hard moments, many from a hint of a reference model that a person accepted or corrected, so neither is a share of playing time, and the games' levels are not comparable. *Check, added after the count:* moving the marks by single frames either way lowers the agreement with the track evenly, so they sit on their frames.
+**Decision:** A stays. No other limit, no combination and no second try; the game is a development game from here on.
+
 ## 2026-12-31 — Planned: rule 2 of the hold at the exit, counted once on a fifth game
 
-The rule, its pass line and its gates are the ones in "Planned, for a game nobody has counted: two changes to the hold at the exit" below, unchanged. Written before any mark of the game was read for a count. The game: 340 hand marks in play of 348; neither model was trained on it. Release 1.0.0 (d7dcd666), one candidate file for every way.
+The rule, its pass line and its gates are the ones in "Planned, for a game nobody has counted: two changes to the hold at the exit" below, unchanged. Written before any mark of the game was read for a count. The game has hand marks in play and a few outside the halves; it is on the hold-out lists. Release 1.0.0 (d7dcd666), one candidate file for every way.
 
 **Spelled out for this count:**
 - *What rule 2 is:* way C with the jump guard on, taken back where the guard left near a line (`camera_policies.py`, policy `exit-away`). The hold at the exit is part of it. Later texts call it "the guard only away from the lines"; that short name leaves the hold out, and such a variant is not run.
 - Solved: A release, B without the guard, C, and rule 2. Only rule 2 is judged; its line needs B, and C is told beside it.
 - *A run of looks the guard changed* is one of the guard's own logged holds, its departure the logged last find before the jump. Two holds that touch are two. What comes back is the chooser's straight fill with its confidence.
-- *Judged on* the 340 marks in play. Beside it: all 348, and both without the marks within 10 s of an end of a half.
+- *Judged on* the marks in play. Beside it: all marks, and both without the marks within 10 s of an end of a half.
 - *The 15% of a half* counts the kept holds at exits, as for C; the guard's remaining holds are told beside it.
 - If B misses fewer than 3 marks in the gap and after windows together, the game cannot decide, and that is not a pass.
 
@@ -26,7 +43,7 @@ Rule: the entry below. Release 1.0.0 (d7dcd666) against the same with a missed l
 | | release | MISS-3 | |
 |---|---|---|---|
 | (a) in the picture | 981 | 976 | fails |
-| (b) per game, newly missed / won | | 3/0, 5/3, 6/7, 1/0 | fails in all four |
+| (b) per game, at most 2 newly missed and none fewer net | | | fails in all four |
 | (c) window before the exit, of 35 | 33 | 32 | fails |
 | (c) gap, of 87 | 60 | 55 | fails |
 | (c) after the return, of 135 | 126 | 118 | fails |
@@ -34,7 +51,7 @@ Rule: the entry below. Release 1.0.0 (d7dcd666) against the same with a missed l
 | (e) the chooser alone | 13.98 s | 13.95 s | holds |
 
 **What it does.** Looks with a chosen find go from 31,180 to 35,722 of 41,562. Of the 4,542 more, 2,929 score under 0.1225. At the marks the chosen finds under 0.1225 go from 0 right and 2 wrong to 2 right and 11 wrong; from there to 0.2, from 13 and 13 to 14 and 20. Without truth: 2,680 new runs of finds away from the release's track, 2,155 s together, most of one look, 151 of 2 s or more, the longest 30.5 s. Fresh starts: 50 and 56.
-**By passage of 60 s:** 10 marks won in 6, 15 lost in 9. By place 11 won and 13 lost; 18 newly more than 10 widths off, 18 no longer. The game the detector never saw: 157 to 154 in the picture; the other three 824 to 822.
+**By passage of 60 s:** 10 marks won in 6, 15 lost in 9. By place 11 won and 13 lost; 18 newly more than 10 widths off, 18 no longer. The game the detector never saw loses marks too, and so do the other three together.
 *Checks:* the same script with the released constant gives 981 and 751, and the stored choice, track and camera path byte for byte; a second way to ask "in the picture" differs at no mark.
 **A second count, made apart, fails it too** (981 to 972 in the picture, 751 to 750 within 3 widths). It was solved from another detector run of the same release. Between the two runs the release differs at 2 of 1,050 marks in the picture (one each way) and at 6 within 3 widths; MISS-3 at 6 and 15. Its loss in the picture is 5 marks in one run and 9 in the other. That is one pair of runs, so a first idea of how far such a count moves by itself, not an interval. A small rest came from older code whose removal of still objects sorted equal cells in no fixed order; 1.0.0 has a stable sort.
 **Decision:** the miss cost stays at 2.1. By the rule nothing near it is tried, and it does not go to the fifth game.
