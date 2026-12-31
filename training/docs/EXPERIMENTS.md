@@ -4,6 +4,25 @@ Each experiment has: hypothesis, method, result, conclusion. Failures are as val
 
 *Shortened on 2026-12-31:* the per-game details of the eight entries of this date were taken out after the results were written. No rule, total or verdict changed.
 
+## 2026-12-31 — Result: MISS-3 fails its screen; the chooser takes weak wrong finds where a straight line was right
+
+Rule: the entry below. Release 1.0.0 (d7dcd666) against the same with a missed look at 2.995732, 1,050 marks in play, four development games.
+
+| | release | MISS-3 | |
+|---|---|---|---|
+| (a) in the picture | 981 | 976 | fails |
+| (b) per game, newly missed / won | | 3/0, 5/3, 6/7, 1/0 | fails in all four |
+| (c) window before the exit, of 35 | 33 | 32 | fails |
+| (c) gap, of 87 | 60 | 55 | fails |
+| (c) after the return, of 135 | 126 | 118 | fails |
+| (d) within 3 widths | 751 | 749 | fails |
+| (e) the chooser alone | 13.98 s | 13.95 s | holds |
+
+**What it does.** Looks with a chosen find go from 31,180 to 35,722 of 41,562. Of the 4,542 more, 2,929 score under 0.1225. At the marks the chosen finds under 0.1225 go from 0 right and 2 wrong to 2 right and 11 wrong; from there to 0.2, from 13 and 13 to 14 and 20. Without truth: 2,680 new runs of finds away from the release's track, 2,155 s together, most of one look, 151 of 2 s or more, the longest 30.5 s. Fresh starts: 50 and 56.
+**By passage of 60 s:** 10 marks won in 6, 15 lost in 9. By place 11 won and 13 lost; 18 newly more than 10 widths off, 18 no longer. The game the detector never saw: 157 to 154 in the picture; the other three 824 to 822.
+*Checks:* the same script with the released constant gives 981 and 751, and the stored choice, track and camera path byte for byte; a second way to ask "in the picture" differs at no mark.
+**Decision:** the miss cost stays at 2.1. By the rule nothing near it is tried, and it does not go to the fifth game.
+
 ## 2026-12-31 — Planned: MISS-3, a missed look costs as much as the weakest find kept
 
 **The change.** In `experiment_framer.track_ball` a missed look costs -ln(0.05) = 2.995732 instead of 2.1: any find the detector kept is then worth at least a miss. Everything else as released (1.0.0, d7dcd666): costs, filters, jump guard, camera, closer view. Each game is solved again in full from its stored finds.
