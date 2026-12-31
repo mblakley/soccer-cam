@@ -82,6 +82,10 @@ more apart from the strong path) rest on the reported track: 205 in both views, 
 **Checks.** The track before the guard is byte for byte the same in both views on all four. 1.0.0 in the wider view gives the stored files exactly on three games; on Fairport 05.28 five of 14,203 looks and 145 camera frames (by up to 2.8 in x, y or width) differ, no mark and
 no count does. Every figure "in the picture" on product paths in the entries of 2026-12-27 and 2026-12-28 is for the wider view and stands corrected here for the plain way; the other ways have not been counted again.
 
+**What is compared with what** (added the same day). Every mark is judged at its own frame: the camera has a value there, and the reported place between two looks is the straight fill, never the nearest look. A second route for the picture gives 981 of 1050 too, with no mark different.
+Of the 1050 marks 579 fall on a look (near 262, far 317), 471 lie 1 to 7 frames after one. Closer view, on a look: in the picture 254 of 262 near and 293 of 317 far, right 242 and 257, within 3 widths 240 and 236. Between looks: in the picture 41 of 51 and 393 of 420, right 40 and 347,
+within 3 widths 33 and 242. The times out of the picture and the path losses are a single count, not cross-checked.
+
 ## 2026-12-31 — Planned: three ways the camera waits for the ball, in the view release 1.0.0 films with
 
 **Why.** The person's rules for a ball out of play: hold the camera where the ball went out until it is back, and widen a little; at a goal line, the goal mouth, wide. Release 1.0.0 (d7dcd666) has
@@ -118,6 +122,7 @@ Counting scripts (kept with the runs, sha256): `policy_count.py` f70fc148, `exit
 C holds at exits only, so each of its holds has that exit's kind. A shipped hold is a run of looks whose reported place is more than 1 px from the chooser's own; it starts at an exit if its first look lies after the last find and not after the return,
 and otherwise at none, because the jump guard also acts far from the lines. B has none. The marks won and lost, C against A and B, and B against A, are told by the kind of exit whose window (2 s before the last find to 5 s after the return) they lie in.
 Exits that are unlikely by a hand mark stand apart: the same marks would judge them. It decides nothing; the pass line stays. `holds_real.py` dc9df2d1.
+**Before B and C are read,** A must give 981 of 1050 by a second route (`RenderedView.contains` on the whole picture's border), and afterwards all three ways must agree mark by mark between that route and both counting scripts; otherwise there is no result.
 
 ## 2026-12-31 — Planned: where the ball is found again after it leaves near a line, against the places the laws of the game restart at
 
