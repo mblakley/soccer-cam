@@ -2,6 +2,42 @@
 
 Each experiment has: hypothesis, method, result, conclusion. Failures are as valuable as successes.
 
+## 2026-12-31 — Planned: where the ball is found again after it leaves near a line, against the places the laws of the game restart at
+
+**Why.** A throw-in is taken where the ball went out; after a goal line it is a corner kick, a goal kick or, after a goal, the centre spot. If the ball is found
+again at those places, the camera can wait there. A diagnosis on stored tracks: it chooses nothing and changes no camera. Written before any distance is counted.
+
+**Material.** The four development games, 1.0.0's chosen track before the jump guard, the stored players, the outlines, the hand marks. Exits as in `exit_hold.exits`: the last
+find lies within 150 px of the outline and none follows for 2 s; found again = the first of three finds in a row. Only exits that begin inside a half. Those not found again
+within 60 s, or not before the half ends, stand apart.
+
+**Metres.** Not from the product's field map: it puts the outline's own far corners 10 to 15 m from where they belong, and flat-map metres are retired (DECISIONS 2026-12-10 (g)).
+Used instead: `camera_model.fit_pose` with the ideal panorama on the outline's points (each only has to lie on its line), a 60 m width, the camera height prior, the length free. The scale is
+not certified. 5 px down the picture are worth 1 to 2 m at the near corners, 0.6 to 0.7 m at the centre, and 3 to 4 m at the far corners, so 5 m says little at the far
+line. The corners are the outline's own, put on the ground. Everything is counted again with a 95 m length; a share that moves by more than 10 points is named.
+
+**1. The line.** The one of the four lines the last find is furthest beyond, or nearest to if it is inside. Told: how many last finds lie outside.
+An exit counts as *unlikely* (the tracker's own error) if within 4 s of the last find one of these holds, each told apart:
+(a) the ball is found again more than 10 m inside every line and more than 20 m from every restart place of that line; (b) a hand mark has the ball more than 5 m inside every line;
+(c) both references agree (60 px) at three looks in a row more than 5 m inside every line. No exit can be found again inside 2 s, by its definition. That 4 s is too short for a restart is an assumption.
+
+**2. The places.** Distance from the place found again to: the exit point; the nearer corner; the goal area at that goal line (18.3 by 5.5 m, 0 inside it); the centre spot. Shares within
+5, 10 and 20 m of each, per line, with and without the unlikely exits, and for gaps under and from 5 s. *Explained*: within 10 m (and, told beside it, 20 m) of a place the laws allow
+for that line: the exit point for a touchline; the corner, the goal area or the centre spot for a goal line. Time until found again: median and quartiles.
+Two comparisons, because a tracker that lost the ball for a moment also finds it near where it was: the same distance after gaps of 2 s or more that begin away from the outline, and the share of
+all finds in that game's halves that lie as near to the same places (what chance gives).
+
+**3. The players.** Stored boxes only, the middle of the lower edge as the feet. *Standing*: four looks in a row (1.2 s) within 0.7 m, or 6 px down the picture where that is more, in the 3 s before
+the ball is found again, from 1 m inside the exit line to 5 m outside it. Taken: the one nearest the exit point, chosen without knowing where the ball is found again; and the same
+among those not standing there in the 2 s before the exit (*new*). Told: how often there is one, its distance to the place found again beside the exit point's, and how often it is the nearer. The same at three moments
+drawn per exit (seed 1231, ball found, 10 s or more from any exit), to see how often somebody stands there anyway. Boxes do not tell a player from a parent or a coach, nor show the ball in the hands, a flag or an arm.
+
+**4. The view.** With the widest view of the closer framing (54 degrees across, 9/16 of it down, inner 90%): the share of exits whose ball is found again inside the picture when a touchline
+exit is held at the exit point and a goal-line exit is framed on the middle of the nearer corner and the goal area together. Beside it: held at the exit point always, and turned from the exit point
+towards the goal as far as the exit point stays in the inner 80%. Per game and corner: whether corner and goal area fit into one view, and how many degrees they need.
+
+**Bias, to be repeated with the result.** Found again means found by this tracker. It leans towards restarts the tracker handles, and says nothing of those it misses. There is no pass line.
+
 ## 2026-12-31 — Planned: the picture counts again in the view release 1.0.0 films with
 
 **Why.** The replay script of the counts of 2026-12-27 and 2026-12-28 asked for the wider view (45 m of field, 36 to 66 degrees). Release 1.0.0 (d7dcd666)
