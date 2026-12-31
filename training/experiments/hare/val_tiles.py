@@ -26,9 +26,9 @@ from video_grouper.inference.world_geometry import build_field_geometry
 # the four games whose unused labels validate (407 far, 224 near or middle)
 GAMES = (
     "flash__2026.03.21_vs_Cuyahoga_Valley_SA_home",
-    "flash__2026.05.30_vs_Western_NY_Flash_home",
-    "flash__2026.06.07_vs_BU15_home",
-    "flash__2026.06.10_vs_Lakefront_SC_home",
+    "heat__2026.05.30_vs_Western_NY_Flash_away",
+    "heat__2026.06.07_vs_BU15_-_Flaitz_away",
+    "heat__2026.06.10_vs_Lakefront_SC_away",
 )
 CLEVELAND = "flash__2026.05.09_vs_Cleveland_Force_SC_White_home"
 EXPECTED = {"far": 407, "near": 224}
