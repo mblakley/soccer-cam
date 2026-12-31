@@ -2,6 +2,43 @@
 
 Each experiment has: hypothesis, method, result, conclusion. Failures are as valuable as successes.
 
+## 2026-12-31 — Result: most exits near a line are short gaps in the finds, and waiting at the corner and goal area shows no more balls than waiting at the exit
+
+Rule cb388ced, written before any distance was counted. Release 1.0.0's chosen track before the jump guard, four development games, MacBook. What was added after the table was read is marked *added*.
+
+**The exits.** 539; 537 are found again within 60 s, 2 run into the end of a half. Until found: median 3.3 s, quartiles 2.0 and 6.1 s. *Added:* 206 of 537 (38%) are found again after 2.0 s, the shortest gap that counts.
+Unlikely by the rule: 149 of 539 (28%): 17 by the place found again, 18 by a hand mark, 135 by both references agreeing (some by more than one).
+
+| Line | Exits | Last find outside it | Unlikely | Until found, median |
+|---|---:|---:|---:|---:|
+| Near touchline | 90 | 26 | 13 | 3.7 s |
+| Far touchline | 251 | 96 | 90 | 3.2 s |
+| Left goal line | 71 | 25 | 25 | 3.2 s |
+| Right goal line | 127 | 71 | 21 | 3.7 s |
+
+**Where the ball is found again**, all found, within 5 / 10 / 20 m; in brackets the share of all finds in the halves that lie as near (chance)
+
+| Line (found) | Exit point | Nearer corner | Goal area | Centre spot | A place the laws allow |
+|---|---|---|---|---|---|
+| Near (89) | 29 / 42 / 56% (1 / 4 / 12) | 2 / 4 / 19% (0 / 1 / 3) | 2 / 6 / 18% (2 / 6 / 14) | 3 / 3 / 7% (2 / 5 / 19) | 29 / 42 / 56% |
+| Far (251) | 8 / 22 / 39% (1 / 4 / 12) | 0 / 2 / 6% (0 / 1 / 3) | 3 / 7 / 19% (3 / 6 / 15) | 2 / 5 / 20% (2 / 6 / 20) | 8 / 22 / 39% |
+| Left (70) | 10 / 19 / 33% (1 / 3 / 8) | 3 / 7 / 14% (0 / 1 / 3) | 10 / 23 / 50% (2 / 6 / 14) | 3 / 4 / 13% (2 / 6 / 21) | 16 / 34 / 69% (5 / 13 / 37) |
+| Right (127) | 9 / 14 / 33% (1 / 3 / 8) | 3 / 6 / 16% (0 / 1 / 3) | 18 / 29 / 53% (4 / 8 / 19) | 0 / 4 / 12% (2 / 6 / 21) | 21 / 39 / 68% (6 / 15 / 41) |
+
+*Explained by none:* 370 of 537 (69%) at 10 m, 254 of 537 (47%) at 20 m; without the unlikely 262 of 388 (68%) and 180 of 388 (46%). No share moves by more than 10 points with a 95 m length; 41 of 539 exits then belong to another line.
+After gaps of 2 s or more that begin away from the outline, the ball is within 5 / 10 / 20 m of its last place 15 / 21 / 33% of the time (66 gaps, to the next find). *Added,* to three finds in a row as for the exits: 13 / 16 / 31% under 5 s (45), 8 / 8 / 28% from 5 s (40).
+
+**The view at 54 degrees.** The ball found again is in it at 344 of 537 (64%) with the two-place rule and at 343 of 537 held at the exit point always. On the goal lines alone 125 against 124 of 197: 11 only with the rule, 10 only at the exit point.
+Turned from the exit point towards the goal: 343. From 5 s and without the unlikely: 93, 91 and 91 of 147. Corner and goal area fit into one view at all 16 corners (16 to 43 of the 48.6 degrees). *Added:* any find of the game lies in the view held at the exit point 28% of the time.
+
+**The players.** On the near side somebody stands at the line before all 76 likely exits are found again, and at all the moments drawn for comparison. The one standing is nearer to the place found again than the exit point is in 42, 43, 43 and 53% (near, far, left, right).
+Boxes do not tell a player from a parent or a coach, nor show the ball in the hands, a flag or an arm.
+
+***Added:* the 15 stops that were read.** An exit begins within 3 s of the ball going out at 5 of 15 (S8, F1, D5, G2, G3).
+
+**Reading.** The exit point is a real cue on the near touchline and a weaker one on the far; on the goal lines it is the goal area more than the corner. But the view held at the exit point already covers what the two places add. **Bias:** found again means found by this tracker; it leans
+towards restarts the tracker handles and says nothing of those it misses. The metres are not certified, and 5 m says little at the far line. All four are development games.
+
 ## 2026-12-31 — Result: in the view release 1.0.0 films with, the ball is in the picture at 93.4% of the marks, not 96.1%
 
 Rule 9ba00e0e, written before any path in the closer view. Release 1.0.0 (d7dcd666) at its defaults, on the MacBook, counted with 7c775d64. All four are development games.
