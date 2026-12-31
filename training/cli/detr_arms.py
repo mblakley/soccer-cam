@@ -41,6 +41,7 @@ import numpy as np
 
 # the ball gate's three games (EXP-BALL-75/-79): never in any training or validation
 # split; one list, defined beside the other held-out game
+from training.data_prep.holdout_games import require_not_listed
 from training.data_prep.label_sets import (
     GATE_GAMES,
     HELD_OUT_GAMES,
@@ -593,6 +594,7 @@ def verify_tile_manifest(
             raise SystemExit(
                 f"{tiles}/{split}: held-out game(s) {sorted(bad)} in the tiles"
             )
+        require_not_listed(ids, f"{tiles}/{split}")
         if not any(True for _ in d["annotations"]):
             raise SystemExit(f"{tiles}/{split}: no ball annotations")
         data[split] = d
@@ -718,6 +720,7 @@ def cmd_tiles(a) -> None:
     from training.world_model.geometry import build_field_geometry  # noqa: PLC0415
 
     _check_gate_holdout(a.games, a.val, a.holdout)
+    require_not_listed([*a.games, *a.val], "--games/--val")
     if len(set(a.games)) != len(a.games) or len(set(a.val)) != len(a.val):
         raise SystemExit("--games / --val list a game twice")
     keep = set(a.games) | set(a.val)

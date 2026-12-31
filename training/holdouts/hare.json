@@ -1,0 +1,27 @@
+{
+  "note": "Never train the hare on these. Test games: Pittsford 05.07, Fairport 06.06, Sullivan 06.06, West Seneca 05.31, Fairport 2025.07.22 (the last two from v8; v7 trained on them). Gate games and Cleveland: evaluation only. Irondequoit 06.15: frame offsets unresolved. West Seneca and Kenmore 07.11: untouched, kept for the final test. From 2026-12-30 the locked test set is Lakefront 07.08, West Seneca 05.31 and Fairport 06.06; Pittsford 05.07 left it (the shipped Detector B trained on it) and stays held out here. Sets: held out on games the hare trains on.",
+  "sets": [
+    "framer-gufc-dense-blind-clock-20261208",
+    "framer-lakefront-20250702-blind-clock-20261208",
+    "upper90__spans_heldout"
+  ],
+  "games": [
+    "heat__2026.05.07_vs_Pittsford_Mustangs_away_18.28",
+    "heat__2026.06.06_vs_Fairport_away",
+    "heat__2026.06.06_vs_Lakefront_SC_Sullivan_away",
+    "heat__2026.05.31_vs_West_Seneca_Sc_away_14.40",
+    "heat__2025.07.22_vs_Fairport_away",
+    "heat__2026.05.31_vs_Spencerport_gold_2_away",
+    "heat__2026.07.06_vs_Chili_Vortex_away",
+    "heat__2026.07.12_vs_Niagara_Falls_Soccer_Club_away",
+    "flash__2026.05.09_vs_Cleveland_Force_SC_White_home",
+    "heat__2026.06.15_vs_Irondequoit_away",
+    "heat__2026.07.11_vs_West_Seneca_away",
+    "heat__2026.07.08_vs_Lakefront_SC_Sullivan_away",
+    "heat__2024.06.07_Heat_Tournament",
+    "guest__2024.06.22_06.23.2024_-_GUFC_Tournament"
+  ],
+  "unregistered": [
+    "heat__2026.07.11_vs_Kenmore_Soccer_Club_away"
+  ]
+}
