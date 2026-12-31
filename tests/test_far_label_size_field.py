@@ -51,9 +51,9 @@ def test_visibility_is_optional_and_only_known_values_are_stored(tmp_path, monke
     c = TestClient(srv.app)
     base = {"action": "ball", "x": 1.0, "y": 2.0}
     for frame, extra in enumerate(
-        ({"visibility": "streaked"}, {}, {"visibility": "guessed"}), 1
+        ({"visibility": "barely"}, {}, {"visibility": "streaked"}), 1
     ):
         c.post("/api/far-label/s/result", json={**base, "frame_idx": frame, **extra})
     rows = {r["frame_idx"]: r for r in json.loads((d / "labels.json").read_text())}
-    assert rows[1]["visibility"] == "streaked"
+    assert rows[1]["visibility"] == "barely"
     assert "visibility" not in rows[2] and "visibility" not in rows[3]
