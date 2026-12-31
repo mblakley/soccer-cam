@@ -4,6 +4,22 @@ Each experiment has: hypothesis, method, result, conclusion. Failures are as val
 
 *Shortened on 2026-12-31:* the per-game details of the eight entries of this date were taken out after the results were written. No rule, total or verdict changed.
 
+## 2026-12-31 — Planned: how close the chooser's second-best route was, and whether one crop could hold both
+
+**Why.** At a few marks the ball was found at the look and the chooser went elsewhere. Asked: how close was the ball's find to being chosen, and could the camera cover the chooser's two best explanations?
+A diagnosis on stored finds of the four development games, with release 1.0.0 (d7dcd666) in the closer view. It chooses nothing and changes no camera. Written before any mark was read with it.
+
+**1. The cost of every find.** `second_path.py`: the cheapest whole-game path forced through each find, minus the product's own path, in units of one missed look (2.1). The emissions are taken out of the product's running `track_ball`; the cost of a step is written again.
+*Checks:* the table of the product's own search must come back find for find, and the smallest cost at every look must be the product's path cost (done before this rule: it is, at every look of all four games); the product run again with one find made certain must cost what the table says.
+*Another object:* more than 3 ball widths from the chosen place; one find for each object. "No find at this look" is told apart. At on-look marks where the chosen place is more than 3 ball widths from the ball and a find of the ball is there: is that find the best other object, the second, or lower, and what does it cost more?
+
+**2. The route.** The forced path as a whole: where it leaves the chosen path, where it is back, with its own finds and the straight lines between them.
+
+**3. One crop for both.** At every mark in play: does a crop as wide as the release's at that frame, inside the recording, hold the chosen place and the other route's place? Then with the widest lens. Geometry only: no speed and no smoothing, so a chance and not a result.
+*Check:* wherever the release's own picture holds both, the search must too (at most 1% missed).
+
+**4. Fixed now for a later proposal.** A margin between two routes is set by a share of looks, 5% of the looks of the halves, never on marks. The pass line allows 5 points more of a half wider than 45 degrees; a policy that acts at 5% of the looks cannot widen more than that.
+
 ## 2026-12-31 — Planned, for a game nobody has counted: two changes to the hold at the exit
 
 **Where they come from.** Both ideas came from reading the lost marks of way C on 2026-12-31, after its counts were known. **The four development games may not judge either of them.** Written now so that the rule is older than the game that
