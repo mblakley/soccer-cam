@@ -4,6 +4,18 @@ Each experiment has: hypothesis, method, result, conclusion. Failures are as val
 
 *Shortened on 2026-12-31:* the per-game details of the eight entries of this date were taken out after the results were written. No rule, total or verdict changed.
 
+## 2026-12-31 — Planned: the release on random moments of play, counted once
+
+Every mark set used so far was picked at hard or disputed moments, so no figure from them is a share of playing time. A click set that is about to be answered holds 110 moments drawn at random over all the time inside the halves of the four development games. This rule fixes a second use of those answers, written while there were none. The full rule is kept privately, sha256 `a15f8774bf25fbf7fb8ce90c88037541a6292d12283878ffb5765a629486a61d`.
+
+- *Population:* the random moments answered with play on and the ball placed (a click, or a best guess for a hidden ball), each judged at its own frame. Stopped play, "cannot tell" and guesses without a place are left out and numbered.
+- *Figures for the release only:* in the picture; within 3 ball widths; no place; more than 10 widths off; for all, far and near, with 95% Wilson intervals and the number of 60 s passages. In the picture also with the moments without a place all counted as out and all as in.
+- *Beside it, labelled as picked moments:* the same at the tracked-exit moments answered with a click.
+- *No comparison, no pass line.* Nothing is chosen from it.
+- *Expected:* play on at about 70% of the 110, a guess. Under about 50 placed balls the interval is wide.
+- *Limit:* a random sample of time, not of games; the release's settings were screened on these games.
+- *No figure* unless all 110 have an answer, the stored runs are the pinned ones, and two routes to "in the picture" agree at every moment.
+
 ## 2026-12-31 — Result: rule 2 fails on the fifth game, on one line; the shipped hold stays
 
 Rule: the entry below (bb567d90, pushed before any solve but the release's). Every gate held: the release equals the other machine's byte for byte, the new code gives A, B and C as stored on the four development games, one chosen track in all ways, two routes agree on every mark. Counts of a single game are not told here.
