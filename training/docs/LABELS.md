@@ -140,7 +140,7 @@ Answers saved before these fields existed have neither, and could be drawn from 
 
 **An `out_of_play` answer may name a place** (`x`, `y` in the set's `labels.json`): where the dead ball is, if the
 person clicked it. It is optional, `merge_label_sets` does not carry it into `ball_labels.jsonl`, and the frame still
-counts as no ball in play.
+counts as no ball in play. `cli/build_human_crops` does not centre its negative crop on it.
 
 ## Holding labels out
 

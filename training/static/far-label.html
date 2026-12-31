@@ -526,7 +526,8 @@ function markOut(){
   if (pending==="out"){ setPending("ball"); advanceReview(); return; }
   setPending("out");
   document.getElementById("kindLbl").textContent="out of play saved: click the ball, or O again";
-  post("out_of_play",null,null,undefined,true);
+  const old=labels[frame().frame_idx];
+  if (!old || old.action!=="out_of_play") post("out_of_play",null,null,undefined,true);  // never drop a saved place
 }
 // A decoy-ball mark: appends to the frame's distractors ("none" = game ball still
 // unjudged), never auto-advances — mark them all, then judge the game ball.

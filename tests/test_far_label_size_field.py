@@ -3,6 +3,7 @@ import json
 from fastapi.testclient import TestClient
 
 import training.annotation_server as srv
+from training.cli.build_human_crops import negative_centre
 
 
 def test_human_ball_size_is_stored_and_plain_clicks_are_marked_none(
@@ -84,3 +85,11 @@ def test_a_drawn_size_keeps_how_it_was_drawn_and_a_dead_ball_keeps_its_place(
     assert rows[1]["drag_px"] == 14.25 and rows[1]["zoom"] == 3.0
     assert rows[2]["action"] == "out_of_play" and (rows[2]["x"], rows[2]["y"]) == (5, 6)
     assert "zoom" not in rows[3] and "drag_px" not in rows[3]
+
+
+def test_a_clicked_dead_ball_does_not_move_the_negative_crop():
+    hint = (10, 20)
+    dead = {"action": "out_of_play", "x": 5.0, "y": 6.0}
+    assert negative_centre(dead, hint) == (10, 20)
+    assert negative_centre(dead, (None, None)) is None
+    assert negative_centre({**dead, "action": "obscured"}, hint) == (5, 6)
