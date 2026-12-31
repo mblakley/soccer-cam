@@ -2,6 +2,55 @@
 
 Each experiment has: hypothesis, method, result, conclusion. Failures are as valuable as successes.
 
+## 2026-12-31 — Result: neither way of waiting passes against the shipped hold; without the jump guard, and with a hold at the exit, more marks are in the picture but the rule's limits are broken
+
+One definition was changed after the counts: a shipped hold is now a run of looks whose reported place differs from **B's** reported place, not from the chooser's own. The first definition gave B, which has no guard, 191 holds: the
+framer's flight arcs change the reported place too, in all three ways. It touches only the count of shipped holds, which decides nothing. Rules 25202c9c, 1685940d and cb81d03d otherwise as written; runs with 25202c9c on 1.0.0 (d7dcd666), closer view, MacBook, counts 7c775d64.
+
+**Checks passed first.** B in the wider view gives the four known counts (273 of 280, 491 of 504, 90 of 90, 166 of 176). A gives 981 of 1050 by the second route. The two counting scripts and the second route agree on every mark for all three ways. The chooser's track is byte for byte the same in all three.
+
+**Hand marks with the ball in the picture,** each at its own frame
+
+| | A shipped | B no guard | C exit |
+|---|---:|---:|---:|
+| Sullivan 06.06 (176) | 157 | 158 | 162 |
+| Lakefront 06.07 (504) | 475 | 475 | 473 |
+| Fairport 05.30 (280) | 263 | 269 | 272 |
+| Fairport 05.28 (90) | 86 | 86 | 87 |
+| **Together (1050)** | **981 (93.4%)** | **988 (94.1%)** | **994 (94.7%)** |
+| Near (313) / far (737) | 295 / 686 | 297 / 691 | 298 / 696 |
+| 2 s before the last find (35) | 33 | 33 | 33 |
+| In the gap (87) | 60 | 57 | 63 |
+| 5 s from the return on (135) | 126 | 127 | 128 |
+| Won / lost against A, marks | – | 11 / 4 | 20 / 7 |
+| Wider than 45 degrees, per game in the order above | 22.1, 13.9, 7.4, 16.1% | 20.8, 14.0, 6.9, 16.0% | 22.5, 16.8, 11.8, 19.1% |
+| Held, largest share of a half | – | – | 12.6% |
+
+**By the rule:** B fails: 3 marks fewer in the gap. C fails: on Lakefront 5 marks newly missed (2 allowed) and 2 fewer net. C has 6 marks more than B in the gap and after together (3 needed), but must pass first. **A stays.**
+C's 7 lost marks lie at 3 moments (Lakefront 39848 to 39864 and 69368 to 69376, Fairport 05.30 10640 to 10700), its 20 won at 15. The last two moments are lost by B too: there the guard was right. The first is C's own: a goal-line hold at 54 degrees that has the ball outside.
+
+**Holds at exits that cannot be real**
+
+| | Holds | At an exit that can be real | Cannot (place or references) | Cannot, by a hand mark | Not at an exit |
+|---|---:|---:|---:|---:|---:|
+| A, the guard | 102 | 40 | 9 | 2 | 51 |
+| C, kept | 315 | 237 | 67 | 10 | 1 runs into the end of a half |
+
+The 102 are the guard's own recorded events, game by game (42, 19, 24, 17). Of C's 20 won marks 9 lie at exits that can be real, 2 at exits a hand mark rules out, 9 at none; of the 7 lost 5 at exits that can be real and 2 at one that cannot.
+Against B, which differs from C only by the holds, C wins 9 and loses 3, all at exits that can be real. So C gains nothing from its 77 holds at exits that cannot be real, and loses nothing there.
+
+**Times out of the picture** (5 s or more, over 8 s, longest; at looks, against other trackers; a single count, not cross-checked; decides nothing)
+
+| | All | Both references agree | 4 s or more |
+|---|---|---|---:|
+| A | 86, 40, 45.3 s | 21, 7, 30.5 s | 1041 s |
+| B | 86, 41, 45.3 s | 20, 6, 11.8 s | 1011 s |
+| C | 83, 40, 45.3 s | 17, 6, 20.1 s | 956 s |
+
+**The 11 read stops,** ball in the picture at the restart: A at 7 (L1 only within 2 s, L3, G7, S12, S17, S20, S20b), B and C at the same 7, L1 at once, and at D13. None has F1, D5 or S18.
+
+All four are development games, and 87 marks in the gaps are few. No second setting was tried.
+
 ## 2026-12-31 — Result: most exits near a line are short gaps in the finds, and waiting at the corner and goal area shows no more balls than waiting at the exit
 
 Rule cb388ced, written before any distance was counted. Release 1.0.0's chosen track before the jump guard, four development games, MacBook. What was added after the table was read is marked *added*.
