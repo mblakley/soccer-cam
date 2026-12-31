@@ -4,6 +4,27 @@ Each experiment has: hypothesis, method, result, conclusion. Failures are as val
 
 *Shortened on 2026-12-31:* the per-game details of the eight entries of this date were taken out after the results were written. No rule, total or verdict changed.
 
+## 2026-12-31 — Result: the ball is often the chooser's next choice at small cost, but one crop for both routes shows hardly more balls than a crop on the chosen place
+
+Rule in the entry below, committed as 62cf6977 before the count. **Added after the count:** a crop on the chosen place alone as a control, every lens between the release's and the widest, and crops with the small blank corners the release itself allows.
+Four development games, release 1.0.0 (d7dcd666), closer view, counts 7c775d64. Every check of the rule passed; one was weak and was repeated with finds that could change the path. In the picture and within 3 ball widths agree with the earlier stored counts at all 1,050 marks.
+
+**The chooser,** at the 579 marks on a look. The chosen place is over 3 ball widths from the ball, or missing, at 98. At 57 of them no find of the ball was there, at 1 it had been taken out as a still object. At the other 40 the ball's find is the best other object 21 times, the second 6, lower 11, and within 3 widths of the chosen place 2.
+Its path costs a median 0.34 of one missed look more (quartiles 0.11 and 0.80; 33 of 40 at most 1). That is not a sign of a wrong choice: over all looks in the halves the best other object costs a median 0.87 more, and less than 0.26 at one look in five.
+80% of these routes have a single find of their own, and 40% last one look.
+
+**One crop for both,** geometry only, at the 834 of 1,050 marks with both places
+
+| Crop, at the release's lens | Holds what it should | Won against the release | Lost |
+|---|---:|---:|---:|
+| Both places, inside the recording | 697 (84%) | 24 | 12 |
+| Chosen place alone, inside the recording | 825 | 19 | 10 |
+| Both places, blank corners as the release has | 715 (86%) | 33 | 12 |
+| Chosen place alone, blank corners as the release has | 834 | 30 | 9 |
+
+A camera free to be anywhere wins most of these on the chosen place alone. The second place adds 7 marks in the strict form and 5 in the loose one that the chosen place does not win; a wider lens adds none.
+**So** covering two routes is not worth a camera test on these marks. What is lost while the chosen place is right is lost by the camera's own movement and holds.
+
 ## 2026-12-31 — Planned: how close the chooser's second-best route was, and whether one crop could hold both
 
 **Why.** At a few marks the ball was found at the look and the chooser went elsewhere. Asked: how close was the ball's find to being chosen, and could the camera cover the chooser's two best explanations?
