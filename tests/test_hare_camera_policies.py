@@ -1,4 +1,4 @@
-"""The three ways the camera waits for the ball (training/experiments/hare/camera_policies.py)"""
+"""The ways the camera waits for the ball (training/experiments/hare/camera_policies.py)"""
 
 from types import SimpleNamespace
 
@@ -94,3 +94,49 @@ def test_the_view_is_widened_only_while_a_kept_goal_line_hold_lasts():
     assert np.flatnonzero(lens == 54.0).tolist() == list(range(8, 25))
     for other in ({"kept": False}, {"side": "touchline"}):
         assert (cp.widened(np.full(60, 30.0), 100, [goal | other], frames) == 30.0).all()  # fmt: skip
+
+
+def guarded():
+    """Twelve looks: a hold that leaves from x = 100, one from x = 900 with a loss of the ball after it, and what the guard says of them."""
+    frames = np.arange(0, 96, 8)
+    xy = np.column_stack((np.full(12, 500.0), np.zeros(12)))
+    xy[1], xy[6] = (100.0, 0.0), (900.0, 0.0)
+    held, sure = xy.copy(), np.ones(12)
+    held[2:5], held[7:9], held[9:11] = (100.0, 5.0), (900.0, 5.0), np.nan
+    after = sure.copy()
+    after[2:5], after[7:9], after[9:11] = 0.35, 0.35, 0.0
+    events = {"held_transfers": [{"departure_frame": 8, "guarded_until_exclusive": 40}],
+              "chained_transfers": [{"start": 48, "held_until": 64, "crowd_fallback_through": 80}, {"start": 0}]}  # fmt: skip
+    return frames, (xy, sure), (held, after), events
+
+
+@pytest.mark.parametrize(
+    ("near", "back"),
+    [
+        (lambda p: False, []),
+        (lambda p: True, [2, 3, 4, 7, 8, 9, 10]),
+        (lambda p: p[0] < 200, [2, 3, 4]),
+        (lambda p: p[0] > 800, [7, 8, 9, 10]),
+    ],
+)
+def test_the_guard_is_taken_back_only_where_it_left_near_a_line(near, back):
+    frames, (xy, sure), (held, after), events = guarded()
+    a, s, log = cp.away_only(frames, (xy, sure), (held, after), events, near)
+    want, want_s = held.copy(), after.copy()
+    want[back], want_s[back] = xy[back], sure[back]
+    np.testing.assert_array_equal(a, want)
+    np.testing.assert_array_equal(s, want_s)
+    assert [(q["kind"], q["from_frame"], q["looks"]) for q in log] == [("jump", 8, 3), ("chain", 48, 4)]  # fmt: skip
+    assert sum(q["looks"] for q in log if q["taken_back"]) == len(back)
+    assert (
+        held[2, 0] == 100 and after[2] == 0.35
+    )  # the guard's own track is not touched
+
+
+def test_a_look_the_guard_changed_without_saying_so_is_refused():
+    frames, before, (held, after), events = guarded()
+    held[11] = 1.0, 1.0
+    with pytest.raises(SystemExit, match="exactly one"):
+        cp.away_only(frames, before, (held, after), events, lambda p: True)
+    with pytest.raises(SystemExit, match="no find"):
+        cp.away_only(frames, (before[0], np.zeros(12)), (held, after), events, lambda p: True)  # fmt: skip

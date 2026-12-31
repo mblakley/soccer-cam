@@ -4,6 +4,21 @@ Each experiment has: hypothesis, method, result, conclusion. Failures are as val
 
 *Shortened on 2026-12-31:* the per-game details of the eight entries of this date were taken out after the results were written. No rule, total or verdict changed.
 
+## 2026-12-31 — Planned: rule 2 of the hold at the exit, counted once on a fifth game
+
+The rule, its pass line and its gates are the ones in "Planned, for a game nobody has counted: two changes to the hold at the exit" below, unchanged. Written before any mark of the game was read for a count. The game: 340 hand marks in play of 348; neither model was trained on it. Release 1.0.0 (d7dcd666), one candidate file for every way.
+
+**Spelled out for this count:**
+- *What rule 2 is:* way C with the jump guard on, taken back where the guard left near a line (`camera_policies.py`, policy `exit-away`). The hold at the exit is part of it. Later texts call it "the guard only away from the lines"; that short name leaves the hold out, and such a variant is not run.
+- Solved: A release, B without the guard, C, and rule 2. Only rule 2 is judged; its line needs B, and C is told beside it.
+- *A run of looks the guard changed* is one of the guard's own logged holds, its departure the logged last find before the jump. Two holds that touch are two. What comes back is the chooser's straight fill with its confidence.
+- *Judged on* the 340 marks in play. Beside it: all 348, and both without the marks within 10 s of an end of a half.
+- *The 15% of a half* counts the kept holds at exits, as for C; the guard's remaining holds are told beside it.
+- If B misses fewer than 3 marks in the gap and after windows together, the game cannot decide, and that is not a pass.
+
+**Gates, in order:** (0) the release solved here equals the one solved on another machine from the same file, at every look, every camera frame and every mark's frame; (1) the new code gives A, B and C on the four development games as stored, byte for byte; (2) one chosen track in all four ways; (3) two routes to "in the picture" agree on every mark; (4) the holds are the guard's own events and the product's own exits.
+One count, no second limit, no combination. Afterwards it is a development game.
+
 ## 2026-12-31 — Result: MISS-3 fails its screen; the chooser takes weak wrong finds where a straight line was right
 
 Rule: the entry below. Release 1.0.0 (d7dcd666) against the same with a missed look at 2.995732, 1,050 marks in play, four development games.

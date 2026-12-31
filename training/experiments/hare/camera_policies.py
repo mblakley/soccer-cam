@@ -1,4 +1,4 @@
-"""Three ways the camera waits for the ball, on one track: a finished run's finds chosen again by a product checkout.
+"""Four ways the camera waits for the ball, on one track: a finished run's finds chosen again by a product checkout.
 
 ``shipped``  the product at its defaults: the jump guard (``continuity_recovery.recover_track``) holds the old place after a far jump.
 ``no-guard`` the same without the jump guard.
@@ -6,9 +6,11 @@
              (``exit_hold.exits``). At a touchline the camera stays at the place and is widened as in any gap. At a goal line it is as wide as
              it goes and turned towards the goal mouth, as far as the place stays well inside the picture. A hold is kept only if the ball is next found
              inside the picture held.
+``exit-away`` ``exit`` with the jump guard kept away from the lines only: what the guard changed after a last find at most ``exit_hold.EXIT_PX`` from the
+             outline is taken back. A kept hold goes over the guard's. What became of each of the guard's holds is written to ``guard.json``.
 
 Which line it is and where the goal stands come from the camera model fitted to the outline, not from the product's flat field map, whose corners
-are 10 to 15 m off. The place the chooser gives the ball is taken before any of this and must be the same in all three; it is written to
+are 10 to 15 m off. The place the chooser gives the ball is taken before any of this and must be the same in all four; it is written to
 ``chosen.json``. The jump guard writes its held place into the reported track, so ``clip-framer-track.json`` may differ.
 
 Usage: python training/experiments/hare/camera_policies.py --product CHECKOUT --finds DIR --field game.json --fps F --frames N --policy NAME --out DIR
@@ -23,9 +25,11 @@ import sys
 import time
 from pathlib import Path
 
+import cv2
 import numpy as np
 
-POLICIES = ("shipped", "no-guard", "exit")
+POLICIES = ("shipped", "no-guard", "exit", "exit-away")
+EXITS = ("exit", "exit-away")
 WIDEN_DEG = 12.0  # what the framer adds in a gap: 4 degrees a second for 3 s
 KEEP_IN = 0.8  # the place the ball left at stays within this part of the half view
 SEEN_IN = 0.9  # and a ball found within this part of it counts as in the picture held
@@ -107,6 +111,32 @@ def given(plan: list[dict], positions, xy, sure):
     return xy, sure
 
 
+def away_only(frames, before, after, events: dict, near) -> tuple:
+    """The jump guard's track with every hold taken back whose departure is ``near(place)`` a line: ``(xy, sure, log)``, copies.
+
+    ``before`` and ``after`` are ``(xy, sure)`` without and with the guard, ``events`` what the guard says it did. Each of its holds lasts from the look
+    after its departure, the last find before the jump, to its own end. A look the guard changed outside of all its holds, or in two, is refused.
+    """
+    frames, (xy0, sure0), (xy1, sure1) = np.asarray(frames), before, after
+    spans = [(e["departure_frame"], int(np.searchsorted(frames, e["guarded_until_exclusive"])), "jump") for e in events["held_transfers"]]  # fmt: skip
+    spans += [(e["start"], int(np.searchsorted(frames, e.get("crowd_fallback_through", e["held_until"]), side="right")), "chain")
+              for e in events["chained_transfers"] if "held_until" in e]  # fmt: skip
+    changed = ~(np.isclose(xy0, xy1, rtol=0, atol=0, equal_nan=True).all(axis=1) & (np.asarray(sure0) == np.asarray(sure1)))  # fmt: skip
+    xy, sure, log, owners = np.array(xy1, float), np.array(sure1, float), [], np.zeros(len(frames), int)  # fmt: skip
+    for left, end, kind in sorted(spans):
+        a = int(np.searchsorted(frames, left))
+        if a >= len(frames) or frames[a] != left or sure0[a] < 1.0:
+            raise SystemExit("refused: the guard left from a look that has no find")
+        owners[a + 1 : end] += 1
+        back = bool(near(xy0[a]))
+        if back:
+            xy[a + 1 : end], sure[a + 1 : end] = xy0[a + 1 : end], sure0[a + 1 : end]
+        log.append({"kind": kind, "from_frame": int(left), "place": [float(v) for v in xy0[a]], "looks": end - a - 1, "taken_back": back})  # fmt: skip
+    if (owners > 1).any() or (changed & (owners == 0)).any():
+        raise SystemExit("refused: a look the guard changed is not in exactly one of its holds")  # fmt: skip
+    return xy, sure, log
+
+
 def widened(lens, first: int, plan: list[dict], frames):
     """The view asked for at every frame from ``first`` on, at least the hold's own where a kept hold at a goal line lasts."""
     lens = np.array(lens, float)
@@ -118,7 +148,7 @@ def widened(lens, first: int, plan: list[dict], frames):
 
 
 def install(policy: str, notes: dict) -> None:
-    """Put the policy on the imported product. ``notes`` receives the track before any hold and, for ``exit``, the holds."""
+    """Put the policy on the imported product. ``notes`` receives the track before any hold, for the exits' ways the holds, and for ``exit-away`` the guard's."""
     from video_grouper.inference import (  # noqa: PLC0415
         camera_model,
         continuity_recovery,
@@ -149,7 +179,24 @@ def install(policy: str, notes: dict) -> None:
     experiment_framer.ball_series, experiment_framer.plan_clip = noted_series, noted_plan  # fmt: skip
     if policy == "shipped":
         return
-    continuity_recovery.recover_track = lambda frames, times, active, positions, confidence, **more: (positions, confidence, {"off": True})  # fmt: skip
+    recover = continuity_recovery.recover_track
+
+    def off(frames, times, active, positions, confidence, **more):
+        return positions, confidence, {"off": True}
+
+    def away(frames, times, active, positions, confidence, **more):
+        if "guard" in notes:
+            raise SystemExit("refused: the guard ran more than once")
+        *after, events = recover(frames, times, active, positions, confidence, **more)
+        outline = np.asarray(more["polygon"], np.float32)
+
+        def near(place):
+            return abs(cv2.pointPolygonTest(outline, tuple(map(float, place)), True)) <= exit_hold.EXIT_PX  # fmt: skip
+
+        xy, sure, notes["guard"] = away_only(frames, (positions, confidence), after, events, near)  # fmt: skip
+        return xy, sure, events
+
+    continuity_recovery.recover_track = away if policy == "exit-away" else off
     if policy == "no-guard":
         return
 
@@ -213,14 +260,16 @@ def main(argv=None):
     settings = clip_framer.ClipFramerSettings(
         select_clip_framer=True,
         select_framer_view=a.view,
-        select_framer_hold_exits=a.policy == "exit",
+        select_framer_hold_exits=a.policy in EXITS,
     )
     tick = time.time()
     clip_framer.solve_clip_framer(art, str(a.out / "field.json"), a.out / "trajectory.json", settings)  # fmt: skip
-    if "chosen" not in notes or (a.policy == "exit") != (notes.get("lens solves") == 1):
+    if "chosen" not in notes or (a.policy in EXITS) != (notes.get("lens solves") == 1) or (a.policy == "exit-away") != ("guard" in notes):  # fmt: skip
         raise SystemExit("refused: the policy was not the one that ran")
     (a.out / "chosen.json").write_text(json.dumps(notes["chosen"]))
     (a.out / "holds.json").write_text(json.dumps(notes.get("holds", [])))
+    if "guard" in notes:
+        (a.out / "guard.json").write_text(json.dumps(notes["guard"]))
     track = json.loads((a.out / "clip-framer-track.json").read_bytes())
     path = {}
     for t, xy in zip(track["frames"], track["ball_xy"], strict=True):
