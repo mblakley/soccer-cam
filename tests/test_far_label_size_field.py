@@ -1,5 +1,7 @@
 import json
+from pathlib import Path
 
+import pytest
 from fastapi.testclient import TestClient
 
 import training.annotation_server as srv
@@ -93,3 +95,32 @@ def test_a_clicked_dead_ball_does_not_move_the_negative_crop():
     assert negative_centre(dead, hint) == (10, 20)
     assert negative_centre(dead, (None, None)) is None
     assert negative_centre({**dead, "action": "obscured"}, hint) == (5, 6)
+
+
+# The page's keys and drags are script in a browser; these hold the rules that can be read from it.
+_PAGE = (Path(__file__).parents[1] / "training/static/far-label.html").read_text(
+    encoding="utf-8"
+)
+
+
+def test_the_out_of_play_key_saves_and_moves_on_as_before():
+    assert (
+        'getElementById("bOut").onclick=answer(()=>post("out_of_play",null,null));'
+        in _PAGE
+    )
+
+
+def test_the_dead_ball_key_is_its_own_and_ignores_browser_shortcuts():
+    assert (
+        '(e.key==="p"||e.key==="P") && !e.repeat && !e.ctrlKey && !e.metaKey && !e.altKey'
+        in _PAGE
+    )
+
+
+@pytest.mark.parametrize("button", ["bConfirm", "bNot", "bOut", "bObsc", "bDist"])
+def test_no_answer_button_can_overwrite_while_the_page_waits_for_the_place(button):
+    assert f'getElementById("{button}").onclick=answer(' in _PAGE
+
+
+def test_a_drag_under_six_screen_px_is_a_plain_click():
+    assert "const SIZE_MIN=6;" in _PAGE
