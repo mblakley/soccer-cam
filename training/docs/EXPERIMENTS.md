@@ -19,7 +19,7 @@ judges it. Nothing was built, run or counted for this entry. The camera lane is 
 **Rule 2: the jump guard is kept only away from the lines.**
 - *Away:* the guard's departure place, the last find before the jump, lies more than 150 px (3.5 degrees) from the outline, inside or outside. It is the exit's own limit (`EXIT_PX`), and no new number.
 - *The change:* C with `recover_track` on as shipped; then every run of looks it changed whose departure place is at most 150 px from the outline gets the chooser's place and confidence back. Exits are found on the chooser's track before the guard, and a kept hold at an exit goes over the guard's, as 1.0.0 already orders them.
-- *Known when this was written:* the development games speak against it. 9 of the 11 marks B won over A lie in no exit's window, all where the guard held; this rule would keep the guard there. It is written down because it was named, not because it is expected to win.
+- *Known when this was written:* the development games lean against it. 9 of the 11 marks B won over A lie in no exit's window, and B differs from A only by the guard; where the guard departed from there more than 150 px from the outline, this rule would keep it. How often that is was not looked at. It is written down because it was named, not because it is expected to win.
 
 One setting each, no second try, never both together.
 
