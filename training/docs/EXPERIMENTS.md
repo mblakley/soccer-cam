@@ -11,8 +11,8 @@ Known answer: the view worked out here gives all 396 stored touchline holds with
 
 - **Lakefront 39848 to 39864** (hold 39768 to 39960, 9.6 s, right goal line, far end). The ball lies 1 m from the *near* right corner, 43 m from the exit point and 20 m from the goal area, 38 degrees across from the exit point. A hold at the exit point misses it too, at 35 and even at 54 degrees, and
   would be kept, because the ball is next found 13 m from the exit. A and B have it: the chooser had two single finds on the ball there, and the hold waits for three in a row.
-- **Lakefront 69368 to 69376.** The guard held a place 3 to 4 degrees from the ball: right. The chooser had gone to finds 30 to 48 degrees away, and the "exit" at 69360 is one of them. C's hold there was not kept, so B and C do the same.
-- **Fairport 05.30 10640 to 10700.** A ball in flight. **Correction:** the guard was not right here. The place it held is 39 degrees from the ball at 10700; A has the ball because its camera leaves later and passes over it. The chooser's next find is on a wrong object too, 36 degrees off at 10720. C's hold was not kept.
+- **Lakefront 69368 to 69376.** The guard held a place 3 to 4 degrees from the ball: right. The chooser had left it, 30 and 23 degrees off at the two marks, and its find at 69360, the "exit", lies 38 degrees from the ball marked 0.4 s later. C's hold there was not kept, so B and C do the same.
+- **Fairport 05.30 10640 to 10700.** A ball in flight. **Correction:** the guard was not right here. The place it held is 39 degrees from the ball at 10700; A has the ball because its camera leaves later and passes over it. The chooser's next find is on a wrong object too, 42 degrees off at the mark at 10720. C's hold was not kept.
 
 **Second correction.** The exit at 69360 counts as one that can be real, because the ball was only 1.2 m inside the line and the rule asks for 5. It lies on a wrong find. The table stays as the rule counts it; two of the "5 lost at exits that can be real" are not.
 
