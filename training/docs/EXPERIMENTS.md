@@ -4,6 +4,17 @@ Each experiment has: hypothesis, method, result, conclusion. Failures are as val
 
 *Shortened on 2026-12-31:* the per-game details of the eight entries of this date were taken out after the results were written. No rule, total or verdict changed.
 
+## 2026-12-31 — Planned: MISS-3, a missed look costs as much as the weakest find kept
+
+**The change.** In `experiment_framer.track_ball` a missed look costs -ln(0.05) = 2.995732 instead of 2.1: any find the detector kept is then worth at least a miss. Everything else as released (1.0.0, d7dcd666): costs, filters, jump guard, camera, closer view. Each game is solved again in full from its stored finds.
+**History.** The value was suggested by a table read on these four development games, then tied to the existing floor. So the four games are a screen only. A pass earns one evaluation on a fifth game; a failure ends the idea: no neighbouring constants, no combinations, no exceptions, no second attempt from the failure cases.
+**Check first:** the same script with the released constant gives 981 in the picture and 751 within 3 ball widths of 1,050 marks in play, at the mark's own frame, and the stored paths byte for byte.
+**The screen passes only if all hold against the release:** (a) above 981 in the picture; (b) per game at most 2 marks newly missed and none fewer net; (c) in each of the three windows of the exits none fewer net; (d) within 3 widths not below 751; (e) the chooser takes no longer.
+**Told beside it, no pass lines:** marks won and lost, in the picture and by place; the game the detector never saw apart from the other three; looks with a chosen find; chosen finds by score, and at marks right or wrong; places newly more than 10 widths off; new runs of finds away from the release's track, and fresh starts; won and lost marks by passage of 60 s.
+**How (e) is measured:** the chooser alone, three times each in turn on an idle machine, medians added over the games; not longer by more than the spread of the release's own three.
+**Counted by two people apart.** The fifth game's released run stays unread until this is counted.
+Written before any path with the new cost exists.
+
 ## 2026-12-31 — Result: a far ball does score lower, but weak finds are the ball even more seldom than their score says; the line against a missed look is not too high
 
 Rule: the entry below. Release 1.0.0 (d7dcd666), 579 marks on a look, four development games.
