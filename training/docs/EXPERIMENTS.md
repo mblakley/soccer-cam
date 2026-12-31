@@ -18,7 +18,7 @@ Rule 9ba00e0e, written before any path in the closer view. Release 1.0.0 (d7dcd6
 
 Only Fairport 05.28 reaches 95% in the film's view.
 
-**The ball's place** hardly moves: right 884 against 886 of 1050 (84.2 and 84.4%), within 3 widths 749 against 751 (71.3 and 71.5%); both differences are two marks on Lakefront. 28 of the 29 lost marks have
+**The ball's place** hardly moves: right 884 against 886 of 1050 (84.2 and 84.4%), within 3 widths 749 against 751 (71.3 and 71.5%); both differences are two marks on Lakefront. All 29 lost marks have
 the same reported place in both views: the narrower picture loses them, not the tracker. The reported place differs at 175, 132, 42 and 109 looks (Sullivan, Lakefront, 05.30, 05.28), because the jump guard's
 "near the old place" is half the narrowest view.
 
@@ -37,12 +37,12 @@ the same reported place in both views: the narrower picture loses them, not the 
 | Together | wider | 58, 34, 30.5 s | 8, 3, 30.1 s | 8, 3, 30.1 s | 80 times, 701 s |
 | | closer | 86, 40, 45.3 s | 21, 7, 30.5 s | 20, 7, 30.5 s | 122 times, 1041 s |
 
-Ten of the closer view's agreed times nobody has read. **Which measure rests on what:** every time out of the picture, with the clock stopped or not, and the seconds in times of 4 s or more rest on the picture. Only the losses of the path (13 looks or
+13 of the closer view's 20 agreed times nobody has read. **Which measure rests on what:** every time out of the picture, with the clock stopped or not, and the seconds in times of 4 s or more rest on the picture. Only the losses of the path (13 looks or
 more apart from the strong path) rest on the reported track: 205 in both views, 1955 and 1951 s.
 
 **The view:** median 45.0, 37.4, 38.5 and 39.2 degrees before, 31.5, 24.4, 25.3 and 26.5 in the film. Wider than 45 degrees: 49.9, 28.4, 26.0 and 30.3% of the halves before; 22.1, 13.9, 7.4 and 16.1% in the film.
 
-**Checks.** The track before the guard is byte for byte the same in both views on all four. 1.0.0 in the wider view gives the stored files exactly on three games; on Fairport 05.28 five of 14,203 looks and 145 camera frames (up to 2.8 px) differ, no mark and
+**Checks.** The track before the guard is byte for byte the same in both views on all four. 1.0.0 in the wider view gives the stored files exactly on three games; on Fairport 05.28 five of 14,203 looks and 145 camera frames (by up to 2.8 in x, y or width) differ, no mark and
 no count does. Every figure "in the picture" on product paths in the entries of 2026-12-27 and 2026-12-28 is for the wider view and stands corrected here for the plain way; the other ways have not been counted again.
 
 ## 2026-12-31 — Planned: three ways the camera waits for the ball, in the view release 1.0.0 films with
