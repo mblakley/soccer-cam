@@ -18,7 +18,10 @@ def test_every_file_and_both_keys_are_read(tmp_path):
     folder = _lists(
         tmp_path,
         a={"games": ["heat__2001.01.01_vs_One_home"]},
-        b={"games": [], "unregistered": ["heat__2001.02.02_vs_Two_away"]},
+        b={
+            "games": ["heat__2001.04.04_vs_Four_home"],
+            "unregistered": ["heat__2001.02.02_vs_Two_away"],
+        },
     )
     for game_id in ("heat__2001.01.01_vs_One_home", "heat__2001.02.02_vs_Two_away"):
         with pytest.raises(SystemExit, match=game_id):
@@ -32,10 +35,28 @@ def test_another_id_on_a_listed_date_is_refused(tmp_path):
         hg.require_not_listed(["flash__2001.01.01_vs_Other_away"], "build", folder)
 
 
-@pytest.mark.parametrize("files", [{}, {"a": {"note": "no games key"}}])
+@pytest.mark.parametrize(
+    "files", [{}, {"a": {"note": "no games key"}}, {"a": {"games": []}}]
+)
 def test_no_readable_list_refuses(tmp_path, files):
     with pytest.raises(SystemExit, match="hold-out refused"):
         hg.require_not_listed([], "build", _lists(tmp_path, **files))
+
+
+@pytest.mark.parametrize(
+    "game_id",
+    [
+        "heat__2001.06.23_vs_Other_away",
+        "heat__06.23.2001_vs_Other_away",
+        "heat__20010623_Cup",
+        "heat__2001-06-22_Cup",
+    ],
+)
+def test_month_first_and_run_together_dates_count(tmp_path, game_id):
+    listed = "guest__2001.06.22_06.23.2001_-_Cup"
+    folder = _lists(tmp_path, a={"games": [listed]})
+    with pytest.raises(SystemExit, match="held-out"):
+        hg.require_not_listed([game_id], "build", folder)
 
 
 def test_every_committed_list_reads_and_holds_the_gate_games():
