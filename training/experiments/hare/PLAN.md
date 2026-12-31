@@ -881,3 +881,37 @@ Amended 2026-12-30, before any of these runs started (the lead's decisions):
   of the shipped B on far recall and on near recall, and within 20 % (relative) on false finds per tile.
 - The three reference runs are released into the queue behind the reproduction run.
 - Models are exported to ONNX on the server as the shipped B was.
+
+## 2026-12-30: B's controls, one 40-epoch run per fold (rule fixed before any measure)
+
+The lead's final design; it replaces the three early-stopped reference runs (`b_repro.py --without`). The
+reproduction run is unchanged.
+
+**Training** (`b_fold.py`). Three folds, each exactly its reference's boxes (B's 2,585 without Fairport 05.28,
+Fairport 05.30 or Lakefront 06.07), the same pretrain file, seed 20261230, 40 epochs, no early stop. Every epoch's
+EMA weights are kept while the fold runs; the unpicked ones are deleted when it ends.
+
+**Why one run gives the 12-05 checkpoint too.** In rfdetr 1.12.1 nothing that B's recipe uses is scaled by the
+total epoch count: the "step" schedule holds the rate until `lr_drop` = 100 epochs (`config.py:524`,
+`module_model.py:344-353`), warm-up is 0 and steps per epoch are total steps over epochs
+(`module_model.py:1742-1751`), drop path is 0 (`trainer.py:367`), the per-batch scale is drawn from the global
+step (`module_model.py:852-856`), EMA decay depends on the update count (`ema.py:97-106`). So "ref" is read off
+the same run: early stop on validation EMA mAP50-95 (patience 5, 0.001) replayed on the figures, then the highest
+figure up to the stop.
+
+**Validation** (`val_tiles.py`, `val_score.py`). Primary: Cleveland 05.09, B's own 416 ball and 416 ball-free
+tiles. Also scored, only reported: the unused labels of Cuyahoga 03.21, Western NY Flash 05.30, BU15 06.07 and
+Lakefront 06.10 (407 far, 224 near or middle), each on a ball tile and a ball-free tile built by the builder's
+rule. Those four games are in training; how many of the balls lie within 30 frames of a training frame of their
+game is reported.
+
+- Read as the product reads a tile (resize to 512, the same decode). A find scores at least 0.2; the product's
+  merge of finds within 12 px is applied. A ball is found when a find's centre is within 3 box widths of it.
+- Far is the upper third of the field polygon's height, near the rest, for both sources (not the 1000-of-2160
+  rule of the quick measure). False finds are counted on the ball-free tiles.
+- The two sources are also pooled with equal weight.
+
+**Picks**, on Cleveland alone, once among the first 24 epochs (sel24) and once among all 40 (sel40): the highest
+far recall among epochs whose near recall is no more than 2 points under ref's and whose false finds are at most
+1.10 times ref's (ref's count plus 2 when ref has fewer than 20). Of the epochs within 0.5 point of the best, the
+earliest. If none meets both, the best far recall under the near condition alone, marked "cap not met".
