@@ -4,6 +4,30 @@ Each experiment has: hypothesis, method, result, conclusion. Failures are as val
 
 *Shortened on 2026-12-31:* the per-game details of the eight entries of this date were taken out after the results were written. No rule, total or verdict changed.
 
+## 2026-12-31 — Result: a far ball does score lower, but weak finds are the ball even more seldom than their score says; the line against a missed look is not too high
+
+Rule: the entry below. Release 1.0.0 (d7dcd666), 579 marks on a look, four development games.
+
+| Range (expected width of the ball) | marks | with a find of the ball | its median score | under the line | median score of the other finds |
+|---|---|---|---|---|---|
+| far, under 6 px | 115 | 88 | 0.44 | 7 of 88 | 0.075 |
+| middle, 6 to 10 px | 126 | 113 | 0.54 | 9 of 113 | 0.072 |
+| near, 10 px or more | 338 | 313 | 0.75 | 3 of 313 | 0.079 |
+
+The ball scores lower far away; other finds score the same at every range.
+**Share of finds that are the ball,** all ranges, one find a ball (added after the count; the rule's own table counted weaker finds beside the ball as further hits):
+
+| Score | 0.05 to 0.1225 | to 0.2 | to 0.3 | to 0.5 | above |
+|---|---|---|---|---|---|
+| is the ball | 19 of 1,606 (1%) | 22 of 245 (9%) | 39 of 118 (33%) | 52 of 104 (50%) | 382 of 426 (90%) |
+
+Far finds alone: 1%, 8%, 30%, 46%, 80%. So the line (a find under 0.1225 costs more than none) is not too strict at any range. A calibrated chance would make weak finds dearer.
+**Where the ball's find is there and not chosen (40):** 19 score under the line. At 15 the chosen find is in the same range and scores as high, which no rule of score and range can turn.
+**The game the detector never saw,** against the other three: the ball's median score is about the same (0.66 against 0.68), but it has no find more often, at 25 of 131 marks against 40 of 448. The games differ in more than that, so the cause is open.
+**What stands behind the 32 marks on a look that the release misses:** no find of the ball 15, found and not chosen 12, place right 5.
+*Checks:* the 40 marks, their excess and their scores are those of the earlier count. Single count: the rest. Marks are not a random sample of looks, so the shares hold for marks. A ball under the detector's floor of 0.05 cannot be seen here.
+**Decision:** none. The miss cost is not swept, and no score term was run.
+
 ## 2026-12-31 — Planned: what a find's score says, by range and by game
 
 **Why.** The chooser charges a find -log(score) and a missed look 2.1, so a find under 0.1225 costs more than none. Where the ball's find is there and not chosen it loses by little, mostly in score. Is that line too high for far balls, or for a game the detector has not seen? A description of release 1.0.0 (d7dcd666) on four development games; nothing is changed or fitted. Written before any score was read.
