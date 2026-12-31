@@ -2,6 +2,39 @@
 
 Each experiment has: hypothesis, method, result, conclusion. Failures are as valuable as successes.
 
+## 2026-12-31 — Planned, for a game nobody has counted: two changes to the hold at the exit
+
+**Where they come from.** Both ideas came from reading the lost marks of way C on 2026-12-31, after its counts were known. **The four development games (Sullivan 06.06, Lakefront 06.07, Fairport 05.30, Fairport 05.28) may not judge either of them.** Written now so that the rule is older than the game that
+judges it. Nothing was built, run or counted for this entry. The camera lane is closed for this round with A, the shipped hold.
+
+**C, which both start from:** `camera_policies.py` at 25202c9c, policy `exit`, on 1.0.0 (d7dcd666), closer view: no jump guard; a hold from the last find within 150 px of the outline, if none follows for 2 s, until three finds in a row, at most 60 s, the camera free 1 s before; touchline at the exit place and
+12 degrees wider, goal line turned towards the goal mouth at 54 degrees; kept only if the ball is next found in the inner 90% of the held view.
+
+**Rule 1: a hold ends at a single find far from it.**
+- *Far:* outside the inner 90% of the view held, that is more than 0.45 of its width in degrees across from the aim, or more than 0.45 x 9/16 of it up or down. At 54 degrees 24.3 across and 13.7 down; at 34 degrees 15.3 and 8.6. It is C's own limit for "in the picture held" (`SEEN_IN`), and no new number.
+- *The change:* the hold's end (`back`) is the first look after the exit that is either the first of three finds in a row, as now, or a single find of the chooser (confidence 1.0) that is far. Everything else as in C, its condition for keeping too: a hold that ends at a far find is therefore not kept, and the camera does what B does.
+- *Known when this was chosen:* the limit takes in the find that C missed on Lakefront at 39848. The other constant at hand, the jump guard's 45 degrees, does not. It was not taken because it says when a jump is distrusted, not what a held picture shows. The choice is still not blind.
+- *Risk:* one wrong find far away is enough to drop a right hold.
+
+**Rule 2: the jump guard is kept only away from the lines.**
+- *Away:* the guard's departure place, the last find before the jump, lies more than 150 px (3.5 degrees) from the outline, inside or outside. It is the exit's own limit (`EXIT_PX`), and no new number.
+- *The change:* C with `recover_track` on as shipped; then every run of looks it changed whose departure place is at most 150 px from the outline gets the chooser's place and confidence back. Exits are found on the chooser's track before the guard, and a kept hold at an exit goes over the guard's, as 1.0.0 already orders them.
+- *Known when this was written:* the development games speak against it. 9 of the 11 marks B won over A lie in no exit's window, all where the guard held; this rule would keep the guard there. It is written down because it was named, not because it is expected to win.
+
+One setting each, no second try, never both together.
+
+**Pass, against A,** as on 2026-12-31: per game at most 2 marks newly missed and none fewer net; in each window (2 s before the last find, the gap, 5 s from the return on), over the games judged, none fewer net; at most 5 points more of the halves wider than 45 degrees in any game; no half held for more than 15%.
+A rule goes forward only if it passes and has at least 3 marks more than B in the gap and after windows together. If both do, the one with 3 or more there over the other; if they are closer, rule 1, the smaller change. C is told beside them. Going forward is not shipping.
+If B misses fewer than 3 marks in those two windows, the game cannot decide, and that is the result.
+
+**Gates, all before a rule's count is read; if one fails there is no result.**
+1. The code still gives A 981, B 988 and C 994 of 1050 on the four development games. The rules themselves are not counted there, only tested on made-up tracks.
+2. On the new game the chooser's track before any hold is byte for byte the same in all ways, and the count of A is written down first, by two routes that agree on every mark (`policy_count.py` and `RenderedView.contains`).
+3. Known answers for the holds: none for B; for A as many as the guard's own events; for C the product's own exits.
+4. Afterwards both routes agree on every mark for every way. Marks are judged at their own frame, and every count is told with its marks.
+
+**The game** is not chosen here: in play, with hand marks, never counted for any of these ways, and no sealed test game without the word of the person who keeps them.
+
 ## 2026-12-31 — Why the hold at the exit lost its marks, and why no revision of it is run
 
 From the stored tracks, camera values and hand marks of the runs below; nothing was run. Looked at after the counts, so it can explain and not decide. Static views only: the real camera moves, so "has the ball" is an estimate.
