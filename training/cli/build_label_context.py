@@ -3,8 +3,9 @@
 Mark labels one frame per second; to see where the ball came from or went he steps +-N frames.
 Context frames are decoded exactly like the set's own frames (training.data_prep.segment_decode:
 raw segment clips, presentation order, game.json segment mapping, same JPEG encode) and written
-as ``<out>/<set>/g<global>.jpg`` plus ``index.json``. Only scale-1 (full-frame) sets are supported. Offset 0 is NOT stored (the page uses the set's own
-strip); it is decoded here only to prove the decode path matches the stored strip.
+as ``<out>/<set>/g<global>.jpg`` plus ``index.json``. Only scale-1 (full-frame) sets are supported. A listed frame's own picture is the set's strip
+(offset 0); it is decoded here to prove the decode path matches that strip, and stored only when
+it is also a neighbour of another listed frame.
 
     python -m training.cli.build_label_context <far_label dir> <set> <out dir> [--radius 10]
 
@@ -47,14 +48,13 @@ def main():
     segments = game["segments"]
     total = max(int(s["global_offset"]) + int(s["frames"]) for s in segments)
     centres = [int(f["frame_idx"]) for f in manifest["frames"]]
-    wanted = sorted(
-        {
-            g
-            for c in centres
-            for g in range(c - args.radius, c + args.radius + 1)
-            if 0 <= g < total
-        }
-    )
+    neighbours = {
+        g
+        for c in centres
+        for g in range(c - args.radius, c + args.radius + 1)
+        if g != c and 0 <= g < total
+    }
+    wanted = sorted(neighbours | set(centres))
     out = args.out / args.set_name
     out.mkdir(parents=True, exist_ok=True)
     have, checked = [], 0
@@ -64,13 +64,7 @@ def main():
         ok, data = cv2.imencode(".jpg", image, [cv2.IMWRITE_JPEG_QUALITY, QUALITY])
         if not ok:
             raise SystemExit(f"encode {g}")
-        if g not in centres:
-            ok, data = cv2.imencode(
-                ".jpg", image, [cv2.IMWRITE_JPEG_QUALITY, args.quality]
-            )
-            if not ok:
-                raise SystemExit(f"encode {g}")
-        else:
+        if g in centres:
             stored = (set_dir / "strips" / f"f{g:06d}.jpg").read_bytes()
             same = stored == data.tobytes()
             if not same:  # encoder build may differ: fall back to pixels of the decoded stored image
@@ -94,12 +88,16 @@ def main():
                 f"offset 0 check {g}: {'byte-identical' if same else 'pixel-identical'}",
                 flush=True,
             )
+        if g not in neighbours:
             continue
+        ok, data = cv2.imencode(".jpg", image, [cv2.IMWRITE_JPEG_QUALITY, args.quality])
+        if not ok:
+            raise SystemExit(f"encode {g}")
         tmp = out / f"g{g:06d}.part"
         tmp.write_bytes(data.tobytes())
         tmp.replace(out / f"g{g:06d}.jpg")
         have.append(g)
-    missing = [g for g in wanted if g not in have and g not in centres]
+    missing = sorted(neighbours - set(have))
     if checked != len(centres) or missing:
         raise SystemExit(
             f"checked {checked}/{len(centres)} centres; missing {missing[:10]}"
