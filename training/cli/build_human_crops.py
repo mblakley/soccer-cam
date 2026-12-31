@@ -30,6 +30,16 @@ import numpy as np
 from training.data_prep.holdout_args import add_holdout_args, holdout_from_args
 
 
+def negative_centre(row: dict, hint: tuple | None) -> tuple[float, float] | None:
+    """Where to cut a negative crop. Only an ``obscured`` answer's place counts: an ``out_of_play``
+    answer may name the dead ball, and a crop centred on a ball in plain sight is not wanted here."""
+    if row.get("action") == "obscured" and row.get("x") is not None:
+        return float(row["x"]), float(row["y"])
+    if hint and hint[0] is not None:
+        return float(hint[0]), float(hint[1])
+    return None
+
+
 def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("--far-label-dir", default="D:/training_data/far_label")
@@ -138,13 +148,9 @@ def main() -> None:
             if a == "ball" and r.get("x") is not None:
                 want[fi] = (float(r["x"]), float(r["y"]), True)
             else:  # obscured / not_visible / out_of_play -> negative
-                if r.get("x") is not None:
-                    cx, cy = float(r["x"]), float(r["y"])
-                elif hint.get(fi) and hint[fi][0] is not None:
-                    cx, cy = float(hint[fi][0]), float(hint[fi][1])
-                else:
-                    continue
-                want[fi] = (cx, cy, False)
+                centre = negative_centre(r, hint.get(fi))
+                if centre:
+                    want[fi] = (*centre, False)
         if not want:
             continue
 
