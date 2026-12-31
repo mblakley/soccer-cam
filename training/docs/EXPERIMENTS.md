@@ -2,6 +2,38 @@
 
 Each experiment has: hypothesis, method, result, conclusion. Failures are as valuable as successes.
 
+## 2026-12-31 — Planned: three ways the camera waits for the ball, in the view release 1.0.0 films with
+
+**Why.** The person's rules for a ball out of play: hold the camera where the ball went out until it is back, and widen a little; at a goal line, the goal mouth, wide. Release 1.0.0 (d7dcd666) has
+something else on: the jump guard (`continuity_recovery.recover_track`) holds the old place after a far jump. Written before any path of the second or third way in the closer view exists.
+
+**The ways** (`training/experiments/hare/camera_policies.py`, on a clean checkout of 1.0.0; the product is not changed):
+
+| | Jump guard | Held at an exit |
+|---|---|---|
+| A, shipped | on | no |
+| B, no guard | off | no |
+| C, exit | off | yes |
+
+C: a hold starts and ends as in `exit_hold.exits` (last find within 150 px of the outline, none for 2 s; until three finds in a row, at most 60 s, the camera may leave 1 s before).
+Touchline: the aim is the exit place and the view widens as in any gap, 12 degrees in 3 s. Goal line: 54 degrees, the widest, turned from the exit place towards the goal mouth as far as the place stays in the inner 80%.
+A hold is kept only if the ball is next found in the inner 90% of the picture held. This reads ahead, as the product's own hold does.
+One setting, no second try. Changed since the design, before any count: the line and the goal come from the camera model fitted to the outline, because the product's flat map puts the corners 10 to 15 m off.
+
+**The track.** The three share the chooser's track before any hold, byte for byte, or there is no result. The *reported* track of A differs from B's and C's, because the guard writes its held place into it.
+
+**Check first.** B in the wider view must give the marks known from an earlier replay with the guard off: 273 of 280 on Fairport 05.30, 491 of 504 on Lakefront, 90 of 90 on Fairport 05.28, 166 of 176 on Sullivan.
+
+**What is counted.** Hand marks in the picture, near and far, per game, and in three windows of the exits found again within 60 s in the same half: 2 s before the last find, the gap, 5 s from the return on. How far, in degrees, the ball
+is outside the picture at each missed mark. The share of the halves wider than 45 degrees; the share held. Times out of the picture of 5 s or more, over 8 s, the longest, and the seconds in times of 4 s or more: judged by other
+trackers, they decide nothing. At the 11 places where a stop was read: whether the ball is in the picture at the restart, at once and within 2 s; told, no gate.
+
+**Pass, against A,** all of: per game at most 2 marks newly missed and none fewer net; in each window, over the four games, none fewer net; at most 5 points more of the halves wider than 45 degrees in any game;
+no half held for more than 15%. C goes forward over B only if it passes and has at least 3 marks more than B in the gap and after windows together. Otherwise B if it passes, else A stays. Going forward means one later evaluation, not shipping.
+
+**Known weakness.** Nothing marks when the ball is out of play inside a half, so losses in play and out of play cannot be told apart, and few marks lie in the windows. All four games are development games.
+Counting scripts (kept with the runs, sha256): `policy_count.py` f70fc148, `exit_windows.py` b117032d, `policy_rows.sh` 56e50a94.
+
 ## 2026-12-31 — Planned: where the ball is found again after it leaves near a line, against the places the laws of the game restart at
 
 **Why.** A throw-in is taken where the ball went out; after a goal line it is a corner kick, a goal kick or, after a goal, the centre spot. If the ball is found
