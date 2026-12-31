@@ -6,6 +6,20 @@ Append-only. Never delete entries — if a decision is reversed, add a new entry
 third-party detector file names use the generic `ball_detector` name. Text-only rename; no entry's
 content or decision changed.*
 
+## 2026-12-31: One container image per kind of hardware
+
+**Decided.** `video_grouper/Dockerfile` builds four images from one file (`VARIANT`): `cpu` (tag `latest`,
+linux/amd64 and linux/arm64), `cuda`, `openvino` and `rocm` (linux/amd64, tags `latest-<variant>`). Each carries
+one ONNX Runtime build and only its own vendor's libraries.
+
+**Why.** The single image was 971 MB to download for everyone, and its CUDA provider could not load (no cuDNN,
+cuFFT or cuRAND), so it ran every model on the CPU. The NVIDIA, Intel and AMD runtimes are separate ONNX Runtime
+builds, so one image cannot hold them, and most installs need none.
+
+**Limits.** No GPU image has run on its GPU: CI only loads the libraries and runs a model on the CPU. Video decode
+and encode stay on the CPU on Linux, so no VA-API or NVENC drivers are shipped. No arm64 NVIDIA image:
+onnxruntime-gpu has no arm64 build below 1.29, and the pin is below 1.25 (2026-12-04).
+
 ## 2026-12-30: Test sets are never training labels
 
 **Decision.** A labelling set named `__test_` or `__oldcam_` is a test set. Its answers are never merged into a game's

@@ -1,0 +1,21 @@
+# The CUDA 12.6 libraries onnxruntime-gpu 1.24.4 loads (linux/amd64), with
+# cuDNN 9.5.1: the version checked on a GTX 10-series card
+# (training/docs/DECISIONS.md, 2026-12-04). Kept in their own image layer so an
+# app update does not download them again.
+nvidia-cuda-runtime-cu12==12.6.77 \
+    --hash=sha256:ba3b56a4f896141e25e19ab287cd71e52a6a0f4b29d0d31609f60e3b4d5219b7 \
+    --hash=sha256:a84d15d5e1da416dd4774cb42edf5e954a3e60cc945698dc1d5be02321c44dc8
+nvidia-cudnn-cu12==9.5.1.17 \
+    --hash=sha256:30ac3869f6db17d170e0e556dd6cc5eee02647abc31ca856634d5a40f82c15b2
+nvidia-cublas-cu12==12.6.4.1 \
+    --hash=sha256:08ed2686e9875d01b58e3cb379c6896df8e76c75e0d4a7f7dace3d7b6d9ef8eb
+nvidia-cufft-cu12==11.3.0.4 \
+    --hash=sha256:ccba62eb9cef5559abd5e0d54ceed2d9934030f51163df018532142a8ec533e5 \
+    --hash=sha256:768160ac89f6f7b459bee747e8d175dbf53619cfe74b2a5636264163138013ca
+nvidia-curand-cu12==10.3.7.77 \
+    --hash=sha256:a42cd1344297f70b9e39a1e4f467a4e1c10f1da54ff7a85c12197f6c652c8bdf \
+    --hash=sha256:99f1a32f1ac2bd134897fc7a203f779303261268a65762a623bf30cc9fe79117
+nvidia-cuda-nvrtc-cu12==12.6.85 \
+    --hash=sha256:800927308ccc5dd6246d3f61f7fcef2ed7ec4e59e199090d360d3293f78bd5a2
+nvidia-nvjitlink-cu12==12.6.85 \
+    --hash=sha256:eedc36df9e88b682efe4309aa16b5b4e78c2407eac59e8c10a6a47535164369a

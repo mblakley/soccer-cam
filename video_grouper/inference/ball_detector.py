@@ -44,7 +44,11 @@ from video_grouper.inference.iso_warp import (
     far_margin_polygon,
     native_iso_warp,
 )
-from video_grouper.inference.ort_cuda import create_ort_session
+from video_grouper.inference.ort_cuda import (
+    GPU_PROVIDERS,
+    create_ort_session,
+    gpu_providers,
+)
 from video_grouper.inference.ort_privacy import disable_ort_telemetry
 from video_grouper.inference.world_geometry import polygon_sha256
 from video_grouper.utils import intel_video
@@ -111,18 +115,13 @@ def create_session(
 ) -> ort.InferenceSession:
     """Create an ONNX inference session.
 
-    Provider order when ``use_gpu`` is True: CUDA (onnxruntime-gpu wheel), then
-    DirectML (onnxruntime-directml wheel), then CPU. Only providers the installed
-    wheel actually offers are requested. ``sess_options`` from
+    Provider order when ``use_gpu`` is True: the GPU provider the installed
+    wheel offers (:data:`~video_grouper.inference.ort_cuda.GPU_PROVIDERS`: CUDA,
+    DirectML, MIGraphX or OpenVINO), then CPU. ``sess_options`` from
     :func:`placement_session_options` turns on the profiling that
     :func:`node_placement` reads after the first inference.
     """
-    available = set(ort.get_available_providers())
-    providers: list[str] = []
-    if use_gpu:
-        for p in GPU_PROVIDERS:
-            if p in available:
-                providers.append(p)
+    providers: list[str] = gpu_providers(ort) if use_gpu else []
     providers.append("CPUExecutionProvider")
 
     extra = {"sess_options": sess_options} if sess_options is not None else {}
@@ -141,7 +140,6 @@ def create_session(
     return sess
 
 
-GPU_PROVIDERS = ("CUDAExecutionProvider", "DmlExecutionProvider")
 PROFILE_DIR_PREFIX = "soccer-cam-ort-placement-"
 # Operators that carry a detector's compute. Shape and copy nodes on the CPU are
 # normal on a GPU run; these on the CPU are not.
@@ -272,6 +270,8 @@ def _device_name(provider: str | None) -> str | None:
         return _gpu_name()
     if provider == "DmlExecutionProvider":
         return runtime_select.directx_adapter_name(runtime_select.directml_device())
+    if provider in GPU_PROVIDERS:  # not the processor, and its name is unknown
+        return None
     return runtime_select.cpu_name()
 
 
@@ -316,6 +316,14 @@ def cuda_device_identity(session, placement: dict | None) -> dict | None:
     }
 
 
+_NO_GPU_CAUSES = {
+    "MIGraphXExecutionProvider": "usually no AMD GPU passed to the container "
+    "(--device /dev/kfd --device /dev/dri), or a GPU that ROCm does not support",
+    "OpenVINOExecutionProvider": "usually no Intel GPU passed to the container "
+    "(--device /dev/dri), or a GPU older than the Intel compute runtime supports",
+}
+
+
 def execution_status(
     session, use_gpu: bool = True, placement: dict | None = None
 ) -> dict:
@@ -334,11 +342,7 @@ def execution_status(
     Returns ``{"providers", "requested_gpu", "gpu_fallback"}``, plus ``"placement"``
     when given and ``"warning"`` (a human-readable reason) when ``gpu_fallback``.
     """
-    requested = (
-        [p for p in GPU_PROVIDERS if p in set(ort.get_available_providers())]
-        if use_gpu
-        else []
-    )
+    requested = gpu_providers(ort) if use_gpu else []
     get_providers = getattr(session, "get_providers", None)
     if get_providers is None:  # not an onnxruntime session (a test double)
         return {"providers": None, "requested_gpu": requested, "gpu_fallback": False}
@@ -364,14 +368,18 @@ def execution_status(
     if dropped:
         cuda = "CUDAExecutionProvider" in requested
         gpu = _gpu_name() if cuda else None
-        cause = (
-            "usually missing CUDA 12 / cuDNN 9 libraries, or a CUDA/cuDNN build "
-            "without support for this GPU (CUDA 13 and recent cuDNN releases fail "
-            "on GTX 10-series / Pascal cards)"
-            if cuda
-            else "usually a graphics driver without DirectX 12 support, or a "
-            "DirectML runtime error on this GPU"
-        )
+        if cuda:
+            cause = (
+                "usually missing CUDA 12 / cuDNN 9 libraries, or a CUDA/cuDNN build "
+                "without support for this GPU (CUDA 13 and recent cuDNN releases "
+                "fail on GTX 10-series / Pascal cards)"
+            )
+        else:
+            cause = next(
+                (text for p, text in _NO_GPU_CAUSES.items() if p in requested),
+                "usually a graphics driver without DirectX 12 support, or a "
+                "DirectML runtime error on this GPU",
+            )
         status["warning"] = (
             f"Ball detection asked for {', '.join(requested)}"
             f"{f' on {gpu}' if gpu else ''} but is running on {', '.join(active)}. "

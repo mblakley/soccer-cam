@@ -1,0 +1,4 @@
+# ONNX Runtime with MIGraphX for the AMD image (linux/amd64). It links the ROCm
+# 7.2.2 libraries the Dockerfile installs from AMD's apt repository.
+onnxruntime-migraphx==1.24.4 \
+    --hash=sha256:8b32e302a27a05140e1e494acc453622b594ddd344fc828c6bc624bde6a03b2d
