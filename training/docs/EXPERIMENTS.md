@@ -2,6 +2,23 @@
 
 Each experiment has: hypothesis, method, result, conclusion. Failures are as valuable as successes.
 
+## 2026-12-31 — Why the hold at the exit lost its marks, and why no revision of it is run
+
+From the stored tracks, camera values and hand marks of the runs below; nothing was run. Looked at after the counts, so it can explain and not decide. Static views only: the real camera moves, so "has the ball" is an estimate.
+Known answer: the view worked out here gives all 396 stored touchline holds within 0.02 degrees.
+
+**The three lost moments**
+
+- **Lakefront 39848 to 39864** (hold 39768 to 39960, 9.6 s, right goal line, far end). The ball lies 1 m from the *near* right corner, 43 m from the exit point and 20 m from the goal area, 38 degrees across from the exit point. A hold at the exit point misses it too, at 35 and even at 54 degrees, and
+  would be kept, because the ball is next found 13 m from the exit. A and B have it: the chooser had two single finds on the ball there, and the hold waits for three in a row.
+- **Lakefront 69368 to 69376.** The guard held a place 3 to 4 degrees from the ball: right. The chooser had gone to finds 30 to 48 degrees away, and the "exit" at 69360 is one of them. C's hold there was not kept, so B and C do the same.
+- **Fairport 05.30 10640 to 10700.** A ball in flight. **Correction:** the guard was not right here. The place it held is 39 degrees from the ball at 10700; A has the ball because its camera leaves later and passes over it. The chooser's next find is on a wrong object too, 36 degrees off at 10720. C's hold was not kept.
+
+**Second correction.** The exit at 69360 counts as one that can be real, because the ball was only 1.2 m inside the line and the rule asks for 5. It lies on a wrong find. The table stays as the rule counts it; two of the "5 lost at exits that can be real" are not.
+
+**The revision looked at:** hold at the exit point on every line, 12 degrees wider. The restart table's 343 against 344 does not speak for it, because both were counted at 54 degrees. At the exit point's own view (median 39 degrees) the ball found again is inside at 110 of 197 goal-line exits, against 124
+for C. Of C's 9 marks won over B, 7 come from goal-line holds; held at the exit point the view has 3 of these 7 for certain, one only at one of the two heights tried, and 3 not. It would keep the three lost Lakefront marks lost. **Not proposed, and nothing else follows from evidence fixed before the counts.**
+
 ## 2026-12-31 — Result: neither way of waiting passes against the shipped hold; without the jump guard, and with a hold at the exit, more marks are in the picture but the rule's limits are broken
 
 One definition was changed after the counts: a shipped hold is now a run of looks whose reported place differs from **B's** reported place, not from the chooser's own. The first definition gave B, which has no guard, 191 holds: the
@@ -27,7 +44,7 @@ framer's flight arcs change the reported place too, in all three ways. It touche
 | Held, largest share of a half | – | – | 12.6% |
 
 **By the rule:** B fails: 3 marks fewer in the gap. C fails: on Lakefront 5 marks newly missed (2 allowed) and 2 fewer net. C has 6 marks more than B in the gap and after together (3 needed), but must pass first. **A stays.**
-C's 7 lost marks lie at 3 moments (Lakefront 39848 to 39864 and 69368 to 69376, Fairport 05.30 10640 to 10700), its 20 won at 15. The last two moments are lost by B too: there the guard was right. The first is C's own: a goal-line hold at 54 degrees that has the ball outside.
+C's 7 lost marks lie at 3 moments (Lakefront 39848 to 39864 and 69368 to 69376, Fairport 05.30 10640 to 10700), its 20 won at 15. The last two moments are lost by B too (the guard was right at the first of them only, see the entry above). The first is C's own: a goal-line hold at 54 degrees that has the ball outside.
 
 **Holds at exits that cannot be real**
 
