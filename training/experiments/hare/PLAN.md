@@ -978,3 +978,10 @@ puts it, by mean squared difference of the whole frame at a quarter scale and, s
 the mark at full scale. A mark is **placed** when both are smallest at the same frame, the next best whole-frame
 difference is at least 1.2 times the smallest, and that frame is not at the edge of the search. Otherwise it is
 dropped and counted. No model output on the game is read. A mark with no stored picture is not placed by this rule.
+
+## 2026-12-31: marks with no stored picture, checked by eye (rule fixed before looking)
+
+For each marking set with no stored pictures, per game, 20 marks drawn with seed 0 (all if fewer). Each is shown as
+a crop around the marked place at the recorded frame and at 8 frames before and after. Recorded as: **on frame** (the
+ball is under the mark at the recorded frame), **better on another** (clearly more under the mark at one of the other
+two), or **cannot tell**. No model output is read.
