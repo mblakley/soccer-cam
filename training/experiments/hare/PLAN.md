@@ -985,3 +985,8 @@ For each marking set with no stored pictures, per game, 20 marks drawn with seed
 a crop around the marked place at the recorded frame and at 8 frames before and after. Recorded as: **on frame** (the
 ball is under the mark at the recorded frame), **better on another** (clearly more under the mark at one of the other
 two), or **cannot tell**. No model output is read.
+
+Amended before looking: on the one game where no mark in the label file could be picture-matched, 30 marks from its
+larger such set and 20 from the other (seed 0), shown at the recorded frame, 1 and 2 frames either side and 8 either
+side. Recorded per mark: the frame at which the ball is best under the mark, or cannot tell; and whether the ball is
+visibly moving, since only then can a shift of 1 or 2 frames show.
