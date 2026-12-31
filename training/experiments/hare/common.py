@@ -284,7 +284,9 @@ def shrink(img: np.ndarray, crop: int) -> np.ndarray:
     """A square source crop at the model's input size."""
     if img.shape[0] == crop:
         return img
-    return cv2.resize(img, (crop, crop), interpolation=cv2.INTER_AREA)
+    # area averaging when shrinking; only the scale augmentation ever enlarges
+    how = cv2.INTER_AREA if img.shape[0] > crop else cv2.INTER_LINEAR
+    return cv2.resize(img, (crop, crop), interpolation=how)
 
 
 def frame_offsets(each_side: int, step: int, radius: int) -> list[int]:
@@ -307,7 +309,9 @@ def n_channels(each_side: int, diff: bool, colour_all: bool, pos: bool) -> int:
 
 # Image tricks, screened one at a time (PLAN.md, "Screening"). ``--aug`` tricks vary the training
 # crops only; ``--pre`` filters are part of the model's input, so training and scoring both apply them.
-AUGMENTS = ("noise", "blur", "motion", "gamma", "jpeg")
+# "scale" is drawn where the crop is cut (``train.Crops``), not here.
+AUGMENTS = ("noise", "blur", "motion", "gamma", "jpeg", "scale", "light")
+SCALE = (0.93, 1.07)  # source px per crop px, times the ordinary crop side
 PREPROCESS = ("sharpen", "clahe", "denoise")
 
 
@@ -315,6 +319,8 @@ def augment_frames(crops: dict, names, rng) -> dict:
     """``{offset: BGR uint8}`` with the named random degradations: one draw per sample, the same on
     every frame except sensor noise, which is independent per frame."""
     for name in names:
+        if name == "scale":  # applied where the crop is cut
+            continue
         if name == "noise":
             sigma = rng.uniform(0, 8)
             crops = {
@@ -340,6 +346,18 @@ def augment_frames(crops: dict, names, rng) -> dict:
                 np.uint8
             )
             crops = {o: cv2.LUT(f, table) for o, f in crops.items()}
+        elif name == "light":
+            # one gamma, contrast and hue draw for all frames, so differences show motion only
+            gamma, contrast = rng.uniform(0.8, 1.25), rng.uniform(0.85, 1.15)
+            hue = int(rng.integers(-4, 5))  # OpenCV hue units of 2 degrees
+            level = (np.arange(256) / 255.0) ** gamma * 255
+            table = np.clip((level - 128) * contrast + 128, 0, 255).astype(np.uint8)
+            turned = {}
+            for o, f in crops.items():
+                hsv = cv2.cvtColor(np.ascontiguousarray(f), cv2.COLOR_BGR2HSV)
+                hsv[..., 0] = (hsv[..., 0].astype(np.int16) + hue) % 180
+                turned[o] = cv2.LUT(cv2.cvtColor(hsv, cv2.COLOR_HSV2BGR), table)
+            crops = turned
         elif name == "jpeg":
             params = [cv2.IMWRITE_JPEG_QUALITY, int(rng.integers(40, 91))]
             crops = {

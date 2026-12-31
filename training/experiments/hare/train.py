@@ -41,6 +41,7 @@ from training.experiments.hare.common import (
     EXTRA,
     HELD_CLEAR,
     PREPROCESS,
+    SCALE,
     SHRINKS,
     STRIDE,
     add_extra_channels,
@@ -426,6 +427,8 @@ class Crops(torch.utils.data.Dataset):
         rng = np.random.default_rng([self.seed, i, *draw])
         c = sp["crop"]
         side = it.get("side", c)  # source px the crop covers; shrunk to c
+        if self.augment and "scale" in sp.get("aug", []):
+            side = int(round(side * rng.uniform(*SCALE)))
         k = c / side
         frames = self.frames(it)
         ball = it["ball_store"]
@@ -747,6 +750,12 @@ def main(argv=None):
         log.write(json.dumps(rec) + "\n")
         log.flush()
         print(json.dumps(rec), flush=True)
+        # every epoch kept, numbered by epochs completed; neither line draws random numbers
+        torch.save(model.state_dict(), out / f"epoch{ep + 1:02d}.pt")
+        with open(out / "metrics.csv", "a") as table:
+            if ep == 0:
+                table.write(",".join(rec) + "\n")
+            table.write(",".join(str(v) for v in rec.values()) + "\n")
     torch.save(model.state_dict(), out / "last.pt")
     # the training samples at fixed seeded offsets, no augmentation (the overfit check's numbers)
     del dl
@@ -760,6 +769,14 @@ def main(argv=None):
     diff = export(model, spec, out / "hare.onnx")
     if diff > 1e-3:
         raise SystemExit(f"ONNX export differs from torch by {diff}")
+    for done in (10, 15, 20, 25):
+        if done <= a.epochs:
+            earlier = Hare(spec["channels"])
+            earlier.load_state_dict(
+                torch.load(out / f"epoch{done:02d}.pt", map_location="cpu")
+            )
+            if export(earlier, spec, out / f"hare-epoch{done:02d}.onnx") > 1e-3:
+                raise SystemExit(f"ONNX export of epoch {done} differs from torch")
     manifest = {
         "schema": "hare_run/1",
         "provenance": version,
