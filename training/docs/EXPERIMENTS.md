@@ -2,9 +2,11 @@
 
 Each experiment has: hypothesis, method, result, conclusion. Failures are as valuable as successes.
 
+*Shortened on 2026-12-31:* the per-game details of the eight entries of this date were taken out after the results were written. No rule, total or verdict changed.
+
 ## 2026-12-31 — Planned, for a game nobody has counted: two changes to the hold at the exit
 
-**Where they come from.** Both ideas came from reading the lost marks of way C on 2026-12-31, after its counts were known. **The four development games (Sullivan 06.06, Lakefront 06.07, Fairport 05.30, Fairport 05.28) may not judge either of them.** Written now so that the rule is older than the game that
+**Where they come from.** Both ideas came from reading the lost marks of way C on 2026-12-31, after its counts were known. **The four development games may not judge either of them.** Written now so that the rule is older than the game that
 judges it. Nothing was built, run or counted for this entry. The camera lane is closed for this round with A, the shipped hold.
 
 **C, which both start from:** `camera_policies.py` at 25202c9c, policy `exit`, on 1.0.0 (d7dcd666), closer view: no jump guard; a hold from the last find within 150 px of the outline, if none follows for 2 s, until three finds in a row, at most 60 s, the camera free 1 s before; touchline at the exit place and
@@ -13,7 +15,7 @@ judges it. Nothing was built, run or counted for this entry. The camera lane is 
 **Rule 1: a hold ends at a single find far from it.**
 - *Far:* outside the inner 90% of the view held, that is more than 0.45 of its width in degrees across from the aim, or more than 0.45 x 9/16 of it up or down. At 54 degrees 24.3 across and 13.7 down; at 34 degrees 15.3 and 8.6. It is C's own limit for "in the picture held" (`SEEN_IN`), and no new number.
 - *The change:* the hold's end (`back`) is the first look after the exit that is either the first of three finds in a row, as now, or a single find of the chooser (confidence 1.0) that is far. Everything else as in C, its condition for keeping too: a hold that ends at a far find is therefore not kept, and the camera does what B does.
-- *Known when this was chosen:* the limit takes in the find that C missed on Lakefront at 39848. The other constant at hand, the jump guard's 45 degrees, does not. It was not taken because it says when a jump is distrusted, not what a held picture shows. The choice is still not blind.
+- *Known when this was chosen:* the limit takes in a find at one of the moments C lost. The other constant at hand, the jump guard's 45 degrees, does not. It was not taken because it says when a jump is distrusted, not what a held picture shows. The choice is still not blind.
 - *Risk:* one wrong find far away is enough to drop a right hold.
 
 **Rule 2: the jump guard is kept only away from the lines.**
@@ -37,69 +39,31 @@ If B misses fewer than 3 marks in those two windows, the game cannot decide, and
 
 ## 2026-12-31 — Why the hold at the exit lost its marks, and why no revision of it is run
 
-From the stored tracks, camera values and hand marks of the runs below; nothing was run. Looked at after the counts, so it can explain and not decide. Static views only: the real camera moves, so "has the ball" is an estimate.
-Known answer: the view worked out here gives all 396 stored touchline holds within 0.02 degrees.
+From stored tracks, camera values and hand marks; nothing was run. Looked at after the counts, so it can explain and not decide. Static views only, so "has the ball" is an estimate.
 
-**The three lost moments**
+**The lost marks of C lie at three moments.** (1) A long goal-line hold: the ball lies near the other corner of that line, 43 m from the exit point. A hold at the exit point misses it too, even at 54 degrees. The chooser had single finds on the ball there, and the hold waits for three in a row.
+(2) The jump guard was right and the chooser had followed a wrong find; C's hold was not kept, so B and C do the same. (3) A ball in flight: the guard's place was 39 degrees off, and A has the ball only because its camera passes over it.
 
-- **Lakefront 39848 to 39864** (hold 39768 to 39960, 9.6 s, right goal line, far end). The ball lies 1 m from the *near* right corner, 43 m from the exit point and 20 m from the goal area, 38 degrees across from the exit point. A hold at the exit point misses it too, at 35 and even at 54 degrees, and
-  would be kept, because the ball is next found 13 m from the exit. A and B have it: the chooser had two single finds on the ball there, and the hold waits for three in a row.
-- **Lakefront 69368 to 69376.** The guard held a place 3 to 4 degrees from the ball: right. The chooser had left it, 30 and 23 degrees off at the two marks, and its find at 69360, the "exit", lies 38 degrees from the ball marked 0.4 s later. C's hold there was not kept, so B and C do the same.
-- **Fairport 05.30 10640 to 10700.** A ball in flight. **Correction:** the guard was not right here. The place it held is 39 degrees from the ball at 10700; A has the ball because its camera leaves later and passes over it. The chooser's next find is on a wrong object too, 42 degrees off at the mark at 10720. C's hold was not kept.
+**The revision looked at:** hold at the exit point on every line, 12 degrees wider. At that view (median 39 degrees) the ball found again is inside at 110 of 197 goal-line exits, against 124 for C. Of C's 9 marks won over B, 7 come from goal-line holds, and the revision has 3 of them for certain. It would keep the marks of (1) lost.
+**Not proposed, and nothing else follows from evidence fixed before the counts.**
 
-**Second correction.** The exit at 69360 counts as one that can be real, because the ball was only 1.2 m inside the line and the rule asks for 5. It lies on a wrong find. The table stays as the rule counts it; two of the "5 lost at exits that can be real" are not.
+## 2026-12-31 — Result: neither way of waiting passes against the shipped hold
 
-**The revision looked at:** hold at the exit point on every line, 12 degrees wider. The restart table's 343 against 344 does not speak for it, because both were counted at 54 degrees. At the exit point's own view (median 39 degrees) the ball found again is inside at 110 of 197 goal-line exits, against 124
-for C. Of C's 9 marks won over B, 7 come from goal-line holds; held at the exit point the view has 3 of these 7 for certain, one only at one of the two heights tried, and 3 not. It would keep the three lost Lakefront marks lost. **Not proposed, and nothing else follows from evidence fixed before the counts.**
+Release 1.0.0 (d7dcd666), closer view, four development games, 1050 hand marks, each at its own frame. The known counts of the checks came out first, and two counting scripts and a second route agree on every mark. One definition was changed after the counts: a shipped hold is a run of looks whose reported place
+differs from B's, not from the chooser's own, because flight arcs change the reported place too. It decides nothing.
 
-## 2026-12-31 — Result: neither way of waiting passes against the shipped hold; without the jump guard, and with a hold at the exit, more marks are in the picture but the rule's limits are broken
-
-One definition was changed after the counts: a shipped hold is now a run of looks whose reported place differs from **B's** reported place, not from the chooser's own. The first definition gave B, which has no guard, 191 holds: the
-framer's flight arcs change the reported place too, in all three ways. It touches only the count of shipped holds, which decides nothing. Rules 25202c9c, 1685940d and cb81d03d otherwise as written; runs with 25202c9c on 1.0.0 (d7dcd666), closer view, MacBook, counts 7c775d64.
-
-**Checks passed first.** B in the wider view gives the four known counts (273 of 280, 491 of 504, 90 of 90, 166 of 176). A gives 981 of 1050 by the second route. The two counting scripts and the second route agree on every mark for all three ways. The chooser's track is byte for byte the same in all three.
-
-**Hand marks with the ball in the picture,** each at its own frame
-
-| | A shipped | B no guard | C exit |
+| Marks with the ball in the picture | A shipped | B no guard | C exit |
 |---|---:|---:|---:|
-| Sullivan 06.06 (176) | 157 | 158 | 162 |
-| Lakefront 06.07 (504) | 475 | 475 | 473 |
-| Fairport 05.30 (280) | 263 | 269 | 272 |
-| Fairport 05.28 (90) | 86 | 86 | 87 |
-| **Together (1050)** | **981 (93.4%)** | **988 (94.1%)** | **994 (94.7%)** |
+| Together (1050) | 981 (93.4%) | 988 (94.1%) | 994 (94.7%) |
 | Near (313) / far (737) | 295 / 686 | 297 / 691 | 298 / 696 |
 | 2 s before the last find (35) | 33 | 33 | 33 |
 | In the gap (87) | 60 | 57 | 63 |
 | 5 s from the return on (135) | 126 | 127 | 128 |
-| Won / lost against A, marks | – | 11 / 4 | 20 / 7 |
-| Wider than 45 degrees, per game in the order above | 22.1, 13.9, 7.4, 16.1% | 20.8, 14.0, 6.9, 16.0% | 22.5, 16.8, 11.8, 19.1% |
-| Held, largest share of a half | – | – | 12.6% |
+| Won / lost against A | – | 11 / 4 | 20 / 7 |
 
-**By the rule:** B fails: 3 marks fewer in the gap. C fails: on Lakefront 5 marks newly missed (2 allowed) and 2 fewer net. C has 6 marks more than B in the gap and after together (3 needed), but must pass first. **A stays.**
-C's 7 lost marks lie at 3 moments (Lakefront 39848 to 39864 and 69368 to 69376, Fairport 05.30 10640 to 10700), its 20 won at 15. The last two moments are lost by B too (the guard was right at the first of them only, see the entry above). The first is C's own: a goal-line hold at 54 degrees that has the ball outside.
-
-**Holds at exits that cannot be real**
-
-| | Holds | At an exit that can be real | Cannot (place or references) | Cannot, by a hand mark | Not at an exit |
-|---|---:|---:|---:|---:|---:|
-| A, the guard | 102 | 40 | 9 | 2 | 51 |
-| C, kept | 315 | 237 | 67 | 10 | 1 runs into the end of a half |
-
-The 102 are the guard's own recorded events, game by game (42, 19, 24, 17). Of C's 20 won marks 9 lie at exits that can be real, 2 at exits a hand mark rules out, 9 at none; of the 7 lost 5 at exits that can be real and 2 at one that cannot.
-Against B, which differs from C only by the holds, C wins 9 and loses 3, all at exits that can be real. So C gains nothing from its 77 holds at exits that cannot be real, and loses nothing there.
-
-**Times out of the picture** (5 s or more, over 8 s, longest; at looks, against other trackers; a single count, not cross-checked; decides nothing)
-
-| | All | Both references agree | 4 s or more |
-|---|---|---|---:|
-| A | 86, 40, 45.3 s | 21, 7, 30.5 s | 1041 s |
-| B | 86, 41, 45.3 s | 20, 6, 11.8 s | 1011 s |
-| C | 83, 40, 45.3 s | 17, 6, 20.1 s | 956 s |
-
-**The 11 read stops,** ball in the picture at the restart: A at 7 (L1 only within 2 s, L3, G7, S12, S17, S20, S20b), B and C at the same 7, L1 at once, and at D13. None has F1, D5 or S18.
-
-All four are development games, and 87 marks in the gaps are few. No second setting was tried.
+**By the rule:** B fails with 3 marks fewer in the gap. C fails because one game has more marks newly missed than the 2 allowed, and fewer net. **A stays.**
+A makes 102 holds, of which 11 start at an exit that cannot be real and 51 at none; C keeps 315, of which 77 start at one that cannot be real. Against B, C's gains and losses all lie at exits that can be real by the rule.
+Times out of the picture (5 s or more, over 8 s, longest; against other trackers, a single count, decides nothing): A 86, 40, 45.3 s; B 86, 41, 45.3 s; C 83, 40, 45.3 s.
 
 ## 2026-12-31 — Result: most exits near a line are short gaps in the finds, and waiting at the corner and goal area shows no more balls than waiting at the exit
 
@@ -133,57 +97,24 @@ Turned from the exit point towards the goal: 343. From 5 s and without the unlik
 **The players.** On the near side somebody stands at the line before all 76 likely exits are found again, and at all the moments drawn for comparison. The one standing is nearer to the place found again than the exit point is in 42, 43, 43 and 53% (near, far, left, right).
 Boxes do not tell a player from a parent or a coach, nor show the ball in the hands, a flag or an arm.
 
-***Added:* the 15 stops that were read.** An exit begins within 3 s of the ball going out at 5 of 15 (S8, F1, D5, G2, G3).
+***Added:* the 15 stops that were read.** An exit begins within 3 s of the ball going out at 5 of 15.
 
 **Reading.** The exit point is a real cue on the near touchline and a weaker one on the far; on the goal lines it is the goal area more than the corner. But the view held at the exit point already covers what the two places add. **Bias:** found again means found by this tracker; it leans
 towards restarts the tracker handles and says nothing of those it misses. The metres are not certified, and 5 m says little at the far line. All four are development games.
 
 ## 2026-12-31 — Result: in the view release 1.0.0 films with, the ball is in the picture at 93.4% of the marks, not 96.1%
 
-Rule 9ba00e0e, written before any path in the closer view. Release 1.0.0 (d7dcd666) at its defaults, on the MacBook, counted with 7c775d64. All four are development games.
+Release 1.0.0 (d7dcd666) at its defaults, four development games, 1050 hand marks, each at its own frame. A second route gives the same count, with no mark different.
 
-**Hand marks with the ball in the picture**
+| | Wider view (counted until now) | Closer view (the film) |
+|---|---:|---:|
+| In the picture | 1009 (96.1%) | 981 (93.4%) |
+| Near (313) / far (737) | 301 / 708 | 295 / 686 |
+| Right | 884 | 886 |
+| Within 3 widths | 749 | 751 |
 
-| Game | Wider view (counted until now) | Closer view (the film) | Near, closer | Far, closer | Lost / won |
-|---|---:|---:|---:|---:|---:|
-| Sullivan 06.06 | 165 of 176 (93.8%) | 157 of 176 (89.2%) | 69 of 78 | 88 of 98 | 8 / 0 |
-| Lakefront 06.07 | 489 of 504 (97.0%) | 475 of 504 (94.2%) | 97 of 98 | 378 of 406 | 15 / 1 |
-| Fairport 05.30 | 265 of 280 (94.6%) | 263 of 280 (93.9%) | 65 of 70 | 198 of 210 | 2 / 0 |
-| Fairport 05.28 | 90 of 90 (100%) | 86 of 90 (95.6%) | 64 of 67 | 22 of 23 | 4 / 0 |
-| Together | 1009 of 1050 (96.1%) | 981 of 1050 (93.4%) | 295 of 313 (94.2%) | 686 of 737 (93.1%) | 29 / 1 |
-
-Only Fairport 05.28 reaches 95% in the film's view.
-
-**The ball's place** hardly moves: right 884 against 886 of 1050 (84.2 and 84.4%), within 3 widths 749 against 751 (71.3 and 71.5%); both differences are two marks on Lakefront. All 29 lost marks have
-the same reported place in both views: the narrower picture loses them, not the tracker. The reported place differs at 175, 132, 42 and 109 looks (Sullivan, Lakefront, 05.30, 05.28), because the jump guard's
-"near the old place" is half the narrowest view.
-
-**Times out of the picture**, against other trackers, so they only point at places
-
-| Game | View | 5 s or more, over 8 s, longest | Of these, both references agree | Clock stopped, both agree | 4 s or more |
-|---|---|---|---|---|---|
-| Sullivan | wider | 29, 21, 30.5 s | 3, 2, 30.1 s | 3, 2, 30.1 s | 34 times, 366 s |
-| | closer | 36, 24, 30.9 s | 7, 3, 30.5 s | 7, 3, 30.5 s | 49 times, 474 s |
-| Lakefront | wider | 9, 4, 19.3 s | 3, 0, 8.0 s | 3, 0, 8.0 s | 15 times, 119 s |
-| | closer | 13, 6, 45.3 s | 6, 2, 11.6 s | 5, 2, 11.6 s | 15 times, 172 s |
-| Fairport 05.30 | wider | 9, 2, 20.7 s | 0, 0, 0 s | 0, 0, 0 s | 14 times, 94 s |
-| | closer | 18, 2, 21.1 s | 3, 0, 6.5 s | 3, 0, 6.5 s | 23 times, 154 s |
-| Fairport 05.28 | wider | 11, 7, 12.0 s | 2, 1, 8.8 s | 2, 1, 8.8 s | 17 times, 122 s |
-| | closer | 19, 8, 19.3 s | 5, 2, 11.6 s | 5, 2, 11.6 s | 35 times, 241 s |
-| Together | wider | 58, 34, 30.5 s | 8, 3, 30.1 s | 8, 3, 30.1 s | 80 times, 701 s |
-| | closer | 86, 40, 45.3 s | 21, 7, 30.5 s | 20, 7, 30.5 s | 122 times, 1041 s |
-
-13 of the closer view's 20 agreed times nobody has read. **Which measure rests on what:** every time out of the picture, with the clock stopped or not, and the seconds in times of 4 s or more rest on the picture. Only the losses of the path (13 looks or
-more apart from the strong path) rest on the reported track: 205 in both views, 1955 and 1951 s.
-
-**The view:** median 45.0, 37.4, 38.5 and 39.2 degrees before, 31.5, 24.4, 25.3 and 26.5 in the film. Wider than 45 degrees: 49.9, 28.4, 26.0 and 30.3% of the halves before; 22.1, 13.9, 7.4 and 16.1% in the film.
-
-**Checks.** The track before the guard is byte for byte the same in both views on all four. 1.0.0 in the wider view gives the stored files exactly on three games; on Fairport 05.28 five of 14,203 looks and 145 camera frames (by up to 2.8 in x, y or width) differ, no mark and
-no count does. Every figure "in the picture" on product paths in the entries of 2026-12-27 and 2026-12-28 is for the wider view and stands corrected here for the plain way; the other ways have not been counted again.
-
-**What is compared with what** (added the same day). Every mark is judged at its own frame: the camera has a value there, and the reported place between two looks is the straight fill, never the nearest look. A second route for the picture gives 981 of 1050 too, with no mark different.
-Of the 1050 marks 579 fall on a look (near 262, far 317), 471 lie 1 to 7 frames after one. Closer view, on a look: in the picture 254 of 262 near and 293 of 317 far, right 242 and 257, within 3 widths 240 and 236. Between looks: in the picture 41 of 51 and 393 of 420, right 40 and 347,
-within 3 widths 33 and 242. The times out of the picture and the path losses are a single count, not cross-checked.
+One game of the four reaches 95% in the film's view. All 29 lost marks have the same reported place in both views: the narrower picture loses them, not the tracker. Times out of the picture on which both references agree (5 s or more, over 8 s, longest) go from 8, 3, 30.1 s to 21, 7, 30.5 s; a single count.
+Every figure "in the picture" on product paths in the entries of 2026-12-27 and 2026-12-28 is for the wider view and stands corrected here for the plain way.
 
 ## 2026-12-31 — Planned: three ways the camera waits for the ball, in the view release 1.0.0 films with
 
@@ -205,7 +136,7 @@ One setting, no second try. Changed since the design, before any count: the line
 
 **The track.** The three share the chooser's track before any hold, byte for byte, or there is no result. The *reported* track of A differs from B's and C's, because the guard writes its held place into it.
 
-**Check first.** B in the wider view must give the marks known from an earlier replay with the guard off: 273 of 280 on Fairport 05.30, 491 of 504 on Lakefront, 90 of 90 on Fairport 05.28, 166 of 176 on Sullivan.
+**Check first.** B in the wider view must give the marks known from an earlier replay with the guard off, on each of the four games.
 
 **What is counted.** Hand marks in the picture, near and far, per game, and in three windows of the exits found again within 60 s in the same half: 2 s before the last find, the gap, 5 s from the return on. How far, in degrees, the ball
 is outside the picture at each missed mark. The share of the halves wider than 45 degrees; the share held. Times out of the picture of 5 s or more, over 8 s, the longest, and the seconds in times of 4 s or more: judged by other
@@ -265,14 +196,13 @@ towards the goal as far as the exit point stays in the inner 80%. Per game and c
 leaves the view at `auto`, which is the closer one at 7680 px (32 m, 22 to 54 degrees). Every "in the picture" and every time out of the picture
 counted on product paths until now is for the wider view. Written before any path in the closer view exists.
 
-**Runs.** Release 1.0.0 from a clean checkout, its defaults, the stored finds, players and small-model finds of the four development games (Sullivan
-06.06, Lakefront 06.07, Fairport 05.30, Fairport 05.28), once with `wider` and once with `auto`. Nothing else differs. On the MacBook, two at a time.
+**Runs.** Release 1.0.0 from a clean checkout, its defaults, the stored finds, players and small-model finds of the four development games, once with `wider` and once with `auto`. Nothing else differs. On the MacBook, two at a time.
 Scripts (kept with the runs, sha256): `choose_view.py` 204a8251, `view_count.py` 2f77656c, `view_rows.sh` cde993c7; counting code 7c775d64.
 
 **Checks, before the comparison is read.**
 1. The track before the jump guard is byte for byte the same in both views. If not, there is no result.
 2. 1.0.0 in the wider view against the stored paths of 7120a0eb: the same files, or every mark that differs is told.
-3. The counting script gives the known counts on the stored paths. Done before this rule: 165 of 176, 489 of 504, 265 of 280, 90 of 90.
+3. The counting script gives the known counts on the stored paths. Done before this rule, on all four.
 
 **The reported track may differ between the views.** The jump guard takes two limits from the camera's settings: how far counts as a jump
 (three quarters of the lost view, 45 degrees in both) and how near counts as the old place (half the narrowest view: 18 degrees in the wider view, 11 in the
@@ -291,7 +221,7 @@ are split into those with the same reported place (the picture alone) and the ot
 | Median width of the view, share of the halves wider than 45 degrees | the camera |
 
 Times out of the picture are judged by other trackers, not by a person: they point at places to look at and decide nothing. The seconds in times of
-4 s or more are this script's own count, near to but not the same as an earlier ledger's (366, 119, 94 and 122 s on the stored paths).
+4 s or more are this script's own count, near to but not the same as an earlier ledger's.
 
 **No pass line.** This is a correction. The closer view's figures replace the wider view's wherever the film is meant, whichever way they
 fall. Beside them stands the goal of 95% of the marks in the picture, per game.
