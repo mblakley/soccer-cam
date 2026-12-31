@@ -970,3 +970,11 @@ is answered.
 
 786 extra positive draws shared over the kept looks by miss share, and every screened negative of the kept outranked
 looks; each replaces an ordinary item of its kind (hard_arm.py). One dose. Same trainer and flags as the control.
+
+## 2026-12-31: placing marks of a held game on their frames (rule fixed before matching)
+
+Each mark whose marked picture is stored is matched against the decoded frames within 100 frames of where the record
+puts it, by mean squared difference of the whole frame at a quarter scale and, separately, of a 256 px square around
+the mark at full scale. A mark is **placed** when both are smallest at the same frame, the next best whole-frame
+difference is at least 1.2 times the smallest, and that frame is not at the edge of the search. Otherwise it is
+dropped and counted. No model output on the game is read. A mark with no stored picture is not placed by this rule.
