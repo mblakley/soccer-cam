@@ -4,6 +4,27 @@ Each experiment has: hypothesis, method, result, conclusion. Failures are as val
 
 *Shortened on 2026-12-31:* the per-game details of the eight entries of this date were taken out after the results were written. No rule, total or verdict changed.
 
+## 2026-12-31 — Result: the release's camera loses its chosen place at 2.1% of looks, four fifths of it because of the jump guard; most missed balls are missed because the place is wrong
+
+Rule: the entry below. Release 1.0.0 (d7dcd666), closer view, four development games, 41,562 looks in the halves, 40,962 with a chosen place.
+**One check failed.** The measuring camera loses the place more often than the release without its guard, in all four games. So "too fast" and "smoothing" are not told apart, and the release without its guard was used in its place, added after the count.
+
+| Cause | looks outside | share |
+|---|---|---|
+| jump guard, or the way back from it | 701 | 80% |
+| no crop inside the recording holds it (nearly all one game, downwards, at most 1.6 s) | 98 | 11% |
+| the rendered window differs from the planned aim | 44 | 5% |
+| too fast or smoothing, not told apart | 33 | 4% |
+| together | 876 | 2.1% of looks |
+
+A further 0.8% of looks have it in the outer 10%. 222 episodes, 93 of a single look, 88 of 2 s or more, 5 of 5 s or more, longest 9.8 s.
+Without the guard the place is outside at 0.52% of looks. That camera has it in the picture at 608 of the 628 looks where the guard held another place, within the same limits: speed does not force the loss there.
+
+**At the marks** (1,045 with a chosen place), a crop centred on the chosen place against the release: won 19, lost 10 with the crop inside the recording; won 30, lost 9 with the release's own looseness. The same figures were counted before over 834 marks; the other 211 add none. 10 of the won marks, in 5 moments, are the guard's. At none of the lost marks is the chosen place right.
+**What is left.** The release misses 69 marks. At 36 a crop on the chosen place does not show the ball either, and the place is right at none of them (median 29 degrees off); 3 have no place. Without the guard 62 are missed; at 48 of them the place is well inside the picture and wrong. Holding the place perfectly could win at most 10 more, in 8 moments, 8 of them in one game.
+*Checks:* "in the picture" gives the known 981 of 1,050 mark by mark, and 988 without the guard; the looks named "guard" by comparing tracks are exactly those of the guard's own log (773). Not cross-checked: the split of the other causes.
+**Not changed:** the camera. The release without its guard failed the pass line earlier the same day, and nothing here alters that.
+
 ## 2026-12-31 — Planned: how often the release's camera loses its own chosen place, and why
 
 **Why.** In the result below a crop simply centred on the chosen place shows more balls than the release's camera. So the camera does not always hold the place it was given. Which part of it lets go? A diagnosis on release 1.0.0 (d7dcd666), closer view, four development games. No camera is changed or judged. Written before anything was counted.
