@@ -2,6 +2,43 @@
 
 Each experiment has: hypothesis, method, result, conclusion. Failures are as valuable as successes.
 
+## 2026-12-31 — Planned: the picture counts again in the view release 1.0.0 films with
+
+**Why.** The replay script of the counts of 2026-12-27 and 2026-12-28 asked for the wider view (45 m of field, 36 to 66 degrees). Release 1.0.0 (d7dcd666)
+leaves the view at `auto`, which is the closer one at 7680 px (32 m, 22 to 54 degrees). Every "in the picture" and every time out of the picture
+counted on product paths until now is for the wider view. Written before any path in the closer view exists.
+
+**Runs.** Release 1.0.0 from a clean checkout, its defaults, the stored finds, players and small-model finds of the four development games (Sullivan
+06.06, Lakefront 06.07, Fairport 05.30, Fairport 05.28), once with `wider` and once with `auto`. Nothing else differs. On the MacBook, two at a time.
+Scripts (kept with the runs, sha256): `choose_view.py` 204a8251, `view_count.py` 2f77656c, `view_rows.sh` cde993c7; counting code 7c775d64.
+
+**Checks, before the comparison is read.**
+1. The track before the jump guard is byte for byte the same in both views. If not, there is no result.
+2. 1.0.0 in the wider view against the stored paths of 7120a0eb: the same files, or every mark that differs is told.
+3. The counting script gives the known counts on the stored paths. Done before this rule: 165 of 176, 489 of 504, 265 of 280, 90 of 90.
+
+**The reported track may differ between the views.** The jump guard takes two limits from the camera's settings: how far counts as a jump
+(three quarters of the lost view, 45 degrees in both) and how near counts as the old place (half the narrowest view: 18 degrees in the wider view, 11 in the
+closer). It writes the held place into the reported track as well. So the looks and marks where the reported place differs are counted, and the changes at marks
+are split into those with the same reported place (the picture alone) and the others.
+
+**What is counted**, per game and over the four games together:
+
+| Measure | Rests on |
+|---|---|
+| Hand marks with the ball in the picture, all, near (y of 1000 px or more), far; won and lost | the picture |
+| Times out of the picture: how many of 5 s or more, how many over 8 s, the longest; seconds in times of 4 s or more | the picture, against the strong path |
+| The same with the clock stopped where a place was read (`stopped_clock`) | the picture |
+| Hand marks right, and within 3 ball widths | the reported track only |
+| Losses of the path (13 looks or more, 5 s, apart from the strong path) | the reported track only |
+| Median width of the view, share of the halves wider than 45 degrees | the camera |
+
+Times out of the picture are judged by other trackers, not by a person: they point at places to look at and decide nothing. The seconds in times of
+4 s or more are this script's own count, near to but not the same as an earlier ledger's (366, 119, 94 and 122 s on the stored paths).
+
+**No pass line.** This is a correction. The closer view's figures replace the wider view's wherever the film is meant, whichever way they
+fall. Beside them stands the goal of 95% of the marks in the picture, per game.
+
 ## 2026-12-28 — Stopped: the closer reading of the unseen game; "at most 4 losses" stays not proven
 
 Rule 33e4fc8b, part B. The reading stopped in its first place, because the machine with the recordings could not be reached, and was then dropped. Of the 18 open times only seven frames of the first (5280 to 5360) were read again; the first pass had positions at all seven, within 2 px. Nothing was judged anew: the plain product has 4 confirmed losses of 5 s or more, at most 22, and the line stays **not proven**. The order and the frames of the 18 times stand in the rule, should the reading be taken up again.
