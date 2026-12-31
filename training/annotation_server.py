@@ -1823,7 +1823,11 @@ async def submit_far_label(set_id: str, result: dict):
     "x": float|null, "y": float|null,
     "distractors": [[x, y], ...] (optional),
     "d_px": float, "size_source": "human"|"none" (optional),
+    "drag_px": float, "zoom": float (optional, with a drawn size: screen px dragged
+    and screen px per source px while drawing),
     "visibility": "barely"|"not_fully_clear"|"clear" (optional; absent = not said)} — all coords SOURCE pixels.
+
+    On ``out_of_play``, x/y are optional: where the dead ball is, when it was clicked.
 
     ``obscured`` = the game ball is hidden but the annotator marks where it is
     (selector/occlusion GT). ``distractors`` = ball-like objects that are NOT the
@@ -1853,6 +1857,10 @@ async def submit_far_label(set_id: str, result: dict):
         if 0 < d_px < 5000:  # also rejects nan/inf
             row["d_px"] = round(d_px, 1)
             row["size_source"] = "human"
+            for key in ("drag_px", "zoom"):
+                value = result.get(key)
+                if isinstance(value, int | float) and 0 < value < 100000:
+                    row[key] = round(float(value), 3)
     elif result.get("size_source") == "none":
         row["size_source"] = "none"
     # how well the ball could be seen: additive; absent means "not said"

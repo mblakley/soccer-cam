@@ -104,7 +104,8 @@
   <b>far ball to review</b>. The arrow points at the marked ball from below-left (tip stops short so the ball
   stays visible): green = hint not yet reviewed (amber = the frame has no hint), red = saved (you accepted or placed it; saved rows with a non-human source show purple).
   <b>Click</b> the ball to fix it, or <kbd>C</kbd> to accept the hint (both auto-advance to the next far ball).
-  <kbd>N</kbd> no game ball visible (off-screen, hidden, or a different ball), <kbd>O</kbd> out of play.
+  <kbd>N</kbd> no game ball visible (off-screen, hidden, or a different ball), <kbd>O</kbd> out of play: the answer is saved at once, then click the dead ball to store where it is (dashed
+  grey circle), or press <kbd>O</kbd> again to go on without a place.
   The close-up (right of the frame) shows the native pixels ×4 around the mark, or around the pointer while it is over the frame. <kbd>B</kbd> then click = ball <b>obscured</b> at that spot
   (dashed yellow circle). <kbd>1</kbd>–<kbd>3</kbd> (optional) say how well the ball is seen: barely at all, visible but not fully
   clear, clear and obvious; press it before the click, or on an answered frame to add it. <kbd>D</kbd> toggles <b>distractor</b> mode: click each ball-like decoy (orange ✕,
@@ -228,6 +229,7 @@ function show(){
   document.getElementById("progLbl").textContent=`${done} / ${n}`;
   document.getElementById("progBar").style.width=(100*done/n)+"%";
   showVis();
+  if (pending==="out") setPending("ball");  // the optional click belongs to the item just answered
   off=0; newItem=true; loadView();
 }
 
@@ -341,6 +343,10 @@ function draw(){
   if (lab && lab.action==="obscured" && lab.x!=null){ const ox=lab.x-f.crop_x0, oy=lab.y-f.crop_y0;
     ctx.strokeStyle="#ffd24a"; ctx.lineWidth=Math.max(2,3*k); ctx.setLineDash([6*k,4*k]);
     ctx.beginPath(); ctx.arc(ox,oy,Math.max(6,10*k),0,2*Math.PI); ctx.stroke(); ctx.setLineDash([]);
+  } else if (lab && lab.action==="out_of_play" && lab.x!=null){
+    const ring=(colour,width,dash)=>{ ctx.strokeStyle=colour; ctx.lineWidth=width; ctx.setLineDash(dash);  // wider than the ball
+      ctx.beginPath(); ctx.arc(lab.x-f.crop_x0,lab.y-f.crop_y0,Math.max(18,22*k),0,2*Math.PI); ctx.stroke(); ctx.setLineDash([]); };
+    ring("rgba(0,0,0,.7)",Math.max(3,5*k),[]); ring("#cfd8dc",Math.max(2,3*k),[4*k,6*k]);
   } else if (lab && lab.action==="ball" && lab.x!=null){
     arrowMark(lab.x-f.crop_x0, lab.y-f.crop_y0, lab.source==="human"?"var(--color-record)":"#9b59ff", false, k);
   } else if (!lab || lab.action==="none"){  // "none" = only decoys marked, game ball unjudged
@@ -419,7 +425,7 @@ function endSizing(){ sizing=null; sizeLbl.style.display="none"; if (frames.leng
 // Ball / obscured click: press on the ball centre and drag outward to give its size (circle radius =
 // drag distance in source px, so zoom is accounted for). Under SIZE_MIN screen px it is a plain click
 // ("no human size"). Pan with Shift+drag or the right/middle button; in distractor mode a drag still pans.
-const SIZE_MIN=4;
+const SIZE_MIN=6;
 let sizing=null;  // {cx,cy (natural px at the press), r (natural px, 0 until a real drag), fidx, action}
 const sizeLbl=document.createElement("div");
 sizeLbl.style.cssText="position:fixed;display:none;z-index:9;pointer-events:none;background:rgba(0,0,0,.75);color:#fff;padding:2px 8px;border-radius:10px;font-size:13px";
@@ -446,6 +452,7 @@ view.addEventListener("pointermove",(e)=>{
   if (sizing){
     const dist=Math.hypot(dx,dy);
     sizing.r = dist>=SIZE_MIN ? dist/z : 0;   // natural (= source) px
+    sizing.drag = dist; sizing.zoom = z;       // as drawn: screen px dragged, screen px per source px
     if (sizing.r>0){ draw(); sizeCircle(sizing.cx,sizing.cy,sizing.r);
       sizeLbl.textContent=`Ø ${(2*sizing.r).toFixed(1)} px`; sizeLbl.style.left=(e.clientX+14)+"px"; sizeLbl.style.top=(e.clientY+14)+"px"; sizeLbl.style.display="block"; }
     else { sizeLbl.style.display="none"; draw(); }
@@ -460,7 +467,8 @@ view.addEventListener("pointerup",(e)=>{
     const sz=sizing; endSizing();
     if (frame().frame_idx!==sz.fidx || pending!==sz.action) return;  // the frame or mode changed mid-drag: drop it
     const f=frame(); const gx=f.crop_x0+sz.cx, gy=f.crop_y0+sz.cy;
-    const size = sz.r>0 ? {d_px:Math.round(2*sz.r*10)/10, size_source:"human"} : {size_source:"none"};
+    const size = sz.r>0 ? {d_px:Math.round(2*sz.r*10)/10, size_source:"human",
+      drag_px:Math.round(sz.drag*10)/10, zoom:Math.round(sz.zoom*1000)/1000} : {size_source:"none"};
     post(pending, gx, gy, size); setPending("ball");
     return;
   }
@@ -498,9 +506,10 @@ async function sendRow(row){
     body:JSON.stringify(row)}); }catch(err){ console.error(err); }
 }
 // Primary game-ball state (ball / obscured / not_visible / out_of_play). Preserves the
-// frame's decoy marks, then auto-advances.
-async function post(action,x,y,size){
+// frame's decoy marks, then auto-advances (unless told to stay).
+async function post(action,x,y,size,stay){
   if (!ready()) return;   // the frame on screen is not this one yet
+  if (action==="out") action="out_of_play";  // the click that places a dead ball
   const f=frame(); const old=labels[f.frame_idx];
   const row={frame_idx:f.frame_idx,action,x:x??null,y:y??null,source:"human"};
   if (size) Object.assign(row,size);   // d_px + size_source:"human", or size_source:"none" for a plain click
@@ -508,7 +517,16 @@ async function post(action,x,y,size){
   vis=null;
   if (old && old.distractors && old.distractors.length) row.distractors=old.distractors;
   await sendRow(row);
-  setTimeout(advanceReview,120);
+  if (!stay) setTimeout(advanceReview,120);
+}
+// Out of play: the answer is saved at once, then one optional click stores where the dead ball is.
+// O again (or the arrows) goes on without a place.
+function markOut(){
+  if (!ready()) return;
+  if (pending==="out"){ setPending("ball"); advanceReview(); return; }
+  setPending("out");
+  document.getElementById("kindLbl").textContent="out of play saved: click the ball, or O again";
+  post("out_of_play",null,null,undefined,true);
 }
 // A decoy-ball mark: appends to the frame's distractors ("none" = game ball still
 // unjudged), never auto-advances — mark them all, then judge the game ball.
@@ -541,11 +559,12 @@ function finish(){ document.getElementById("stage").style.display="none"; docume
 
 document.getElementById("bConfirm").onclick=()=>{ const f=frame(); post("ball",f.hint_x,f.hint_y); };
 document.getElementById("bNot").onclick=()=>post("not_visible",null,null);
-document.getElementById("bOut").onclick=()=>post("out_of_play",null,null);
+document.getElementById("bOut").onclick=markOut;
 function setPending(x){ pending=x;
   document.getElementById("bObsc").classList.toggle("primary", x==="obscured");
   document.getElementById("bDist").classList.toggle("primary", x==="distractor");
-  view.style.cursor = x==="ball" ? "crosshair" : x==="obscured" ? "cell" : "copy"; }
+  document.getElementById("bOut").classList.toggle("primary", x==="out");
+  view.style.cursor = x==="ball" ? "crosshair" : x==="obscured"||x==="out" ? "cell" : "copy"; }
 document.getElementById("bObsc").onclick=()=>setPending(pending==="obscured"?"ball":"obscured");
 document.getElementById("bDist").onclick=()=>setPending(pending==="distractor"?"ball":"distractor");
 document.getElementById("bPrev").onclick=prev;
@@ -563,7 +582,7 @@ addEventListener("keydown",(e)=>{
   else if(e.key==="b"||e.key==="B") document.getElementById("bObsc").click();
   else if(e.key==="d"||e.key==="D") document.getElementById("bDist").click();
   else if(e.key==="n"||e.key==="N") document.getElementById("bNot").click();
-  else if(e.key==="o"||e.key==="O") document.getElementById("bOut").click();
+  else if((e.key==="o"||e.key==="O") && !e.repeat) document.getElementById("bOut").click();
   else if(e.key==="Escape") setPending("ball");
   else if(e.key==="ArrowLeft") prev();
   else if(e.key==="ArrowRight") next();

@@ -134,6 +134,14 @@ reading the set's `labels.json` directly.
 `barely`, `not_fully_clear`, `clear`; keys 1 to 3). It is optional: absent means
 not said, never "clear".
 
+**A drawn ball size** (`size_source: "human"`) also keeps how it was drawn, in the set's `labels.json`: `drag_px`
+(screen px dragged, the radius) and `zoom` (screen px per source px). A drag under 6 screen px is a plain click.
+Answers saved before these fields existed have neither, and could be drawn from 4 screen px.
+
+**An `out_of_play` answer may name a place** (`x`, `y` in the set's `labels.json`): where the dead ball is, if the
+person clicked it. It is optional, `merge_label_sets` does not carry it into `ball_labels.jsonl`, and the frame still
+counts as no ball in play.
+
 ## Holding labels out
 
 **Which held-out games earlier models had already seen (traced from the run records, 2026-12-30).**

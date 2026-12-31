@@ -57,3 +57,30 @@ def test_visibility_is_optional_and_only_known_values_are_stored(tmp_path, monke
     rows = {r["frame_idx"]: r for r in json.loads((d / "labels.json").read_text())}
     assert rows[1]["visibility"] == "barely"
     assert "visibility" not in rows[2] and "visibility" not in rows[3]
+
+
+def test_a_drawn_size_keeps_how_it_was_drawn_and_a_dead_ball_keeps_its_place(
+    tmp_path, monkeypatch
+):
+    monkeypatch.setattr(srv, "FAR_LABEL_DIR", tmp_path)
+    d = tmp_path / "s"
+    d.mkdir()
+    (d / "manifest.json").write_text(json.dumps({"frames": []}))
+    c = TestClient(srv.app)
+    drawn = {"d_px": 9.5, "size_source": "human", "drag_px": 14.25, "zoom": 3.0}
+    c.post(
+        "/api/far-label/s/result",
+        json={"frame_idx": 1, "action": "ball", "x": 1.0, "y": 2.0, **drawn},
+    )
+    c.post(
+        "/api/far-label/s/result",
+        json={"frame_idx": 2, "action": "out_of_play", "x": 5.0, "y": 6.0},
+    )
+    c.post(
+        "/api/far-label/s/result",
+        json={"frame_idx": 3, "action": "ball", "x": 1.0, "y": 2.0, "zoom": 3.0},
+    )
+    rows = {r["frame_idx"]: r for r in json.loads((d / "labels.json").read_text())}
+    assert rows[1]["drag_px"] == 14.25 and rows[1]["zoom"] == 3.0
+    assert rows[2]["action"] == "out_of_play" and (rows[2]["x"], rows[2]["y"]) == (5, 6)
+    assert "zoom" not in rows[3] and "drag_px" not in rows[3]
