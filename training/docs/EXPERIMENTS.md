@@ -4,6 +4,13 @@ Each experiment has: hypothesis, method, result, conclusion. Failures are as val
 
 *Shortened on 2026-12-31:* the per-game details of the eight entries of this date were taken out after the results were written. No rule, total or verdict changed.
 
+## 2026-12-31 — Planned: what a find's score says, by range and by game
+
+**Why.** The chooser charges a find -log(score) and a missed look 2.1, so a find under 0.1225 costs more than none. Where the ball's find is there and not chosen it loses by little, mostly in score. Is that line too high for far balls, or for a game the detector has not seen? A description of release 1.0.0 (d7dcd666) on four development games; nothing is changed or fitted. Written before any score was read.
+**Range** by the expected width of the ball at the find: far under 6 px, middle 6 to 10, near 10 or more. **The ball's find** is the best-scoring one within 3 ball widths of a hand mark, on the 579 marks that fall on a look.
+**Counted:** the scores of the ball's finds and of the others, by range and by game, with the share under the line; the same for all finds of the halves, without truth; the share of finds that are the ball, by score and range; and at the marks where the ball's find is not chosen, whether the chosen one is in the same range with a score at least as high. A rule that rises with score and depends on range alone cannot turn such a look by its own finds.
+**Not to be seen here:** a ball under the detector's floor of 0.05. No pass line.
+
 ## 2026-12-31 — Result: the release's camera loses its chosen place at 2.1% of looks, four fifths of it because of the jump guard; most missed balls are missed because the place is wrong
 
 Rule: the entry below. Release 1.0.0 (d7dcd666), closer view, four development games, 41,562 looks in the halves, 40,962 with a chosen place.
