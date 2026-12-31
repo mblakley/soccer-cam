@@ -114,6 +114,11 @@ no half held for more than 15%. C goes forward over B only if it passes and has 
 **Known weakness.** Nothing marks when the ball is out of play inside a half, so losses in play and out of play cannot be told apart, and few marks lie in the windows. All four games are development games.
 Counting scripts (kept with the runs, sha256): `policy_count.py` f70fc148, `exit_windows.py` b117032d, `policy_rows.sh` 56e50a94.
 
+**Added after the restart table and before any path of B or C in the closer view was counted:** how many holds start at an exit that cannot be real, by that table's rule (cb388ced: found again deep inside, a hand mark, or both references, within 4 s).
+C holds at exits only, so each of its holds has that exit's kind. A shipped hold is a run of looks whose reported place is more than 1 px from the chooser's own; it starts at an exit if its first look lies after the last find and not after the return,
+and otherwise at none, because the jump guard also acts far from the lines. B has none. The marks won and lost, C against A and B, and B against A, are told by the kind of exit whose window (2 s before the last find to 5 s after the return) they lie in.
+Exits that are unlikely by a hand mark stand apart: the same marks would judge them. It decides nothing; the pass line stays. `holds_real.py` dc9df2d1.
+
 ## 2026-12-31 — Planned: where the ball is found again after it leaves near a line, against the places the laws of the game restart at
 
 **Why.** A throw-in is taken where the ball went out; after a goal line it is a corner kick, a goal kick or, after a goal, the centre spot. If the ball is found
