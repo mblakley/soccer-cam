@@ -131,7 +131,7 @@ merges either, and `append_label_rows` refuses such a row. Score against them by
 reading the set's `labels.json` directly.
 
 **Far-labeler answers may say how well the ball was seen** (`visibility` in the set's `labels.json`:
-`clear`, `streaked`, `partly_hidden`, `hidden`, `unsure`; keys 1 to 5). It is optional: absent means
+`barely`, `not_fully_clear`, `clear`; keys 1 to 3). It is optional: absent means
 not said, never "clear".
 
 ## Holding labels out

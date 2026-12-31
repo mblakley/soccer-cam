@@ -1754,7 +1754,7 @@ def _load_far_manifest(set_id: str) -> dict:
         return json.load(f)
 
 
-FAR_VISIBILITY = ("clear", "streaked", "partly_hidden", "hidden", "unsure")
+FAR_VISIBILITY = ("barely", "not_fully_clear", "clear")
 
 
 def _load_far_labels(set_id: str) -> dict[int, dict]:
@@ -1823,8 +1823,7 @@ async def submit_far_label(set_id: str, result: dict):
     "x": float|null, "y": float|null,
     "distractors": [[x, y], ...] (optional),
     "d_px": float, "size_source": "human"|"none" (optional),
-    "visibility": "clear"|"streaked"|"partly_hidden"|"hidden"|"unsure" (optional;
-    absent = not said)} — all coords SOURCE pixels.
+    "visibility": "barely"|"not_fully_clear"|"clear" (optional; absent = not said)} — all coords SOURCE pixels.
 
     ``obscured`` = the game ball is hidden but the annotator marks where it is
     (selector/occlusion GT). ``distractors`` = ball-like objects that are NOT the
