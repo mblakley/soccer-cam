@@ -965,3 +965,8 @@ is answered.
   three differences in far marks in the top two positive; median and mean at least +10 of 317; at least two of the three
   A2 runs at 256 or more; mean difference positive on at least 3 of 4 judged games; mean near loss at most 5 and the
   qualifying runs at 231 of 262 or more; the mean far difference still positive with the most favourable passage removed.
+
+### A2: the dose, fixed before any training
+
+786 extra positive draws shared over the kept looks by miss share, and every screened negative of the kept outranked
+looks; each replaces an ordinary item of its kind (hard_arm.py). One dose. Same trainer and flags as the control.
