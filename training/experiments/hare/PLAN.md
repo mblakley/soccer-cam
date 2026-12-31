@@ -915,3 +915,13 @@ game is reported.
 far recall among epochs whose near recall is no more than 2 points under ref's and whose false finds are at most
 1.10 times ref's (ref's count plus 2 when ref has fewer than 20). Of the epochs within 0.5 point of the best, the
 earliest. If none meets both, the best far recall under the near condition alone, marked "cap not met".
+
+## 2026-12-31: what the shipped B sees beside two kinds of training label (rule fixed before the count)
+
+For the small model's shipped training set (selection applied, each sample counted once): the negatives screened by
+a machine with no second finder, and the positives that are labels from a reference model. The shipped B reads one
+560 px tile centred on the labelled place (clipped inside the stored 768 px window) of the sample's own frame. A
+place counts as "found" when B has a find of 0.5 or more (and, separately, 0.2 or more) within 3 expected ball
+widths of it (width at least 6 px, from the camera geometry). Counts by game and by depth band. The mined negatives
+are left out: they were already refused where B had a find. B was itself trained on several of these games, so its
+finds there are not independent evidence. Counts only; nothing is dropped or changed.
