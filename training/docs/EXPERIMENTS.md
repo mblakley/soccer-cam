@@ -4,6 +4,22 @@ Each experiment has: hypothesis, method, result, conclusion. Failures are as val
 
 *Shortened on 2026-12-31:* the per-game details of the eight entries of this date were taken out after the results were written. No rule, total or verdict changed.
 
+## 2026-12-31 — Planned: how often the release's camera loses its own chosen place, and why
+
+**Why.** In the result below a crop simply centred on the chosen place shows more balls than the release's camera. So the camera does not always hold the place it was given. Which part of it lets go? A diagnosis on release 1.0.0 (d7dcd666), closer view, four development games. No camera is changed or judged. Written before anything was counted.
+**A correction of the table below:** its wins and losses are over the 834 marks with two places, not over all 1,050. The control is told again for every mark with a chosen place.
+
+**Counted, without any mark:** over all looks in the halves, how often the chosen place is outside the picture, or in its outer 10%; episodes and their lengths. The cause of each look outside is the first that fits:
+1. the jump guard gives the camera another place, or gave it one earlier in the same episode;
+2. no crop inside the recording holds the place at that lens;
+3. the planned aim holds it and the rendered window does not;
+4. too fast: a camera with the product's speed and acceleration limits and the same lens, but no smoothing, that knows the whole game loses it too; with the widest lens it would hold it, or not even then;
+5. smoothing: the limits allow it and the planner chose otherwise.
+
+The cameras of 4 are the product's own planner with its smoothness weights near zero and its dead zones at 90% of the picture. They are measuring sticks and are not counted at marks.
+**At the marks:** the same causes where the centred crop wins or loses against the release, by episode; and how often the place the camera lost was the right one.
+*Checks:* the measure of "in the picture" gives the known 981 of 1,050 mark by mark; the measuring camera keeps the lens and the limits; it loses the place less often than the release without the guard.
+
 ## 2026-12-31 — Result: the ball is often the chooser's next choice at small cost, but one crop for both routes shows hardly more balls than a crop on the chosen place
 
 Rule in the entry below, committed as 62cf6977 before the count. **Added after the count:** a crop on the chosen place alone as a control, every lens between the release's and the widest, and crops with the small blank corners the release itself allows.
