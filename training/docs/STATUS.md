@@ -1,5 +1,15 @@
 # Current Status
 
+## 2027-01-01 — A recording made close to the near line can be planned
+
+- The camera planner refused a field outline that fails the planar fit ("Invalid field geometry"), and the recording
+  got no film. The fit on viewing rays, made for such outlines (DECISIONS 2026-12-09 (d)), was tried there only when
+  the Near detector's crop was recorded, which an ordinary run does not have. The planner now always passes the
+  picture's size, as the other callers in `video_grouper/` do.
+- Outlines that pass the planar fit are planned as before: on made-up outlines the camera path, the ball's track and the
+  trajectory are the same byte for byte. An outline that fails both fits is still refused.
+- Tested with made-up outlines up to the planned camera path; no film of a real recording was made with it yet.
+
 ## 2026-12-30 — Test sets cannot be trained on
 
 - Labelling sets named `__test_` or `__oldcam_` are skipped by the trainers and by the label merger

@@ -1086,7 +1086,7 @@ def plan_clip(
         field_length_m=field_size.length_m,
         field_width_m=field_size.width_m,
         ball_diameter_m=field_size.ball_diameter_m,
-        image_size=(width, height) if near_canvas else None,
+        image_size=(width, height),
     )
     if not geometry.valid:
         raise ValueError("Invalid field geometry")
