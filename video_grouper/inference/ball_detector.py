@@ -220,6 +220,22 @@ def node_placement(session) -> dict | None:
     }
 
 
+@functools.cache
+def _lists_an_nvidia_gpu() -> bool:
+    """Whether ``nvidia-smi`` lists a card. The program can be installed where
+    there is none, and then it says so and exits with an error."""
+    import subprocess  # noqa: PLC0415
+
+    exe = shutil.which("nvidia-smi")
+    if exe is None:
+        return False
+    try:
+        done = subprocess.run([exe, "-L"], capture_output=True, timeout=10, check=False)
+    except (OSError, subprocess.SubprocessError):
+        return False
+    return done.returncode == 0 and done.stdout.startswith(b"GPU ")
+
+
 def _gpu_name() -> str | None:
     """Best-effort NVIDIA GPU name for the fallback warning (``None`` if unknown)."""
     import shutil  # noqa: PLC0415
@@ -357,13 +373,12 @@ def execution_status(
             or placement["cpu_compute_share"] > MAX_CPU_COMPUTE_SHARE
         )
     )
-    # The container toolkit brings nvidia-smi in with the card, so a CPU image
-    # that has it was handed a GPU it cannot use.
+    # A CPU image that was handed an NVIDIA card cannot use it.
     unused = (
         use_gpu
         and not requested
         and sys.platform.startswith("linux")
-        and shutil.which("nvidia-smi") is not None
+        and _lists_an_nvidia_gpu()
     )
     status: dict = {
         "providers": active,

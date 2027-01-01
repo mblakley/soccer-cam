@@ -2,6 +2,7 @@
 their build checks."""
 
 import re
+import subprocess
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -152,19 +153,39 @@ def test_the_cpu_image_offers_no_gpu(monkeypatch):
     assert ort_cuda.gpu_providers(fake) == []
 
 
-@pytest.mark.parametrize("smi", ["/usr/bin/nvidia-smi", None], ids=["gpu", "no gpu"])
-def test_the_cpu_image_says_when_it_was_handed_an_nvidia_gpu(monkeypatch, smi):
+@pytest.mark.parametrize("card", [True, False], ids=["gpu", "no gpu"])
+def test_the_cpu_image_says_when_it_was_handed_an_nvidia_gpu(monkeypatch, card):
     fake = SimpleNamespace(get_available_providers=lambda: [CPU])
     monkeypatch.setattr(ball_detector, "ort", fake)
     monkeypatch.setattr(ball_detector, "sys", SimpleNamespace(platform="linux"))
-    monkeypatch.setattr(ball_detector.shutil, "which", lambda _name: smi)
+    monkeypatch.setattr(ball_detector, "_lists_an_nvidia_gpu", lambda: card)
     session = SimpleNamespace(get_providers=lambda: [CPU])
 
     status = ball_detector.execution_status(session, True)
 
-    assert status["gpu_fallback"] is (smi is not None)
-    assert ("latest-cuda" in status.get("warning", "")) is (smi is not None)
+    assert status["gpu_fallback"] is card
+    assert ("latest-cuda" in status.get("warning", "")) is card
     assert ball_detector.execution_status(session, False)["gpu_fallback"] is False
+
+
+@pytest.mark.parametrize(
+    ("code", "output", "listed"),
+    [
+        (0, b"GPU 0: NVIDIA card (UUID: GPU-1)\n", True),
+        (9, b"NVIDIA-SMI has failed\n", False),
+        (0, b"No devices were found\n", False),
+    ],
+)
+def test_an_installed_nvidia_smi_is_not_by_itself_a_card(
+    monkeypatch, code, output, listed
+):
+    monkeypatch.setattr(ball_detector.shutil, "which", lambda _name: "nvidia-smi")
+    monkeypatch.setattr(
+        subprocess,
+        "run",
+        lambda *_args, **_kwargs: SimpleNamespace(returncode=code, stdout=output),
+    )
+    assert ball_detector._lists_an_nvidia_gpu.__wrapped__() is listed
 
 
 @pytest.mark.parametrize(
