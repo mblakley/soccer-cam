@@ -36,7 +36,8 @@ public final class SendService extends Service {
     /** When the phone first saw this stream's pictures going out. */
     private String sendingSince;
     /** What viewers get when the cut-out is on: 1080p at 5 Mbps. */
-    static final Relay.CutSettings VIEW = new Relay.CutSettings(1920, 1080, Relay.CutSettings.BITS_PER_SECOND);
+    static final Relay.CutSettings VIEW = new Relay.CutSettings(1920, 1080, Relay.CutSettings.BITS_PER_SECOND, new Score());
+    private static boolean scoreRead;
 
     private PowerManager.WakeLock awake;
     private WifiManager.WifiLock wifi;
@@ -53,8 +54,30 @@ public final class SendService extends Service {
         Relay.silent = context.getSharedPreferences("settings", Context.MODE_PRIVATE).getBoolean("silent", false);
         Route out = split ? new PhoneRoute(context, true)
                 : PhoneRoute.onWifi(context) ? new Fallback(new PhoneRoute(context, false), new PhoneRoute(context, true)) : Route.ANY;
-        return new Relay(camera, destination, login, cut ? (from, to) -> new CutOut(from, VIEW, to) : null,
+        Relay relay = new Relay(camera, destination, login, cut ? (from, to) -> new CutOut(from, VIEW, to) : null,
                 toCamera(context, split), out);
+        Score score = score(context);
+        score.refused = false;
+        if (!cut) {
+            relay.overlay = (from, to) -> new CutOut(from, Relay.CutSettings.whole(PictureSize.of(from.sps, from.hevc), score), to);
+            relay.overlayWanted = score::shown;
+            relay.overlayFailed = () -> score.refused = true;
+        }
+        return relay;
+    }
+
+    /** The score of the game being streamed, as it was when the app was last closed. */
+    static synchronized Score score(Context context) {
+        if (!scoreRead) {
+            scoreRead = true;
+            VIEW.score.restore(context.getSharedPreferences("score", Context.MODE_PRIVATE).getString("score", ""));
+        }
+        return VIEW.score;
+    }
+
+    /** Written down before going on, so that it holds even if the app is killed right after the tap. */
+    static void keepScore(Context context) {
+        context.getSharedPreferences("score", Context.MODE_PRIVATE).edit().putString("score", score(context).text()).commit();
     }
 
     static Route toCamera(Context context, boolean split) {

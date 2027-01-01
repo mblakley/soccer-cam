@@ -1,7 +1,8 @@
 # Live sender (experiment)
 
 A small Android app that takes a camera's stream (RTSP) at the field and sends it on to an RTMP or RTMPS address, such as
-YouTube Live. It either cuts a 1080p view out of the full picture, or passes an H.264 stream on unchanged. It is a test app, not
+YouTube Live. It either cuts a 1080p view out of the full picture, or passes an H.264 stream on unchanged. It can put the score on
+the video. It is a test app, not
 part of a Soccer-Cam release.
 
 ## The screens
@@ -89,6 +90,25 @@ While signed in to Team Tech Tools, "Powered by Team Tech Tools" at the bottom o
 
 "Stream without sound" (on the setup screen and during a stream; off at first, then remembered) sends silence in place of the
 camera's sound, for a field where music plays. The camera's own recording keeps its sound.
+
+## The score
+
+While a stream runs, "+1" and "−1" count the goals of both teams. The buttons must be held, so that a brush or a pocket counts nothing.
+The score is part of the video, top left, so the replay has it too. It appears with the first goal; "Show the score on the video"
+shows or hides it at any time. The names come from the Team Tech Tools game, shortened to 16 letters; otherwise they are "Us" and "Them".
+
+- A goal shows on pictures that reached the phone 2 seconds or more after the button was held, however long the video is held back
+  (`Score`). So viewers see the goal first. One taken back before it was on the video never gets there.
+- The score stays when the stream is started again or the app is closed. A new stream of the same Team Tech Tools game keeps it, another
+  game starts at 0-0. With nothing to tell the games apart the app asks, unless there were no goals or the last one is over 4 hours old.
+- The cut-out draws it in the same step as the view (`Scoreboard`), with Follow the play on or off, straightened or not.
+- With the close-up off the camera's stream is passed on unchanged until the score is first shown. From then on the
+  phone encodes it again, at its own size and at most 3 Mbps, until the stream ends. If the phone can't, the stream goes on without the score and
+  the screen says so.
+- Measured on an emulator with a made-up 1536x432 stream of 2 Mbps: 3 Mbps afterwards, a brightness PSNR of about 41 dB against the
+  camera's own picture, and about 0.1 seconds of extra delay once settled. The emulator has no video chip and left out some pictures
+  while it changed over. Not tried yet: a phone, and YouTube's own handling of the change in the middle of a stream.
+- The score stays on the phone: it is not sent to Team Tech Tools.
 
 ## Pointing the view
 

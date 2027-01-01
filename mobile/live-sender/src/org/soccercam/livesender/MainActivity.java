@@ -108,6 +108,17 @@ public final class MainActivity extends Activity {
     private LinearLayout watching;
     private final TextView[] tiles = new TextView[3];
     private TextView note;
+    private Switch scoreShown;
+    private TextView scoreHint;
+    /** Ours first, then theirs. */
+    private final TextView[] scoreNames = new TextView[2];
+    private final TextView[] scoreGoals = new TextView[2];
+    private final Button[] scoreMore = new Button[2];
+    private final Button[] scoreLess = new Button[2];
+    /** A button was only tapped: until then the hint says to hold it. */
+    private long holdHintUntil;
+    /** What the person answered about the score that is there; null while not asked. */
+    private Boolean sameGame;
     private TextView still;
     private Button lock;
     private LinearLayout locked;
@@ -466,6 +477,7 @@ public final class MainActivity extends Activity {
         note.setBackground(look.box(look.card, look.warn, 10));
         note.setPadding(look.dp(14), look.dp(10), look.dp(14), look.dp(10));
         look.add(live, note, 10);
+        scoreCard();
         viewCard = look.column();
         viewCard.setBackground(look.box(look.card, look.line, 12));
         viewCard.setPadding(look.dp(14), look.dp(2), look.dp(14), look.dp(8));
@@ -476,6 +488,117 @@ public final class MainActivity extends Activity {
         theme.setGravity(Gravity.END);
         theme.addView(themeButton());
         look.add(live, theme, 10);
+    }
+
+    /**
+     * The goals of both teams, a large button for each. They must be held, so that a brush or a pocket counts nothing; a hold
+     * also feels: the phone vibrates.
+     */
+    private void scoreCard() {
+        LinearLayout card = look.column();
+        card.setBackground(look.box(look.card, look.line, 12));
+        card.setPadding(look.dp(14), look.dp(10), look.dp(14), look.dp(8));
+        LinearLayout both = look.row();
+        for (int i = 0; i < 2; i++) {
+            boolean ours = i == 0;
+            LinearLayout team = look.column();
+            scoreNames[i] = look.add(team, look.text("", 16, look.text), 0);
+            scoreNames[i].setGravity(Gravity.CENTER);
+            scoreNames[i].setSingleLine(true);
+            scoreNames[i].setEllipsize(android.text.TextUtils.TruncateAt.END);
+            scoreGoals[i] = look.add(team, look.head("", 48, look.text), 0);
+            scoreGoals[i].setGravity(Gravity.CENTER);
+            scoreGoals[i].setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
+            scoreMore[i] = look.add(team, held(R.string.score_more, Look.Kind.MAIN, ours, 1), 4);
+            scoreMore[i].setTextSize(30);
+            scoreMore[i].setMinHeight(look.dp(84));
+            scoreMore[i].setMinimumHeight(look.dp(84));
+            scoreLess[i] = look.add(team, held(R.string.score_less, Look.Kind.PLAIN, ours, -1), 10);
+            LinearLayout.LayoutParams half = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1);
+            half.leftMargin = ours ? 0 : look.dp(14);
+            both.addView(team, half);
+        }
+        look.add(card, both, 0);
+        scoreHint = look.add(card, look.text("", 14, look.quiet), 8);
+        scoreHint.setGravity(Gravity.CENTER);
+        scoreShown = look.add(card, toggle(R.string.score_show), 4);
+        scoreShown.setOnCheckedChangeListener((box, on) -> {
+            Score score = SendService.score(this);
+            // Also called when the first goal turns it on.
+            if (on != score.shown()) {
+                score.show(on);
+                SendService.keepScore(this);
+            }
+        });
+        look.add(live, card, 10);
+    }
+
+    private Button held(int label, Look.Kind kind, boolean ours, int by) {
+        Button button = look.button(getString(label), kind, v -> {
+            holdHintUntil = android.os.SystemClock.elapsedRealtime() + 2_500;
+            showScore();
+        });
+        button.setOnLongClickListener(v -> {
+            SendService.score(this).goal(ours, by, System.nanoTime() / 1_000_000, System.currentTimeMillis());
+            SendService.keepScore(this);
+            holdHintUntil = 0;
+            showScore();
+            return true;
+        });
+        return button;
+    }
+
+    private void showScore() {
+        Score score = SendService.score(this);
+        for (int i = 0; i < 2; i++) {
+            String name = score.name(i == 0);
+            String goals = String.valueOf(score.goals(i == 0));
+            if (!name.contentEquals(scoreNames[i].getText())) {
+                scoreNames[i].setText(name);
+                scoreMore[i].setContentDescription(getString(R.string.score_more_says, name));
+                scoreLess[i].setContentDescription(getString(R.string.score_less_says, name));
+            }
+            if (!goals.contentEquals(scoreGoals[i].getText())) {
+                scoreGoals[i].setText(goals);
+            }
+            scoreLess[i].setEnabled(score.goals(i == 0) > 0);
+        }
+        boolean hold = android.os.SystemClock.elapsedRealtime() < holdHintUntil;
+        String hint = getString(hold ? R.string.score_hold : score.refused ? R.string.score_refused : R.string.score_hint);
+        if (!hint.contentEquals(scoreHint.getText())) {
+            scoreHint.setText(hint);
+            scoreHint.setTextColor(hold || score.refused ? look.warn : look.quiet);
+        }
+        scoreShown.setChecked(score.shown());
+    }
+
+    /**
+     * Before a stream starts: the score goes on for the same game and is 0-0 for a new one. False when the person is asked first,
+     * because there is no game to go by; `startOrStop` is then called again.
+     */
+    private boolean scoreReady(TttPhone.Chosen made) {
+        Score score = SendService.score(this);
+        String game = made == null ? null : made.gameId;
+        String stream = made == null ? null : made.id;
+        long date = System.currentTimeMillis();
+        Score.Game next = score.next(game, stream, date);
+        if (next == Score.Game.ASK && sameGame == null) {
+            android.content.DialogInterface.OnClickListener answer = (dialog, which) -> {
+                sameGame = which == android.content.DialogInterface.BUTTON_POSITIVE;
+                if (SendService.job == null && missing() == null) {
+                    startOrStop();
+                }
+                sameGame = null;
+            };
+            new AlertDialog.Builder(this).setTitle(R.string.score_ask)
+                    .setMessage(getString(R.string.score_ask_what, score.name(true), score.goals(true), score.name(false), score.goals(false)))
+                    .setNegativeButton(R.string.score_new, answer).setPositiveButton(R.string.score_same, answer).show();
+            return false;
+        }
+        score.begin(next == Score.Game.SAME || next == Score.Game.ASK && sameGame, game, stream,
+                made == null ? null : made.teamName, made == null ? null : made.opponent, date);
+        SendService.keepScore(this);
+        return true;
     }
 
     private TextView poweredBy() {
@@ -1048,6 +1171,9 @@ public final class MainActivity extends Activity {
             ttt.create(goOn);
             return;
         }
+        if (!scoreReady(made)) {
+            return;
+        }
         askForNotifications();
         if (!following) {
             // The view stays as the person left it.
@@ -1449,6 +1575,7 @@ public final class MainActivity extends Activity {
         panPart.setAlpha(strength);
         zoomPart.setAlpha(strength);
         tunePart.setVisibility(cutOut ? View.VISIBLE : View.GONE);
+        showScore();
         Job.Reading now = job.reading();
         if (now == null) {
             return;

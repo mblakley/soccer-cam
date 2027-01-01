@@ -28,7 +28,7 @@ final class PhoneTest implements Job {
     private final TestScore score = new TestScore();
     /** Its own, so that the next stream doesn't start where the test was looking. */
     private final Relay.CutSettings view = new Relay.CutSettings(SendService.VIEW.width, SendService.VIEW.height,
-            Relay.CutSettings.BITS_PER_SECOND);
+            Relay.CutSettings.BITS_PER_SECOND, new Score());
     private volatile boolean stopped;
     private volatile boolean finished;
     private volatile TestScore.Stage stage = TestScore.Stage.RUNNING;
@@ -39,6 +39,8 @@ final class PhoneTest implements Job {
     PhoneTest(Context context, int seconds) {
         this.context = context.getApplicationContext();
         this.seconds = seconds;
+        // The score is part of what the phone has to draw.
+        view.score.show(true);
     }
 
     static File file(Context context) {

@@ -26,7 +26,8 @@ import java.util.ArrayDeque;
 /**
  * Opens the camera's picture on the phone's video chip, cuts out the view and encodes it again as
  * H.264. The picture stays in graphics memory all the way. Everything runs on one thread. A
- * panorama is also straightened in the same step ({@link Dewarp}), unless that is switched off.
+ * panorama is also straightened in the same step ({@link Dewarp}), unless that is switched off. The
+ * score goes on top ({@link Scoreboard}).
  */
 final class CutOut implements Relay.VideoStage {
     private static final int MAX_WAITING = 40;
@@ -54,6 +55,7 @@ final class CutOut implements Relay.VideoStage {
     private final Relay.CutSettings settings;
     /** Null when the picture is no panorama. */
     private final Dewarp dewarp;
+    private final Scoreboard scoreboard;
     private final float[] pictureAngles = new float[2];
     private final HandlerThread thread = new HandlerThread("cut-out");
     private final Handler handler;
@@ -118,6 +120,7 @@ final class CutOut implements Relay.VideoStage {
         path = new ViewPath(size.width, size.height, settings.width, settings.height);
         dewarp = Dewarp.applies(size.width, size.height)
                 ? new Dewarp(size.width, size.height, settings.width, settings.height) : null;
+        scoreboard = new Scoreboard(settings.width, settings.height);
         pictureAngles[0] = (float) Math.PI;
         pictureAngles[1] = (float) (Math.PI * size.height / size.width);
         settings.path = path;
@@ -188,7 +191,7 @@ final class CutOut implements Relay.VideoStage {
         GLES20.glViewport(0, 0, width, height);
     }
 
-    private static int program(String vertex, String fragment) {
+    static int program(String vertex, String fragment) {
         int program = GLES20.glCreateProgram();
         attach(program, GLES20.GL_VERTEX_SHADER, vertex);
         attach(program, GLES20.GL_FRAGMENT_SHADER, fragment);
@@ -243,7 +246,7 @@ final class CutOut implements Relay.VideoStage {
         handler.post(() -> {
             if (!closed) {
                 android.os.Bundle change = new android.os.Bundle();
-                change.putInt(MediaCodec.PARAMETER_KEY_VIDEO_BITRATE, bitsPerSecond);
+                change.putInt(MediaCodec.PARAMETER_KEY_VIDEO_BITRATE, Math.min(bitsPerSecond, settings.bitsPerSecond));
                 encoder.setParameters(change);
             }
         });
@@ -309,6 +312,15 @@ final class CutOut implements Relay.VideoStage {
         } else {
             drawFlat(box);
         }
+        Score.Board board = settings.score.board(nanos / 1_000_000);
+        if (board != null && !settings.score.refused) {
+            try {
+                scoreboard.draw(board);
+            } catch (RuntimeException e) {
+                // The stream goes on without it.
+                settings.score.refused = true;
+            }
+        }
         EGLExt.eglPresentationTimeANDROID(display, target, nanos);
         if (!EGL14.eglSwapBuffers(display, target)) {
             fail("The phone stopped drawing");
@@ -353,7 +365,7 @@ final class CutOut implements Relay.VideoStage {
         return true;
     }
 
-    private void points(int program, String name, FloatBuffer values) {
+    static void points(int program, String name, FloatBuffer values) {
         int at = GLES20.glGetAttribLocation(program, name);
         GLES20.glEnableVertexAttribArray(at);
         GLES20.glVertexAttribPointer(at, 2, GLES20.GL_FLOAT, false, 0, values);

@@ -35,6 +35,9 @@ final class TttPhone {
         /** Whose allowance it was made with, and is ended with. */
         String project = "";
         String title = "";
+        /** The teams' names, for the score; null when not known. */
+        String teamName;
+        String opponent;
         String watchUrl = "";
         /** Pictures have gone out on it, so stopping the stream ends it. */
         boolean wentLive;
@@ -213,6 +216,8 @@ final class TttPhone {
         chosen.stream = saved.getString("stream", "");
         chosen.project = saved.getString("project", "");
         chosen.title = saved.getString("title", "");
+        chosen.teamName = saved.getString("teamName", null);
+        chosen.opponent = saved.getString("opponent", null);
         chosen.watchUrl = saved.getString("watch", "");
         chosen.wentLive = saved.getBoolean("live", false);
         chosen.day = saved.getString("day", "");
@@ -223,12 +228,13 @@ final class TttPhone {
         prefs(context).edit().putString("request", chosen.request).putString("team", chosen.teamId).putString("stream", chosen.stream)
                 .putString("project", chosen.project)
                 .putString("game", chosen.gameId).putString("id", chosen.id).putString("title", chosen.title)
+                .putString("teamName", chosen.teamName).putString("opponent", chosen.opponent)
                 .putString("watch", chosen.watchUrl).putBoolean("live", chosen.wentLive).putString("day", chosen.day).apply();
     }
 
     static synchronized void drop(Context context) {
         prefs(context).edit().remove("request").remove("stream").remove("project").remove("team").remove("game").remove("id").remove("title")
-                .remove("watch").remove("live").remove("day").apply();
+                .remove("teamName").remove("opponent").remove("watch").remove("live").remove("day").apply();
         ingest = null;
         ingestOf = null;
     }
@@ -259,6 +265,8 @@ final class TttPhone {
         chosen.stream = made.stream;
         chosen.project = project;
         chosen.title = title;
+        chosen.teamName = game.teamName;
+        chosen.opponent = game.opponent;
         chosen.watchUrl = YouTube.watch(made.video);
         chosen.day = java.time.LocalDate.now().toString();
         keep(context, chosen);

@@ -60,6 +60,8 @@ final class Checks {
         comingBack();
         finishing(samples.resolve("4096x1152.h265"));
         withoutSound(samples.resolve("4096x1152.h265"));
+        goals();
+        scoreOnWhole(samples.resolve("1920x1080.h264"));
         System.out.println(passed + " checks passed");
     }
 
@@ -748,7 +750,7 @@ final class Checks {
 
     /** With following switched off, or a new connection to the camera, the view is where it was. */
     private static void viewStays() {
-        Relay.CutSettings view = new Relay.CutSettings(1920, 1080, 1);
+        Relay.CutSettings view = new Relay.CutSettings(1920, 1080, 1, new Score());
         view.path = new ViewPath(7680, 2160, 1920, 1080);
         view.field = new double[] {0.2, 0.3, 0.8, 0.9};
         view.lookAt(0.5, 0.5, 0.4);
@@ -941,7 +943,7 @@ final class Checks {
         check((small[0] & 255) == 200 && small[479] == 40 && (small[134 * 480 + 100] & 255) == 200, "smaller, without the row's padding");
 
         // The follower: players at the right, then a person takes over, then gives it back.
-        Relay.CutSettings view = new Relay.CutSettings(1920, 1080, 1);
+        Relay.CutSettings view = new Relay.CutSettings(1920, 1080, 1, new Score());
         view.following(true);
         Random random = new Random(3);
         double[] seen = new double[3];
@@ -1627,6 +1629,8 @@ final class Checks {
         /** The sound blocks, as hex. */
         final List<String> sounds = Collections.synchronizedList(new ArrayList<>());
         final List<String> said = Collections.synchronizedList(new ArrayList<>());
+        /** The video as it came: "headers" or "picture", and the last byte of what they hold. */
+        final List<String> video = Collections.synchronizedList(new ArrayList<>());
         volatile boolean deaf;
 
         Taker() throws IOException {
@@ -1661,6 +1665,9 @@ final class Checks {
                         in.readUnsignedByte();
                     }
                     in.readFully(body, at, Math.min(chunk, body.length - at));
+                }
+                if (head[6] == 9) {
+                    video.add((body[1] == 0 ? "headers " : "picture ") + body[body.length - 1]);
                 }
                 if (head[6] == 1) {
                     chunk = java.nio.ByteBuffer.wrap(body).getInt();
@@ -1936,6 +1943,181 @@ final class Checks {
             }
         }
         Relay.silent = false;
+    }
+
+    private static String on(Score score, long pictureMs) {
+        Score.Board board = score.board(pictureMs);
+        return board == null ? "" : board.us + " " + board.usGoals + "-" + board.themGoals + " " + board.them;
+    }
+
+    /** Counting goals, and which pictures show them. */
+    private static void goals() {
+        long day = 1_800_000_000_000L;
+        Score score = new Score();
+        check(!score.shown() && on(score, 1_000).isEmpty(), "no score before the first goal");
+        score.goal(true, 1, 10_000, day);
+        check(score.goals(true) == 1 && score.shown(), "the phone shows a goal at once");
+        check(on(score, 5_000).isEmpty() && on(score, 11_999).isEmpty() && on(score, 12_000).equals("Us 1-0 Them"),
+                "held back or not, the video shows it only on pictures from after the tap");
+        score.goal(false, 1, 20_000, day);
+        score.goal(false, 1, 21_000, day);
+        score.goal(false, -1, 21_500, day);
+        check(on(score, 21_999).equals("Us 1-0 Them") && on(score, 22_000).equals("Us 1-1 Them") && on(score, 60_000).equals("Us 1-1 Them"),
+                "a goal taken back before it was on the video never gets there");
+        score.goal(false, -1, 70_000, day);
+        check(on(score, 71_999).equals("Us 1-1 Them") && on(score, 72_000).equals("Us 1-0 Them"), "one taken back later goes as it came");
+        score.goal(false, -1, 73_000, day);
+        check(score.goals(false) == 0, "never below 0");
+        score.goal(true, 1, 80_000, day);
+        score.goal(false, 1, 80_500, day);
+        score.goal(true, -1, 80_900, day);
+        check(on(score, 82_100).equals("Us 1-0 Them") && on(score, 90_000).equals("Us 1-1 Them"), "the other side's goal stays");
+        score.show(false);
+        check(on(score, 90_001).isEmpty() && !score.shown(), "switched off");
+        score.goal(true, 1, 91_000, day);
+        check(on(score, 99_000).isEmpty() && score.goals(true) == 2, "and a goal does not switch it on again");
+        score.show(true);
+        check(on(score, 99_001).equals("Us 2-1 Them"), "switched on again, with every goal");
+
+        Score early = new Score();
+        early.show(true);
+        check(on(early, 1).equals("Us 0-0 Them"), "switched on before any goal");
+        Score wrong = new Score();
+        wrong.goal(true, 1, 1_000, day);
+        on(wrong, 9_000);
+        wrong.goal(true, -1, 9_000, day);
+        check(on(wrong, 12_000).isEmpty() && !wrong.shown(), "the only goal taken back: no score again");
+
+        // The same game or not.
+        check(score.next("g1", "s1", day) == Score.Game.ASK, "a score without a game to go by is asked about");
+        score.begin(true, "g1", "s1", "Flash", "Fairport", day);
+        check(on(score, 100_000).equals("Flash 2-1 Fairport"), "the names come with the game");
+        check(score.next("g1", "s2", day + 90_000_000) == Score.Game.SAME, "another stream of the same game");
+        check(score.next(null, "s1", day) == Score.Game.SAME, "the same stream again");
+        check(score.next("g2", "s2", day) == Score.Game.NEW, "another game");
+        check(score.next(null, null, day + 3_600_000) == Score.Game.ASK && score.next(null, null, day + 5 * 3_600_000) == Score.Game.NEW,
+                "nothing to go by: asked, or new after a few hours");
+        Score kept = new Score();
+        kept.restore(score.text());
+        check(on(kept, 1).equals("Flash 2-1 Fairport") && kept.next("g1", null, day) == Score.Game.SAME && kept.next("g2", null, day) == Score.Game.NEW,
+                "the app was killed: all of it is back at once");
+        kept.begin(true, "g1", "s3", null, null, day);
+        check(on(kept, 2).equals("Flash 2-1 Fairport"), "unknown names don't replace known ones");
+        kept.begin(false, "g2", "s4", null, null, day);
+        check(on(kept, 3).isEmpty() && kept.goals(true) == 0 && kept.name(true).equals("Us") && !kept.shown(), "a new game starts at nothing");
+        Score none = new Score();
+        for (String bad : new String[] {"", "{}", "[1]", "{\"goals\":\"1 x\"}", "{\"goals\":\"3 1\",\"show\":\"ON\"}"}) {
+            none.restore(bad);
+        }
+        check(none.goals(true) == 0 && !none.shown() && none.next(null, null, day) == Score.Game.NEW, "what can't be read is left");
+
+        check(names("Hilton Heat", "Upper 90 FC").equals("Hilton Heat/Upper 90 FC"), "short names stay");
+        check(names("Western New York Flash 2013 Boys", "Cuyahoga Valley Soccer Academy").equals("Western New York/Cuyahoga Valley"), "long ones lose words");
+        check(names("Lakefront Soccer Club B2013", null).equals("Lakefront/Them"), "no opponent known");
+        check(names("Rochester Flash 2013", "Rochester Flash 2012").equals("Us/Them"), "never the same name twice");
+        check(names("Wolverhamptonwanderers", "2013 Girls Soccer Club").equals("Wolverhamptonwa\u2026/2013 Girls"), "one long word, or only common ones");
+    }
+
+    private static String names(String us, String them) {
+        return String.join("/", Score.brief(us, them));
+    }
+
+    /** A camera that is passed on unchanged gets the score by encoding it again, from a complete picture on, and only then. */
+    private static void scoreOnWhole(Path file) throws Exception {
+        byte[] sps = null;
+        byte[] pps = null;
+        for (byte[] unit : StartCodes.split(Files.readAllBytes(file))) {
+            sps = (unit[0] & 31) == 7 ? unit : sps;
+            pps = (unit[0] & 31) == 8 ? unit : pps;
+        }
+        byte[][] sets = {sps, pps};
+        Relay.CutSettings all = Relay.CutSettings.whole(PictureSize.of(sps, false), new Score());
+        ViewPath path = new ViewPath(1920, 1080, all.width, all.height);
+        ViewPath.Box box = path.at(0);
+        check(all.width == 1920 && all.height == 1080 && !all.straighten && box.left == 0 && box.top == 0 && box.right == 1 && box.bottom == 1,
+                "the whole picture, at its own size");
+        ViewPath.Box wide = new ViewPath(1536, 432, 1536, 432).at(0);
+        check(wide.left == 0 && wide.right == 1 && wide.top == 0 && wide.bottom == 1, "also a panorama's");
+        // Pictures 0 to 39, a complete one every ten; the score is wanted from the third of those on.
+        for (String way : new String[] {"never wanted", "works", "refused at once", "breaks later"}) {
+            int[] asked = {0};
+            boolean[] failed = {false};
+            try (ServerSocket camera = new ServerSocket(0); Taker taker = new Taker()) {
+                accept(camera, new ArrayList<>(), socket -> playAvc(socket, sets));
+                Relay relay = new Relay("rtsp://127.0.0.1:" + camera.getLocalPort() + "/x", taker.url(), null, null, Route.ANY, Route.ANY);
+                relay.overlayWanted = () -> !way.equals("never wanted") && ++asked[0] >= 3;
+                relay.overlayFailed = () -> failed[0] = true;
+                relay.overlay = (headers, out) -> {
+                    if (way.equals("refused at once")) {
+                        throw new IOException("no");
+                    }
+                    byte[] own = headers.sps.clone();
+                    own[own.length - 1] ^= 1;
+                    return new Relay.VideoStage() {
+                        private int count;
+
+                        @Override
+                        public void accept(Frame frame) throws IOException {
+                            if (way.equals("breaks later") && ++count > 5) {
+                                throw new IOException("broken");
+                            }
+                            byte[] data = frame.data.clone();
+                            data[data.length - 1] += 100;
+                            out.setup(own, new byte[] {headers.pps[0], 77});
+                            out.video(new Frame(true, frame.key, frame.timeMs, data));
+                        }
+
+                        @Override
+                        public void close() {}
+                    };
+                };
+                // The check before the stream is one connection, the stream the next.
+                relay.start();
+                until(() -> taker.video.stream().filter(v -> v.startsWith("picture")).count() >= (way.equals("breaks later") ? 35 : 40), 5_000);
+                Thread.sleep(50);
+                relay.stop();
+                List<String> want = new ArrayList<>(List.of("headers " + pps[pps.length - 1]));
+                for (int i = 0; i < 40; i++) {
+                    boolean scored = i >= 20 && (way.equals("works") || way.equals("breaks later") && i < 25);
+                    if (way.equals("breaks later") && i >= 25 && i < 30) {
+                        continue;
+                    }
+                    if (i == 20 && scored) {
+                        want.add("headers 77");
+                    } else if (i == 30 && way.equals("breaks later")) {
+                        want.add("headers " + pps[pps.length - 1]);
+                    }
+                    want.add("picture " + (i + 1 + (scored ? 100 : 0)));
+                }
+                want.replaceAll(one -> one.startsWith("picture") ? "picture " + (byte) Integer.parseInt(one.substring(8)) : one);
+                check(new ArrayList<>(taker.video).equals(want), "the score on a passed-on stream, " + way + ": " + taker.video);
+                check(failed[0] == (way.equals("refused at once") || way.equals("breaks later")), way + ": the screen hears of it");
+                check(relay.cameraConnections == 1 && relay.internetConnections == 1, way + ": nothing is connected again");
+            }
+        }
+    }
+
+    /** Forty small pictures, the last byte of each its number from 1 on. */
+    private static void playAvc(Socket socket, byte[][] sets) throws Exception {
+        BufferedReader in = new BufferedReader(new InputStreamReader(socket.getInputStream()));
+        OutputStream out = socket.getOutputStream();
+        String sdp = "v=0\r\nm=video 0 RTP/AVP 96\r\na=rtpmap:96 H264/90000\r\na=fmtp:96 packetization-mode=1;sprop-parameter-sets="
+                + b64(sets[0]) + "," + b64(sets[1]) + "\r\na=control:track1\r\n";
+        for (int step = 0; step < 3; step++) {
+            String cseq = "";
+            for (String line = in.readLine(); !line.isEmpty(); line = in.readLine()) {
+                cseq = line.startsWith("CSeq") ? line : cseq;
+            }
+            out.write(("RTSP/1.0 200 OK\r\n" + cseq + "\r\n" + (step == 0 ? "Content-Length: " + sdp.length() + "\r\n\r\n" + sdp
+                    : "Session: 1\r\nTransport: RTP/AVP/TCP;interleaved=0-1\r\n\r\n")).getBytes());
+        }
+        for (int i = 0; i < 40; i++) {
+            packet(out, i, i, true, new byte[] {(byte) (i % 10 == 0 ? 0x65 : 0x41), 9, 9, 9, (byte) (i + 1)});
+        }
+        out.flush();
+        while (in.read() >= 0) {
+            // Wait until the reader has everything and closes.
+        }
     }
 
     private static void packet(OutputStream out, int seq, int picture, boolean last, byte[] body) throws Exception {
