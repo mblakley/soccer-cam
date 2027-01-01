@@ -4,7 +4,71 @@ Each experiment has: hypothesis, method, result, conclusion. Failures are as val
 
 *Shortened on 2026-12-31:* the per-game details of the eight entries of this date were taken out after the results were written. No rule, total or verdict changed.
 
+## 2027-01-01 — Amendment 2 to the rule for the 800 random moments: what "the release" means, and two separate openings
+
+**Amended on 2027-01-01, before any answer or prediction was opened, after a second records report and an independent review; 1 of 800 moments answered.** Everything not named here stays as in the rule (d480f0f7) and amendment 1 (c91806d1).
+
+Kept privately as the same text, sha256 `f316d2a3c9aaffe9ba1f8cf210e73d830a8f86215c1d8c283299743eb9801997`.
+
+### Part 1. What "the release" means
+
+> For this qualification, "the release" means the system producing the ball track and virtual-camera path, including all inputs, preprocessing, inherited components and development decisions capable of affecting either output. Use confined to an unrelated function, including sound-only clip tagging, does not disqualify a game where the documented review establishes no such path of influence.
+
+- **Why it came up:** settings of a sound-only feature of the product, which times clip tags by a tune, were chosen on the sound of two of the four games, one of them the reserved game below.
+- **This narrowing was adopted after it was known that it bears on the eligibility of the reserved game.** It is applied to every game alike.
+
+**No game is eligible at present.** The game that amendment 1 called eligible is now **the reserved game, eligibility unresolved**. It becomes eligible only when both of these are resolved in its favour, in writing:
+1. *Its playing times,* from which its moments were drawn, did not come from sound.
+2. *Its outline* was not among the "held-out polygons" on which a tolerance of the field fit that ships was set (commit 7534fb56). If it contributed to setting that tolerance the game is excluded; checking a tolerance fixed independently would not exclude it.
+
+Unresolved means not admitted. If it is excluded it does not join the measurement set afterwards; what happens to its moments is then a separate written decision. The list with its reasons is kept privately, sha256 `3f3c98211778d3692f2fe59596c2baa480f08f2b55c95e228b0c16794f152929`; it replaces the list named in amendment 1.
+
+### Part 2. Two openings
+
+Independence is spent by opening, not by marking: **one confirmatory opening, zero later reuses as independent evidence.**
+
+**(a) The measurement set: the three excluded games.**
+- It is opened once and promptly, when this amendment is committed, its three sets are complete and the lead has given the written word for them. It waits neither for a successor nor for the reserved game's eligibility. This replaces "all four sets complete" and "the four games are opened together".
+- Statement 1 (measurement) of amendment 1 is applied to these three: each game, their equal-weight average, intervals, both picture lines and the near position line as a measurement. No average over four games is made. The reserved game does not appear; of the qualification it is said only: "sealed, not opened".
+- Afterwards these three are development games. Errors may be analysed moment by moment and may shape a successor. **Their answers never enter training.**
+
+**(b) The qualification set: games that passed eligibility.** What follows is fixed now, before (a), so that (a) cannot shape it.
+- *Sealed until its opening:* answers and predictions of its games, the reserved one included. No figure, no table, no count of kinds of answers, no film.
+- *Number:* it is opened only with **at least three games that have passed eligibility and the validity checks (pins, mapping, alignment, completeness, markable moments) before the unsealing.** If a check fails only after the unsealing, that game is void for the qualification; the others stand if three remain. Otherwise the result is "not decided", and the games are spent all the same.
+- *Recruiting:* a game is added only by the eligibility clause, in writing with its reasons, before anything of the set is opened, with its moments drawn by the same rule. The results of (a) are no reason to add a game, to leave one out or to cancel the opening.
+- *Absolute qualification of the shipped release,* unchanged whatever (a) showed: the three lines and the combined word as in amendment 1. With more than four games, "a game misses the floor" uses the interval level 1 - 0.05/k for k games.
+- *One paired comparison with one designated successor.* The first documented nomination of a replacement is binding. It is made by the lead, in writing, after an independent review, for a system frozen entirely on development evidence. The comparison is specified before the opening, in the rule of (b); that is the only part left to it, besides naming the custodian below. Any other system judged at the same opening is exploratory and labelled so. No winner is chosen after the opening. No system tested so far is nominated by this text.
+- *Afterwards* its games are for regression checks and no longer independent.
+
+**The run that counts as the release** is the product's normal fast run as shipped, in the same operating mode on every game of both sets. Its identity, settings and checksum on the reserved game are pinned before (a). The slow whole-frame run that exists on the reserved game is pinned separately, stays sealed and is never put in its place, also not if the fast run disappoints or fails.
+
+**No leaks.**
+- Nobody reads the reserved game's answer file, not even to count kinds of answers or to list blanks, until its own blind point is due. The same holds for any game added to (b).
+- Then a custodian, named in the rule of (b), who takes no part in developing or selecting the successor, lists blank and invalid frames and may have unknown moments shown once more. A list of frame numbers that identifies the unknowns is itself a leak and goes to nobody but the person who marks.
+- Before the unsealing the custodian says of completeness and of the 100 markable moments only "met" or "not met" for each game, without a number.
+- Whoever knows reserved answers stays out of developing and selecting the successor. The person who marks knows their own; they are not asked about them, and the nomination rests on development evidence alone.
+- The one answer already given is on the reserved game. It stays unopened and may be corrected like any other until that game's blind point.
+
+### Action: asymmetric, and meant so
+
+- A measurement that **misses** either picture line at (a) warrants the action. The release has shipped, so the action is: it is not described as meeting the picture line, and picture work keeps priority.
+- A measurement that **meets** them at (a) never warrants a claim of qualification. One that does neither gives no action.
+- A later qualification takes the place of (a)'s action. *Met:* the release may be described as meeting the lines on independent games. *Not met:* it may not. *Not decided:* (a)'s action stands.
+
+### What this changes in the earlier text
+
+- **Numbers.** With three games the approximate interval uses n = 9 / (1/n1 + 1/n2 + 1/n3). "A game misses the floor" keeps its 98.75% interval at three and four games. Made-up, three games alike with 450 moments not stopped: the average is met from 437 in the picture, so with at most 13 missed or unknown together; it is missed if in and unknown together are 418 or fewer.
+- **The name** of the headline at (a) is "the average of the three measurement games' shares".
+- **The clause of amendment 1** asks for all four estimates, their average and the average of eligible games. Now (a) reports the three and their average, and (b) its own games and theirs.
+- **The secondary reading** "picture on markable moments" is a measurement at (a), and at (b) a reading on its games as in amendment 1.
+- **Blind submission point:** one for each set, by the lead's written word. At (a) only the three answer files are copied. For these three, blanks are listed and unknown moments may be shown once more as in the rule.
+- **Stops** are checked for the games being opened.
+- **Repairs:** a fault of the counting found at (a) may be mended for (b) only before the rule of (b) is committed, and is told there. No sealed run is made again because of anything seen at (a).
+- **Section 5:** figures from (a) are said of these three games, all with earlier use in development.
+
 ## 2027-01-01 — Amendment 1 to the rule for the 800 random moments: they measure the release, they cannot pass it
+
+*Amended again the same day, before anything was opened: see the entry above. The text below is as first committed.*
 
 **Amended on 2027-01-01 after the commit (d480f0f7), after a records review, with 1 of 800 moments answered and no answer or prediction opened.** The review found that three of the four games had been used earlier in development. Details are kept privately. None of the four was used to train the released models. Everything not named here stays as committed.
 
