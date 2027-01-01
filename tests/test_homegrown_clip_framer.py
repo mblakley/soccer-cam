@@ -4,8 +4,13 @@ from hashlib import sha256
 import numpy as np
 import pytest
 
-from video_grouper.inference import experiment_framer
-from video_grouper.inference.world_geometry import polygon_sha256
+from video_grouper.inference import experiment_framer, world_geometry
+from video_grouper.inference.world_geometry import (
+    PanoramaProjection,
+    _touchline_world_points,
+    build_field_geometry,
+    polygon_sha256,
+)
 from video_grouper.pipeline.steps.clip_framer import (
     CLOSER_VIEW,
     WIDER_VIEW,
@@ -283,3 +288,117 @@ def test_holding_moves_the_camera_and_leaves_the_balls_track_alone(tmp_path):
     assert out[False][0] == out[True][0]
     assert out[False][1] == out[True][1]
     assert out[False][2] != out[True][2]
+
+
+def _outline_from(metres_behind: float, metres_up: float) -> np.ndarray:
+    """The ten outline points of a 95 x 60 m field, seen from behind the middle of its near line."""
+    ground = _touchline_world_points(95.0, 60.0)
+    rays = np.column_stack(
+        [
+            ground[:, 0] - 47.5,
+            np.full(len(ground), metres_up),
+            ground[:, 1] + metres_behind,
+        ]
+    )
+    return PanoramaProjection(7680, 2160).rays_to_pixels(rays)
+
+
+def _plan_a_ball_along_the_middle(folder, outline):
+    """The shipped step without a Near detector, on a ball that rolls along the middle of the outline."""
+    folder.mkdir()
+    field = folder / "field_polygon.json"
+    field.write_text(
+        json.dumps(
+            {
+                "polygon": np.asarray(outline).tolist(),
+                "field_size_m": {"length": 95.0, "width": 60.0},
+            }
+        ),
+        encoding="utf-8",
+    )
+    row = float(np.mean(np.asarray(outline)[[2, 7], 1]))
+    art = {"src_w": 7680, "src_h": 2160, "fps": 20.0, "n_frames": 161}
+    art["observation_profile"] = "production"
+    art["frames"] = {str(t): [[3000 + 8 * t, row, 0.9, 20]] for t in range(0, 161, 8)}
+    art["people"] = {t: [[3800, row - 100, 3840, row]] for t in art["frames"]}
+    path = solve_clip_framer(
+        art, str(field), folder / "trajectory.json", ClipFramerSettings()
+    )
+    return np.asarray(json.loads(path.read_bytes())["frames"], dtype=float)
+
+
+def test_an_outline_that_fails_the_planar_fit_still_gets_a_camera_path(tmp_path):
+    """A camera close to the near line sees it bowed, and only the fit on viewing rays holds there."""
+    outline = _outline_from(metres_behind=5.0, metres_up=2.0)
+    size = {"field_length_m": 95.0, "field_width_m": 60.0}
+    assert not build_field_geometry(outline, **size).valid
+    sized = build_field_geometry(outline, **size, image_size=(7680, 2160))
+    assert sized.valid
+    assert sized.panorama is not None  # the fit on viewing rays
+
+    path = _plan_a_ball_along_the_middle(tmp_path / "close", outline)
+
+    assert path.shape == (161, 3)
+    assert np.isfinite(path).all()
+    # the ball is in the picture from the first frame to the last, across and up and down
+    ball_x, ball_y = 3000 + 8 * np.arange(161), np.mean(outline[[2, 7], 1])
+    half_view = path[:, 2] / 2 / 180 * 7680
+    assert (np.abs(path[:, 0] - ball_x) < half_view).all()
+    assert (np.abs(path[:, 1] - ball_y) < half_view * 9 / 16).all()
+
+
+@pytest.mark.parametrize(
+    ("metres_behind", "metres_up"),
+    [(25.0, 8.0), (8.0, 2.0)],  # a good fit, and one just inside the limit
+)
+def test_an_outline_that_passes_the_planar_fit_is_planned_as_without_the_size(
+    tmp_path, monkeypatch, metres_behind, metres_up
+):
+    outline = _outline_from(metres_behind, metres_up)
+    seen, sizes = [], []
+
+    def build(polygon, **options):
+        sizes.append(options["image_size"])
+        seen.append(build_field_geometry(polygon, **options))
+        return seen[-1]
+
+    def build_without_the_size(polygon, **options):
+        return build(polygon, **options | {"image_size": None})
+
+    monkeypatch.setattr(experiment_framer, "build_field_geometry", build)
+    now = _plan_a_ball_along_the_middle(tmp_path / "now", outline)
+    monkeypatch.setattr(
+        experiment_framer, "build_field_geometry", build_without_the_size
+    )
+    before = _plan_a_ball_along_the_middle(tmp_path / "before", outline)
+
+    assert sizes == [(7680, 2160), None]
+    first, second = seen
+    assert first.valid and second.valid
+    assert first.panorama is None and second.panorama is None
+    assert first.h_img2world.tobytes() == second.h_img2world.tobytes()
+    assert first.h_world2img.tobytes() == second.h_world2img.tobytes()
+    assert now.tobytes() == before.tobytes()
+    for name in ("clip-framer-track.json", "trajectory.json"):
+        assert (tmp_path / "now" / name).read_bytes() == (
+            tmp_path / "before" / name
+        ).read_bytes()
+
+
+def test_an_outline_that_fails_both_fits_is_refused(tmp_path, monkeypatch):
+    outline = _outline_from(metres_behind=5.0, metres_up=2.0)
+    # the inner points of the near line, all pushed to its left end
+    outline[1:4, 0] = outline[0, 0] + np.array([50.0, 100.0, 150.0])
+    size = {"field_length_m": 95.0, "field_width_m": 60.0}
+    assert not build_field_geometry(outline, **size, image_size=(7680, 2160)).valid
+    tried = []
+    fit = world_geometry._fit_ray_homography
+
+    def fit_on_rays(*args):
+        tried.append(fit(*args))
+        return tried[-1]
+
+    monkeypatch.setattr(world_geometry, "_fit_ray_homography", fit_on_rays)
+    with pytest.raises(ValueError, match="Invalid field geometry"):
+        _plan_a_ball_along_the_middle(tmp_path / "crooked", outline)
+    assert len(tried) == 1  # the planar fit failed, and the other one was tried
