@@ -51,6 +51,7 @@ final class Checks {
         routerJoins();
         fallback();
         onTheField();
+        youtube();
         finishing(samples.resolve("4096x1152.h265"));
         System.out.println(passed + " checks passed");
     }
@@ -1091,6 +1092,91 @@ final class Checks {
             box = close.at(t * 100L);
         }
         check(box.left < 0.01, "free again without a field");
+    }
+
+    /** Making and ending a broadcast, against a made-up YouTube. */
+    private static void youtube() throws Exception {
+        List<String> asked = Collections.synchronizedList(new ArrayList<>());
+        String[] privacy = {"unlisted"};
+        String[] stage = {"live"};
+        String[] fault = {""};
+        com.sun.net.httpserver.HttpServer server = com.sun.net.httpserver.HttpServer.create(
+                new InetSocketAddress(InetAddress.getLoopbackAddress(), 0), 0);
+        server.createContext("/", exchange -> {
+            String path = exchange.getRequestURI().toString().substring(1);
+            String body = new String(exchange.getRequestBody().readAllBytes(), java.nio.charset.StandardCharsets.UTF_8);
+            String token = exchange.getRequestHeaders().getFirst("Authorization");
+            asked.add(exchange.getRequestMethod() + " " + path.split("[?]")[0] + " " + body);
+            int code = 200;
+            String answer = "{}";
+            if (!token.equals("Bearer good")) {
+                code = 401;
+            } else if (!fault[0].isEmpty() && path.startsWith(fault[0])) {
+                code = 403;
+                answer = "{\"error\":{\"errors\":[{\"reason\":\"liveStreamingNotEnabled\"}]}}";
+            } else if (path.startsWith("liveBroadcasts/transition") && !stage[0].equals("live")) {
+                code = 403;
+                answer = "{\"error\":{\"errors\":[{\"reason\":\"invalidTransition\"}]}}";
+            } else if (exchange.getRequestMethod().equals("GET")) {
+                answer = "{\"items\":[{\"status\":{\"lifeCycleStatus\":\"" + stage[0] + "\"}}]}";
+            } else if (path.startsWith("liveBroadcasts?part")) {
+                answer = "{\"id\":\"vid1\",\"status\":{\"privacyStatus\":\"" + privacy[0] + "\"}}";
+            } else if (path.startsWith("liveStreams")) {
+                answer = "{\"id\":\"str1\",\"cdn\":{\"ingestionInfo\":{\"streamName\":\"made-up-key\","
+                        + "\"rtmpsIngestionAddress\":\"rtmps://in.example/live2\"}}}";
+            }
+            byte[] out = answer.getBytes(java.nio.charset.StandardCharsets.UTF_8);
+            exchange.sendResponseHeaders(code, out.length);
+            exchange.getResponseBody().write(out);
+            exchange.close();
+        });
+        server.start();
+        try {
+            List<String> refused = new ArrayList<>();
+            YouTube youtube = new YouTube(old -> {
+                if (old != null) {
+                    refused.add(old);
+                }
+                return old == null && refused.isEmpty() ? "stale" : "good";
+            }, "http://127.0.0.1:" + server.getAddress().getPort() + "/");
+            YouTube.Broadcast made = youtube.create("Game");
+            check(made.video.equals("vid1") && made.destination.equals("rtmps://in.example/live2/made-up-key"), "a stream to send to");
+            check(refused.equals(List.of("stale")), "an old token is given back and a new one used");
+            check(asked.get(1).contains("\"privacyStatus\":\"unlisted\"") && asked.get(1).contains("\"selfDeclaredMadeForKids\":false")
+                    && asked.get(1).contains("\"enableAutoStart\":true") && asked.get(1).contains("\"enableAutoStop\":false"),
+                    "unlisted, not for kids, starts by itself, doesn't stop by itself: " + asked.get(1));
+            check(asked.stream().anyMatch(a -> a.startsWith("POST liveBroadcasts/bind")), "bound");
+            asked.clear();
+            youtube.end("vid1");
+            check(asked.size() == 1 && asked.get(0).startsWith("POST liveBroadcasts/transition"), "ended");
+            stage[0] = "ready";
+            asked.clear();
+            youtube.end("vid1");
+            check(asked.stream().anyMatch(a -> a.startsWith("DELETE liveBroadcasts")), "one that never went live is removed");
+            fault[0] = "liveStreams";
+            asked.clear();
+            String what = "";
+            try {
+                youtube.create("Game");
+            } catch (IOException e) {
+                what = e.getMessage();
+            }
+            check(what.contains("isn't set up for live streaming")
+                    && asked.stream().anyMatch(a -> a.startsWith("DELETE liveBroadcasts")), "a half made one is removed: " + what);
+            fault[0] = "";
+            privacy[0] = "public";
+            asked.clear();
+            what = "";
+            try {
+                youtube.create("Game");
+            } catch (IOException e) {
+                what = e.getMessage();
+            }
+            check(what.contains("unlisted") && asked.stream().anyMatch(a -> a.startsWith("DELETE"))
+                    && asked.stream().noneMatch(a -> a.startsWith("POST liveStreams")), "never anything but unlisted");
+        } finally {
+            server.stop(0);
+        }
     }
 
     /** A server that takes the stream and then stops reading, like a mobile connection that has died without a word. */
