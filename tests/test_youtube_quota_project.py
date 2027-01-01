@@ -686,7 +686,14 @@ class TestUserQuotaProject:
         self._secret(tmp_path, "my-own-project")
         assert user_quota_project(tmp_path) is None
 
-    @pytest.mark.parametrize("project_id", ["team-tech-tools-app", "Not Valid", None])
+    @pytest.mark.parametrize(
+        "project_id",
+        [
+            youtube_upload.EMBEDDED_CLIENT_CONFIG["installed"]["project_id"],
+            "Not Valid",
+            None,
+        ],
+    )
     def test_never_the_shared_project_or_a_malformed_id(self, tmp_path, project_id):
         self._token(tmp_path, "own-client")
         self._secret(tmp_path, project_id)
