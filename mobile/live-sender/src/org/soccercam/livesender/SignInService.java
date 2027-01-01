@@ -65,7 +65,7 @@ public final class SignInService extends Service {
         getSystemService(NotificationManager.class).createNotificationChannel(
                 new NotificationChannel(CHANNEL, getString(R.string.ttt_sign_in), NotificationManager.IMPORTANCE_LOW));
         startForeground(2, new Notification.Builder(this, CHANNEL).setSmallIcon(R.drawable.notify)
-                .setContentTitle(getString(R.string.ttt_waiting)).build());
+                .setContentTitle(getString(R.string.ttt_waiting_note)).build());
         Callback back = callback;
         Ttt.SignIn one = pending;
         if (back == null || one == null) {

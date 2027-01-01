@@ -42,19 +42,29 @@ final class Callback implements Closeable {
                 String line = new BufferedReader(new InputStreamReader(browser.getInputStream(), StandardCharsets.US_ASCII)).readLine();
                 String[] part = line == null ? new String[0] : line.split(" ");
                 String[] target = part.length < 2 || !part[0].equals("GET") ? new String[] {""} : part[1].split("\\?", 2);
-                String code = null;
-                if (target[0].equals(PATH) && target.length == 2 && state.equals(value(target[1], "state"))) {
-                    code = value(target[1], "code");
-                }
-                answer(browser.getOutputStream(), code != null, back);
+                boolean ours = target[0].equals(PATH) && target.length == 2 && state.equals(value(target[1], "state"));
+                String code = ours ? value(target[1], "code") : null;
+                // Cancel on the sign-in page comes back with an error and no code.
+                boolean refused = ours && code == null && value(target[1], "error") != null;
+                answer(browser.getOutputStream(), code != null ? "Signed in." : refused ? "Not signed in." : null, back);
                 if (code != null) {
                     return code;
+                }
+                if (refused) {
+                    throw new Refused();
                 }
             } catch (SocketTimeoutException e) {
                 // Nothing came, or a connection that said nothing: the time left decides.
             } catch (IllegalArgumentException e) {
                 // An address that can't be read is somebody else's.
             }
+        }
+    }
+
+    /** The person said no, so there is nothing more to wait for. */
+    static final class Refused extends IOException {
+        Refused() {
+            super("Sign-in was cancelled.");
         }
     }
 
@@ -67,9 +77,11 @@ final class Callback implements Closeable {
         return null;
     }
 
-    private static void answer(OutputStream out, boolean ok, String back) throws IOException {
+    /** `said` is what the page says over the link back, or null for a request that isn't this sign-in's. */
+    private static void answer(OutputStream out, String said, String back) throws IOException {
+        boolean ok = said != null;
         String page = ok ? "<!doctype html><meta name=viewport content=\"width=device-width\"><body style=\"font:20px sans-serif;"
-                + "text-align:center;padding:40px 20px\"><p>Signed in.</p><p><a href=\"" + back + "\">Back to Soccer-Cam Live</a></p>"
+                + "text-align:center;padding:40px 20px\"><p>" + said + "</p><p><a href=\"" + back + "\">Back to Soccer-Cam Live</a></p>"
                 : "Not found";
         byte[] body = page.getBytes(StandardCharsets.UTF_8);
         out.write(("HTTP/1.1 " + (ok ? "200 OK" : "404 Not Found") + "\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: "

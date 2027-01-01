@@ -559,6 +559,21 @@ final class Checks {
             waiting.join(5_000);
             check("the+code".equals(code[0]), "the code comes back");
         }
+        try (Callback callback = new Callback()) {
+            String[] why = new String[1];
+            Thread waiting = new Thread(() -> {
+                try {
+                    callback.await("st", "soccercamlive://signed-in", 5_000);
+                } catch (java.io.IOException e) {
+                    why[0] = e.getMessage();
+                }
+            });
+            waiting.start();
+            check(visit(callback.redirect + "?error=access_denied&state=other") == 404, "another's refusal is not taken");
+            check(visit(callback.redirect + "?error=access_denied&state=st") == 200, "Cancel gets a page");
+            waiting.join(2_000);
+            check("Sign-in was cancelled.".equals(why[0]), "and the app stops waiting");
+        }
     }
 
     private static int visit(String url) throws java.io.IOException {

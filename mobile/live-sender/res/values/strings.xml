@@ -205,7 +205,8 @@
     <string name="secret_wifi">Wi-Fi password</string>
     <string name="ttt_sign_in">Sign in to Team Tech Tools</string>
     <string name="ttt_why">With a Team Tech Tools account the stream is made for you. Or paste a stream key below.</string>
-    <string name="ttt_waiting">Sign in in the browser, then come back here.</string>
+    <string name="ttt_waiting">In the browser, sign in, then tap Connect. No Connect button? Come back and press Sign in again.</string>
+    <string name="ttt_waiting_note">Waiting for the browser sign-in</string>
     <string name="ttt_no_browser">No browser could be opened to sign in.</string>
     <string name="ttt_asking">Asking Team Tech Tools\u2026</string>
     <string name="ttt_channel">Streams go to %1$s</string>
