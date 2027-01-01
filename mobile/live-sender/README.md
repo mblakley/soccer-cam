@@ -85,6 +85,11 @@ part of a Soccer-Cam release.
 
 While signed in to Team Tech Tools, "Powered by Team Tech Tools" at the bottom of the setup screen opens https://www.teamtechtools.com.
 
+## Sound
+
+"Stream without sound" (on the setup screen and during a stream; off at first, then remembered) sends silence in place of the
+camera's sound, for a field where music plays. The camera's own recording keeps its sound.
+
 ## Pointing the view
 
 With Follow the play off, the view stays exactly where it was put, also through a lost camera connection, a new stream and

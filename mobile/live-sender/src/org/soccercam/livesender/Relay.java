@@ -153,6 +153,25 @@ final class Relay implements Job {
         String summary();
     }
 
+    /**
+     * Viewers get no sound: silence goes out in place of every block from the camera. Acts at once, also during a stream.
+     * The camera's own recording is not touched.
+     */
+    static volatile boolean silent;
+
+    /**
+     * One block of silence for a camera's AAC setup bytes: AAC-LC with one or two channels. Null for any other kind, and then
+     * no sound is sent at all.
+     */
+    static byte[] silence(byte[] config) {
+        if (config == null || config.length < 2 || (config[0] & 0xf8) >> 3 != 2) {
+            return null;
+        }
+        int channels = (config[1] >> 3) & 15;
+        return channels == 1 ? new byte[] {0x00, (byte) 0xc8, 0x00, (byte) 0x80, 0x23, (byte) 0x80}
+                : channels == 2 ? new byte[] {0x21, 0x00, 0x49, (byte) 0x90, 0x02, 0x19, 0x00, 0x23, (byte) 0x80} : null;
+    }
+
     /** With a follower, the video waits this long, so that the view knows where the play goes. */
     long lookAheadMs = 5_000;
 
@@ -550,8 +569,17 @@ final class Relay implements Job {
                         } else if (nextAudio - time > MAX_AUDIO_DRIFT_MS) {
                             continue;
                         }
+                        // The one place sound leaves the phone, so nothing of the camera's gets past this.
+                        Frame heard = frame;
+                        if (silent) {
+                            byte[] quiet = silence(from.aacConfig);
+                            if (quiet == null) {
+                                continue;
+                            }
+                            heard = new Frame(false, false, frame.timeMs, quiet);
+                        }
                         writingSince = now();
-                        to.send(frame, Math.round(nextAudio));
+                        to.send(heard, Math.round(nextAudio));
                         nextAudio += audioStep;
                     }
                     writingSince = 0;

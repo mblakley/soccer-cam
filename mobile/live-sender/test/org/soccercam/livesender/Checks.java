@@ -59,6 +59,7 @@ final class Checks {
         keptPermission();
         comingBack();
         finishing(samples.resolve("4096x1152.h265"));
+        withoutSound(samples.resolve("4096x1152.h265"));
         System.out.println(passed + " checks passed");
     }
 
@@ -1620,6 +1621,8 @@ final class Checks {
     private static final class Taker implements AutoCloseable {
         final ServerSocket server = new ServerSocket(0);
         final List<Integer> pictures = Collections.synchronizedList(new ArrayList<>());
+        /** The sound blocks, as hex. */
+        final List<String> sounds = Collections.synchronizedList(new ArrayList<>());
         final List<String> said = Collections.synchronizedList(new ArrayList<>());
         volatile boolean deaf;
 
@@ -1660,6 +1663,8 @@ final class Checks {
                     chunk = java.nio.ByteBuffer.wrap(body).getInt();
                 } else if (head[6] == 9 && body[1] == 1) {
                     pictures.add((head[0] & 255) << 16 | (head[1] & 255) << 8 | head[2] & 255);
+                } else if (head[6] == 8 && body[1] == 1) {
+                    sounds.add(java.util.HexFormat.of().formatHex(body, 2, body.length));
                 } else if (head[6] == 20) {
                     said.add(new String(body, java.nio.charset.StandardCharsets.ISO_8859_1));
                     if (said.get(said.size() - 1).contains("deleteStream")) {
@@ -1824,22 +1829,33 @@ final class Checks {
     }
 
     private static void play(Socket socket, byte[][] sets, List<byte[]> pictures, Lost lost) throws Exception {
+        play(socket, sets, pictures, lost, false);
+    }
+
+    /** With `sound`, also an AAC track of one channel, a block of "abcd" beside each picture. */
+    private static void play(Socket socket, byte[][] sets, List<byte[]> pictures, Lost lost, boolean sound) throws Exception {
         BufferedReader in = new BufferedReader(new InputStreamReader(socket.getInputStream()));
         OutputStream out = socket.getOutputStream();
         String sdp = "v=0\r\nm=video 0 RTP/AVP 96\r\na=rtpmap:96 H265/90000\r\na=fmtp:96 sprop-vps=" + b64(sets[0]) + "; sprop-sps="
-                + b64(sets[1]) + "; sprop-pps=" + b64(sets[2]) + "\r\na=control:track1\r\n";
-        for (int step = 0; step < 3; step++) {
+                + b64(sets[1]) + "; sprop-pps=" + b64(sets[2]) + "\r\na=control:track1\r\n"
+                + (sound ? "m=audio 0 RTP/AVP 97\r\na=rtpmap:97 MPEG4-GENERIC/16000/1\r\na=fmtp:97 config=1408\r\na=control:track2\r\n" : "");
+        for (int step = 0; step < (sound ? 4 : 3); step++) {
             String cseq = "";
             for (String line = in.readLine(); !line.isEmpty(); line = in.readLine()) {
                 cseq = line.startsWith("CSeq") ? line : cseq;
             }
             String more = step == 0 ? "Content-Length: " + sdp.length() + "\r\n\r\n" + sdp
-                    : "Session: 1\r\nTransport: RTP/AVP/TCP;interleaved=0-1\r\n\r\n";
+                    : "Session: 1\r\nTransport: RTP/AVP/TCP;interleaved=" + (sound && step == 2 ? "2-3" : "0-1") + "\r\n\r\n";
             out.write(("RTSP/1.0 200 OK\r\n" + cseq + "\r\n" + more).getBytes());
         }
         int seq = 0;
         for (int i = 0; i < pictures.size(); i++) {
             byte[] unit = pictures.get(i);
+            if (sound) {
+                int time = i * 800;
+                out.write(new byte[] {'$', 2, 0, 20, (byte) 0x80, (byte) 0xe1, (byte) (i >> 8), (byte) i, (byte) (time >> 24),
+                        (byte) (time >> 16), (byte) (time >> 8), (byte) time, 0, 0, 0, 8, 0, 16, 0, 4 << 3, 'a', 'b', 'c', 'd'});
+            }
             if (type(unit, true) >= 16) {
                 ByteArrayOutputStream joined = new ByteArrayOutputStream();
                 joined.write(new byte[] {48 << 1, 1});
@@ -1873,6 +1889,50 @@ final class Checks {
         while (in.read() >= 0) {
             // Wait until the reader has everything and closes.
         }
+    }
+
+    /** "Stream without sound": silence goes out, never the camera's sound, also after the camera was lost. */
+    private static void withoutSound(Path file) throws Exception {
+        check(Relay.silence(new byte[] {0x14, 0x08}).length == 6 && Relay.silence(new byte[] {0x11, (byte) 0x90}).length == 9
+                && Relay.silence(new byte[] {0x2b, (byte) 0x92}) == null && Relay.silence(null) == null, "silence for one or two channels");
+        byte[][] sets = new byte[3][];
+        List<byte[]> pictures = new ArrayList<>();
+        for (byte[] unit : StartCodes.split(Files.readAllBytes(file))) {
+            int type = type(unit, true);
+            if (type >= 32 && type <= 34) {
+                sets[type - 32] = unit;
+            } else if (type < 32) {
+                pictures.add(unit);
+            }
+        }
+        String quiet = java.util.HexFormat.of().formatHex(Relay.silence(new byte[] {0x14, 0x08}));
+        // The cut-out, as far as a computer can: pictures go through as they are.
+        Relay.StageMaker same = (headers, out) -> new Relay.VideoStage() {
+            @Override
+            public void accept(Frame frame) {
+                out.setup(headers.sps, headers.pps);
+                out.video(frame);
+            }
+
+            @Override
+            public void close() {}
+        };
+        for (boolean silent : new boolean[] {true, false}) {
+            Relay.silent = silent;
+            try (ServerSocket camera = new ServerSocket(0); Taker taker = new Taker()) {
+                // Each connection plays once; the camera is lost and found again during the wait.
+                accept(camera, new ArrayList<>(), socket -> play(socket, sets, pictures, (picture, first) -> false, true));
+                Relay relay = new Relay("rtsp://127.0.0.1:" + camera.getLocalPort() + "/x", taker.url(), null, same, Route.ANY,
+                        Route.ANY);
+                relay.start();
+                until(() -> taker.sounds.size() >= 5, 5_000);
+                relay.stop();
+                List<String> got = new ArrayList<>(taker.sounds);
+                check(got.size() >= 5 && got.stream().allMatch((silent ? quiet : "61626364")::equals),
+                        silent ? "only silence goes out: " + got : "the camera's sound goes out: " + got);
+            }
+        }
+        Relay.silent = false;
     }
 
     private static void packet(OutputStream out, int seq, int picture, boolean last, byte[] body) throws Exception {

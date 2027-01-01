@@ -42,6 +42,8 @@ public final class MainActivity extends Activity {
     /** Whether the stream goes over mobile data while the camera is on the Wi-Fi. */
     private boolean split = true;
     private Switch follow;
+    /** "Stream without sound": by itself, not in a card, so that it is found before going live and during a stream. */
+    private Switch mute;
     private Switch straight;
     private SeekBar tilt;
     private Button show;
@@ -389,6 +391,15 @@ public final class MainActivity extends Activity {
         watching = watching();
 
         pictureCard = card(R.string.card_picture);
+        mute = toggle(R.string.mute);
+        mute.setChecked(getSharedPreferences("settings", MODE_PRIVATE).getBoolean("silent", false));
+        Relay.silent = mute.isChecked();
+        mute.setOnCheckedChangeListener((box, on) -> {
+            // Kept at once: it must hold whatever happens to the screen.
+            getSharedPreferences("settings", MODE_PRIVATE).edit().putBoolean("silent", on).apply();
+            Relay.silent = on;
+            render();
+        });
         cut = toggle(R.string.cut);
         cut.setChecked(true);
         cut.setOnCheckedChangeListener((box, on) -> render());
@@ -576,6 +587,10 @@ public final class MainActivity extends Activity {
             }
             // Right under the tiles and the note, above the view's controls.
             live.addView(watching, live.indexOfChild(viewCard), below(10));
+            if (mute.getParent() != null) {
+                ((ViewGroup) mute.getParent()).removeView(mute);
+            }
+            live.addView(mute, live.indexOfChild(viewCard), below(10));
             into(viewCard, followRow, panPart, zoomPart);
             into(moreCard.body, tunePart, seam, status);
         } else {
@@ -584,6 +599,10 @@ public final class MainActivity extends Activity {
             if (watching.getParent() != null) {
                 ((ViewGroup) watching.getParent()).removeView(watching);
             }
+            if (mute.getParent() != null) {
+                ((ViewGroup) mute.getParent()).removeView(mute);
+            }
+            setup.addView(mute, setup.indexOfChild(pictureCard) + 1, below(10));
             // At the top, under the game or the stream in hand.
             top.addView(watching, below(8));
             into(result, status);
@@ -1411,8 +1430,9 @@ public final class MainActivity extends Activity {
                 : getString(now == Job.Air.STARTING ? R.string.head_starting
                         : failed ? R.string.head_failed : R.string.head_reconnecting));
         air.setTextSize(on ? 44 : 32);
-        under.setText(job.finishing() ? R.string.under_finishing : on ? R.string.under_live
-                : now == Job.Air.STARTING ? R.string.under_starting : failed ? R.string.under_failed : R.string.under_reconnecting);
+        int says = job.finishing() ? R.string.under_finishing : on ? R.string.under_live
+                : now == Job.Air.STARTING ? R.string.under_starting : failed ? R.string.under_failed : R.string.under_reconnecting;
+        under.setText(Relay.silent && !failed ? getString(R.string.and_mute, getString(says)) : getString(says));
         int ink = on || failed ? 0xffffffff : 0xff000000;
         air.setTextColor(ink);
         under.setTextColor(ink);
@@ -1591,7 +1611,9 @@ public final class MainActivity extends Activity {
         if (job == null) {
             int count = Setup.missingCount(signInDue(), camera.getText().toString(), silent(), passwordDue(), streamDue(),
                     follow.isChecked() && cut.isChecked(), Outline.possible(FieldView.points()));
-            still.setText(count > 0 ? getString(R.string.still, count) : need == null ? getString(R.string.ready) : "");
+            String left = count > 0 ? getString(R.string.still, count) : need == null ? getString(R.string.ready) : "";
+            still.setText(!Relay.silent ? left : left.isEmpty() ? getString(R.string.sound_off) : getString(R.string.and_mute, left));
+            still.setTextColor(Relay.silent ? look.warn : look.quiet);
         }
         // Only when it changes, so that a press is not lost to the once-a-second redraw.
         if (!getString(label).contentEquals(button.getText())) {

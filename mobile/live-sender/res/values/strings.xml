@@ -235,6 +235,9 @@
     <string name="ttt_waiting_note">Waiting for the browser sign-in</string>
     <string name="ttt_no_browser">No browser could be opened to sign in.</string>
     <string name="ttt_asking">Asking Team Tech Tools\u2026</string>
+    <string name="mute">Stream without sound</string>
+    <string name="sound_off">SOUND OFF</string>
+    <string name="and_mute">%1$s \u00B7 SOUND OFF</string>
     <string name="ttt_team_game">Team and game</string>
     <string name="ttt_for">%1$s  \u25BE</string>
     <string name="ttt_pick">What is this stream for?</string>

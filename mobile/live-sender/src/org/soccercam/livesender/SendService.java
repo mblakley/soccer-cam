@@ -50,6 +50,7 @@ public final class SendService extends Service {
      * camera is still reached over that Wi-Fi, and the stream goes over it too, or over mobile data when the Wi-Fi fails.
      */
     static Relay relay(Context context, String camera, String destination, RtspSource.Login login, boolean cut, boolean split) {
+        Relay.silent = context.getSharedPreferences("settings", Context.MODE_PRIVATE).getBoolean("silent", false);
         Route out = split ? new PhoneRoute(context, true)
                 : PhoneRoute.onWifi(context) ? new Fallback(new PhoneRoute(context, false), new PhoneRoute(context, true)) : Route.ANY;
         return new Relay(camera, destination, login, cut ? (from, to) -> new CutOut(from, VIEW, to) : null,
