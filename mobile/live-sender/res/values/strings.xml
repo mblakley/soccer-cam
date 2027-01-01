@@ -142,6 +142,14 @@
     <string name="zoom_in">Close</string>
     <string name="ready">Ready</string>
     <string name="go_camera">Find the camera</string>
+    <string name="go_password">Enter the camera password</string>
+    <string name="go_checking">Checking the password\u2026</string>
+    <string name="camera_checking">%1$s \u00B7 checking the password\u2026</string>
+    <string name="camera_refused">%1$s \u00B7 the camera refused the password</string>
+    <string name="camera_unchecked">%1$s \u00B7 password not checked yet</string>
+    <string name="password_unchecked">The password could not be checked: %1$s.</string>
+    <string name="switch_camera">Switch camera</string>
+    <string name="keep_camera">Keep this camera</string>
     <string name="go_stream">Add the stream key</string>
     <string name="go_field">Mark the field</string>
     <string name="go_again">Go live again</string>
@@ -209,7 +217,8 @@
     <string name="ttt_waiting_note">Waiting for the browser sign-in</string>
     <string name="ttt_no_browser">No browser could be opened to sign in.</string>
     <string name="ttt_asking">Asking Team Tech Tools\u2026</string>
-    <string name="ttt_for">For: %1$s</string>
+    <string name="ttt_team_game">Team and game</string>
+    <string name="ttt_for">%1$s  \u25BE</string>
     <string name="ttt_pick">What is this stream for?</string>
     <string name="ttt_new">New YouTube stream</string>
     <string name="ttt_filled">%1$s\nUnlisted on YouTube. The stream address is filled in.</string>

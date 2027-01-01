@@ -33,6 +33,7 @@ final class Checks {
         pictureTimes();
         inOrder(samples.resolve("1920x1080.h264"));
         view();
+        viewStays();
         dewarp();
         score();
         finder();
@@ -330,14 +331,40 @@ final class Checks {
         }
     }
 
+    private static Ttt.Camera account(String id, String serial, String name, String address, boolean hasPassword) {
+        Ttt.Camera camera = new Ttt.Camera();
+        camera.id = id;
+        camera.serial = serial;
+        camera.name = name;
+        camera.address = address;
+        camera.hasPassword = hasPassword;
+        return camera;
+    }
+
     /** What the setup still asks for, and the words of the live screen. */
     private static void setup() {
-        check(Setup.missing("", "", false, false) == Setup.Need.CAMERA && Setup.missingCount("", "", true, false) == 3,
+        check(Setup.missing("", false, "", false, false) == Setup.Need.CAMERA && Setup.missingCount("", false, "", true, false) == 3,
                 "the camera is asked for first");
-        check(Setup.missing("192.168.8.100", " ", false, false) == Setup.Need.STREAM, "then where the stream goes");
-        check(Setup.missing("192.168.8.100", "key", true, false) == Setup.Need.FIELD, "following needs the field");
-        check(Setup.missing("192.168.8.100", "key", true, true) == null && Setup.missing("192.168.8.100", "key", false, false) == null,
-                "then it can go live");
+        check(Setup.missing("192.168.8.100", true, "key", false, false) == Setup.Need.PASSWORD
+                && Setup.missingCount("192.168.8.100", true, "key", false, false) == 1
+                && Setup.missingCount("192.168.8.100", true, "", true, false) == 3,
+                "a camera that has not taken a password is still to be set up");
+        check(Setup.missing("192.168.8.100", false, " ", false, false) == Setup.Need.STREAM, "then where the stream goes");
+        check(Setup.missing("192.168.8.100", false, "key", true, false) == Setup.Need.FIELD, "following needs the field");
+        check(Setup.missing("192.168.8.100", false, "key", true, true) == null
+                && Setup.missing("192.168.8.100", false, "key", false, false) == null, "then it can go live");
+        Ttt.Camera a = account("a", "S1", "North", null, true);
+        Ttt.Camera b = account("b", null, "soccer-cam", "192.168.8.100", false);
+        Ttt.Camera c = account("c", "", "soccer-cam", null, false);
+        List<Ttt.Camera> all = List.of(a, b, c);
+        check(Setup.mine(all, "", "s1", "x", "") == a && Setup.mine(all, "c", "", "", "") == c, "by serial number, or as tapped");
+        check(Setup.mine(all, "a", "S2", "x", "") == null, "never a camera with another serial number");
+        check(Setup.mine(all, "", "S2", "soccer-cam", "192.168.8.100") == b, "without its serial number, by where it was");
+        check(Setup.mine(all, "", "", "soccer-cam", "") == null, "two of one name are not guessed between");
+        check(Setup.mine(List.of(a, c), "", "S2", "Soccer-Cam", "") == c, "by its name");
+        check(Setup.mine(List.of(c), "", "S2", "", "") == c && Setup.mine(List.of(a), "", "S2", "", "") == null
+                && Setup.mine(List.of(account("d", "", "y", null, true)), "", "", "", "") == null,
+                "the only camera, when nothing saved can be lost");
         check(Setup.link("Sending") == Setup.Link.OK && Setup.link("Receiving") == Setup.Link.OK && Setup.link("Connecting") == Setup.Link.WAIT
                 && Setup.link("Lost: timed out") == Setup.Link.LOST && Setup.link("Not ready: refused") == Setup.Link.LOST
                 && Setup.link("Stopped") == Setup.Link.OFF, "how a connection is doing");
@@ -690,6 +717,41 @@ final class Checks {
             }
             check(true, "");
         }
+    }
+
+    /** With following switched off, or a new connection to the camera, the view is where it was. */
+    private static void viewStays() {
+        Relay.CutSettings view = new Relay.CutSettings(1920, 1080, 1);
+        view.path = new ViewPath(7680, 2160, 1920, 1080);
+        view.field = new double[] {0.2, 0.3, 0.8, 0.9};
+        view.lookAt(0.5, 0.5, 0.4);
+        view.following(true);
+        view.follow(0.75);
+        ViewPath.Box seen = null;
+        for (int t = 0; t <= 1_000; t += 50) {
+            seen = view.path.at(t);
+        }
+        view.following(false);
+        view.follow(0.25);
+        ViewPath.Box later = null;
+        for (int t = 1_050; t <= 20_000; t += 50) {
+            later = view.path.at(t);
+        }
+        check(same(seen, later), "following switched off on the way: the view stays exactly as it was");
+        ViewPath again = new ViewPath(7680, 2160, 1920, 1080);
+        view.path = again;
+        view.apply();
+        again.jump();
+        check(same(seen, again.at(0)) && same(seen, again.at(5_000)), "a new connection to the camera shows the same view at once");
+        double across = view.goal();
+        double zoom = view.zoom();
+        view.following(true);
+        view.following(false);
+        check(view.goal() == across && Math.abs(view.zoom() - zoom) < 1e-9, "on and off again without a picture changes nothing");
+    }
+
+    private static boolean same(ViewPath.Box a, ViewPath.Box b) {
+        return Math.abs(a.left - b.left) + Math.abs(a.top - b.top) + Math.abs(a.right - b.right) + Math.abs(a.bottom - b.bottom) < 1e-9;
     }
 
     /** Straightening: the same points as the repo's own model, and nothing from outside the picture. */

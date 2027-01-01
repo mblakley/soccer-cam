@@ -21,9 +21,9 @@ final class ViewPath {
     private volatile double goalWidth;
     /** Left, top, right and bottom that the view stays within, or null for the whole picture. */
     private volatile double[] within;
-    private double x = 0.5;
-    private double y = 0.5;
-    private double width;
+    private volatile double x = 0.5;
+    private volatile double y = 0.5;
+    private volatile double width;
     private long last = -1;
 
     /** left, top, right and bottom of the view. */
@@ -77,6 +77,19 @@ final class ViewPath {
 
     double[] within() {
         return within;
+    }
+
+    /** Where the view is now, as what `lookAt` takes: across, down and zoom. It may still be on the way to its goal. */
+    double[] here() {
+        return new double[] {x, y, widest == narrowest ? 0 : clamp((widest - width) / (widest - narrowest), 0, 1)};
+    }
+
+    /** Puts the view where it was asked to look at once, without moving there: for a view that takes over from another. */
+    void jump() {
+        double[] on = within;
+        width = on == null ? goalWidth : Math.max(narrowest, Math.min(goalWidth, on[2] - on[0]));
+        x = held(goalX, width, on, 0);
+        y = held(goalY, width * shape, on, 1);
     }
 
     /** The view for a picture at this time. Times that stand still or go back don't move it. */

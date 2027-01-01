@@ -41,6 +41,7 @@ final class TttPanel {
     private final Button signIn;
     private final Button setUp;
     private final Button game;
+    private final TextView gameHead;
     private final Button make;
     private final Button end;
     private final Button signOut;
@@ -52,7 +53,12 @@ final class TttPanel {
         signIn = look.add(card, look.button(screen.getString(R.string.ttt_sign_in), Look.Kind.OUTLINE, v -> signIn()), 6);
         setUp = look.add(card, look.button(screen.getString(R.string.ttt_set_up), Look.Kind.MAIN, v -> openSetUp()), 6);
         google = googleButton(look, card);
-        game = look.add(card, look.button("", Look.Kind.PLAIN, v -> pickGame()), 6);
+        gameHead = look.add(card, look.text(screen.getString(R.string.ttt_team_game), 13, look.quiet), 8);
+        // Drawn as a drop-down, not as one more button: a box like the fields, its value at the left.
+        game = look.add(card, look.button("", Look.Kind.PLAIN, v -> pickGame()), 4);
+        game.setBackground(look.box(look.background, look.line, 10));
+        game.setGravity(android.view.Gravity.START | android.view.Gravity.CENTER_VERTICAL);
+        game.setTextColor(look.text);
         make = look.add(card, look.button(screen.getString(R.string.ttt_new), Look.Kind.MAIN, v -> newStream()), 8);
         end = look.add(card, look.button(screen.getString(R.string.ttt_end), Look.Kind.PLAIN, v -> askEnd()), 8);
         googleOut = look.add(card, look.button(screen.getString(R.string.youtube_sign_out), Look.Kind.PLAIN, v -> {
@@ -169,6 +175,7 @@ final class TttPanel {
         show(google, !made && allowance && !allowed);
         show(googleOut, in && allowed);
         offering |= !made && ready;
+        show(gameHead, !made && ready);
         show(game, !made && ready);
         show(make, !made && ready);
         if (ready && picked >= 0 && picked < options.games.size()) {

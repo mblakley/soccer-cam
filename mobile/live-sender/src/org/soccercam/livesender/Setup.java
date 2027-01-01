@@ -2,7 +2,7 @@ package org.soccercam.livesender;
 
 /** What is still missing before going live, and the short words of the live screen. Plain Java, so that it can be checked. */
 final class Setup {
-    enum Need { CAMERA, STREAM, FIELD }
+    enum Need { CAMERA, PASSWORD, STREAM, FIELD }
 
     /** How a connection is doing, from the words {@link Relay} reports. */
     enum Link { OK, WAIT, LOST, OFF }
@@ -10,16 +10,48 @@ final class Setup {
     private Setup() {}
 
     /**
-     * The first thing to set up, or null when Go live can be tried. The password is not here: it is asked for when needed.
-     * `follow` is following asked for and possible to ask for (with the cut-out on).
+     * The first thing to set up, or null when Go live can be tried. `passwordDue`: the camera asks for a password and has not
+     * taken one yet. `follow` is following asked for and possible to ask for (with the cut-out on).
      */
-    static Need missing(String camera, String destination, boolean follow, boolean fieldMarked) {
-        return camera.trim().isEmpty() ? Need.CAMERA : destination.trim().isEmpty() ? Need.STREAM
+    static Need missing(String camera, boolean passwordDue, String destination, boolean follow, boolean fieldMarked) {
+        return camera.trim().isEmpty() ? Need.CAMERA : passwordDue ? Need.PASSWORD : destination.trim().isEmpty() ? Need.STREAM
                 : follow && !fieldMarked ? Need.FIELD : null;
     }
 
-    static int missingCount(String camera, String destination, boolean follow, boolean fieldMarked) {
-        return (camera.trim().isEmpty() ? 1 : 0) + (destination.trim().isEmpty() ? 1 : 0) + (follow && !fieldMarked ? 1 : 0);
+    static int missingCount(String camera, boolean passwordDue, String destination, boolean follow, boolean fieldMarked) {
+        return (camera.trim().isEmpty() || passwordDue ? 1 : 0) + (destination.trim().isEmpty() ? 1 : 0) + (follow && !fieldMarked ? 1 : 0);
+    }
+
+    /**
+     * Which of the account's cameras the one in hand is, or null: a password it has just taken is saved with that one.
+     * `selected` is the id of the saved camera that was tapped for this address; `serial`, `name` and `host` are what is known
+     * of the camera in hand, empty when not. A camera with another serial number is never it.
+     */
+    static Ttt.Camera mine(java.util.List<Ttt.Camera> account, String selected, String serial, String name, String host) {
+        java.util.List<Ttt.Camera> could = new java.util.ArrayList<>();
+        for (Ttt.Camera one : account) {
+            String its = one.serial == null ? "" : one.serial;
+            if (one.id == null || !its.isEmpty() && !serial.isEmpty() && !its.equalsIgnoreCase(serial)) {
+                continue;
+            }
+            if (one.id.equals(selected) || !serial.isEmpty() && its.equalsIgnoreCase(serial)) {
+                return one;
+            }
+            if (its.isEmpty()) {
+                could.add(one);
+            }
+        }
+        // The account has no serial number of it: by where it was last, then by its name, and only when that is one camera.
+        for (java.util.function.Predicate<Ttt.Camera> like : java.util.List.<java.util.function.Predicate<Ttt.Camera>>of(
+                one -> !host.isEmpty() && one.address != null && Addresses.host(one.address).equals(host),
+                one -> !name.isEmpty() && name.equalsIgnoreCase(one.name))) {
+            java.util.List<Ttt.Camera> found = could.stream().filter(like).collect(java.util.stream.Collectors.toList());
+            if (found.size() == 1) {
+                return found.get(0);
+            }
+        }
+        // The only camera of the account, and nothing is saved that this could overwrite.
+        return account.size() == 1 && could.size() == 1 && !could.get(0).hasPassword ? could.get(0) : null;
     }
 
     static Link link(String state) {

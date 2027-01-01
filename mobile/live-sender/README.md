@@ -80,12 +80,24 @@ part of a Soccer-Cam release.
 
 While signed in to Team Tech Tools, "Powered by Team Tech Tools" at the bottom of the setup screen opens https://www.teamtechtools.com.
 
+## Pointing the view
+
+With Follow the play off, the view stays exactly where it was put, also through a lost camera connection, a new stream and
+closing the app. Switching it off during a stream holds the picture as it is at that moment and sets the sliders to it.
+
 ## Camera passwords
 
 Signed out, the camera password is not saved anywhere: it is asked for once each time the app runs. Signed in to Team Tech
 Tools, the password of one of the account's cameras is saved there (encrypted) once the camera has taken it, and filled in from
 there; the app says so where it is typed, and "Remove saved password" under the camera takes it away. On the phone it is in
 memory only.
+
+It does not matter where the password was typed: in the card's field, in a dialog or at the bottom button. The camera's tick
+appears only once the camera has taken it (a login to its video); until then it counts as something to set up. Which of the
+account's cameras it is comes from the saved camera that was tapped or the serial number, and for one the account has no serial
+number of, its address or name.
+
+With a camera in hand the card shows only that camera; "Switch camera" shows the other ways to one.
 
 ## Finding the camera
 
