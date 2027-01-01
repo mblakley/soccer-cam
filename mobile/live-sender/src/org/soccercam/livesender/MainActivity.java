@@ -98,6 +98,9 @@ public final class MainActivity extends Activity {
     private Button lock;
     private LinearLayout locked;
     private TextView lockedStatus;
+    private FindCamera finder;
+    /** While a found camera's address is put in the field, so that it does not count as typed. */
+    private boolean filling;
     /** The failed job whose card has been opened already. */
     private Job told;
 
@@ -166,7 +169,58 @@ public final class MainActivity extends Activity {
         look.add(setup, result, 0);
 
         cameraCard = card(R.string.card_camera);
+        finder = new FindCamera(this, look, cameraCard.body, new FindCamera.Chosen() {
+            @Override
+            public void camera(String address, String typed) {
+                filling = true;
+                camera.setText(address);
+                filling = false;
+                if (typed != null) {
+                    password.setText(typed);
+                }
+                keep();
+            }
+
+            @Override
+            public String user() {
+                return user.getText().toString().trim();
+            }
+
+            @Override
+            public String password() {
+                return password.getText().toString();
+            }
+
+            @Override
+            public String address() {
+                return camera.getText().toString().trim();
+            }
+
+            @Override
+            public void changed(boolean attention) {
+                if (attention) {
+                    cameraCard.open(true);
+                }
+                render();
+            }
+        });
+        look.add(cameraCard.body, look.text(getString(R.string.or_type), 14, look.quiet), 14);
         camera = look.field(cameraCard.body, R.string.camera, InputType.TYPE_TEXT_VARIATION_URI);
+        camera.addTextChangedListener(new android.text.TextWatcher() {
+            @Override
+            public void beforeTextChanged(CharSequence s, int start, int count, int after) {}
+
+            @Override
+            public void onTextChanged(CharSequence s, int start, int before, int count) {}
+
+            @Override
+            public void afterTextChanged(android.text.Editable s) {
+                // Only a person's typing has the focus here: what the app fills in on opening does not.
+                if (!filling && camera.hasFocus()) {
+                    finder.typed();
+                }
+            }
+        });
         user = look.field(cameraCard.body, R.string.user, InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
         user.setText("admin");
         password = look.field(cameraCard.body, R.string.password, InputType.TYPE_TEXT_VARIATION_PASSWORD);
@@ -468,7 +522,7 @@ public final class MainActivity extends Activity {
 
     /** Asks for the camera password when it hasn't been typed yet, then goes on. */
     private void withPassword(Runnable then) {
-        if (password.length() > 0 || camera.getText().toString().contains("://")) {
+        if (password.length() > 0 || !Addresses.needsPassword(camera.getText().toString())) {
             then.run();
             return;
         }
@@ -795,6 +849,9 @@ public final class MainActivity extends Activity {
     protected void onResume() {
         super.onResume();
         handler.post(this::tick);
+        if (SendService.job == null) {
+            finder.check();
+        }
     }
 
     @Override
@@ -927,13 +984,19 @@ public final class MainActivity extends Activity {
             told = shown;
             cameraCard.open(badCamera);
             internetCard.open(badInternet);
+            if (badCamera) {
+                finder.check();
+            }
         }
 
         String host = Addresses.host(from);
         String name = host.isEmpty() ? from : host;
+        if (!finder.name(from).isEmpty()) {
+            name = finder.name(from) + " \u00B7 " + name;
+        }
         cameraCard.show(badCamera ? Card.Mark.WRONG : from.isEmpty() ? Card.Mark.TO_DO : Card.Mark.DONE,
                 from.isEmpty() ? getString(R.string.camera_none)
-                        : password.length() == 0 && !from.contains("://") ? getString(R.string.camera_asks, name) : name);
+                        : password.length() == 0 && Addresses.needsPassword(from) ? getString(R.string.camera_asks, name) : name);
         internetCard.show(badInternet ? Card.Mark.WRONG : Card.Mark.DONE,
                 getString(split ? R.string.internet_mobile : R.string.internet_wifi));
         youtubeCard.show(to.isEmpty() ? Card.Mark.TO_DO : Card.Mark.DONE, getString(to.isEmpty() ? R.string.youtube_none

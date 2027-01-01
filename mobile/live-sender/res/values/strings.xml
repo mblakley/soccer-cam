@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">Soccer-Cam Live</string>
-    <string name="camera">Camera address, for example 192.168.8.100</string>
+    <string name="camera">Camera address: IP or name, with :port if needed</string>
     <string name="user">Camera user name</string>
     <string name="password">Camera password</string>
     <string name="destination">Stream key, or a full stream address</string>
@@ -135,7 +135,7 @@
     <string name="card_picture">Picture</string>
     <string name="card_tools">Tools</string>
     <string name="card_more">More</string>
-    <string name="camera_none">Add the camera address</string>
+    <string name="camera_none">Find the camera</string>
     <string name="camera_asks">%1$s \u00B7 asks for the password</string>
     <string name="internet_mobile">Mobile data</string>
     <string name="internet_wifi">Wi-Fi, mobile data in reserve</string>
@@ -158,7 +158,7 @@
     <string name="zoom_out">Wide</string>
     <string name="zoom_in">Close</string>
     <string name="ready">Ready</string>
-    <string name="go_camera">Add the camera address</string>
+    <string name="go_camera">Find the camera</string>
     <string name="go_stream">Set up the YouTube stream</string>
     <string name="go_field">Mark the field</string>
     <string name="go_again">Go live again</string>
@@ -194,4 +194,19 @@
     <string name="watch">Watch</string>
     <string name="watch_data">Watching on this phone uses extra data.</string>
     <string name="tools_tested">Last phone test: %1$s</string>
+    <string name="find">Find camera</string>
+    <string name="find_looking">Looking for cameras on this Wi-Fi\u2026</string>
+    <string name="find_pick">Tap your camera.</string>
+    <string name="find_none">No camera found. Join the camera\'s Wi-Fi, check the camera has power, and try again.</string>
+    <string name="find_no_wifi">Join the camera\'s Wi-Fi first. Switch a VPN off.</string>
+    <string name="find_reolink">Reolink camera</string>
+    <string name="find_dahua">Dahua camera</string>
+    <string name="find_one">%1$s \u00B7 %2$s</string>
+    <string name="find_password">Password of %1$s</string>
+    <string name="find_connecting">Connecting to %1$s\u2026</string>
+    <string name="find_done">Connected to %1$s.</string>
+    <string name="find_moved">The camera is now at %1$s.</string>
+    <string name="find_elsewhere">The camera isn\'t at %1$s any more. Tap it here.</string>
+    <string name="find_gone">The camera isn\'t at %1$s. Check its power and that this phone is on its Wi-Fi.</string>
+    <string name="or_type">Or type the address</string>
 </resources>

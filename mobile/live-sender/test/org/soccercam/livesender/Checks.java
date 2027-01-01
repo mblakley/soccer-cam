@@ -53,6 +53,7 @@ final class Checks {
         onTheField();
         youtube();
         setup();
+        finding();
         finishing(samples.resolve("4096x1152.h265"));
         System.out.println(passed + " checks passed");
     }
@@ -341,6 +342,94 @@ final class Checks {
         check(Setup.data(412_345_678L).equals("412 MB") && Setup.data(1_234_000_000L).equals("1.2 GB"), "data used");
         check(Setup.verdict("Phone test: Finished\nmaker\nchip\n\nPASS so far: this phone keeps up.\n\nMinutes: 100")
                 .equals("PASS so far: this phone keeps up.") && Setup.verdict("").isEmpty(), "the phone test in one line");
+    }
+
+    /** Finding the camera: a made-up one answers like a Reolink. */
+    private static void finding() throws Exception {
+        List<String> hosts = Finder.hosts("192.168.8.23", 24);
+        check(hosts.size() == 253 && hosts.get(0).equals("192.168.8.1") && hosts.get(252).equals("192.168.8.254")
+                && !hosts.contains("192.168.8.23"), "the other addresses of the Wi-Fi");
+        check(Finder.hosts("10.1.2.3", 8).size() == 253 && Finder.hosts("10.1.5.3", 22).size() == 1021
+                && Finder.hosts("10.1.5.3", 22).contains("10.1.7.254"), "a large network is not swept whole");
+        try (FakeReolink c = new FakeReolink(0)) {
+            List<Finder.Found> found = Finder.sweep(Route.ANY, List.of("127.0.0.1"), c.port());
+            check(found.size() == 1 && found.get(0).make == Finder.Make.REOLINK && c.count("Login") == 0,
+                    "a Reolink is known without a password");
+            Finder.Found is = Finder.identify(Route.ANY, "127.0.0.1", c.port(), Finder.Make.REOLINK, "admin", FakeReolink.PASSWORD);
+            check(is.name.equals("Pole camera") && is.serial.equals("S-1") && c.logins.isEmpty(),
+                    "its name after the login, which is given back");
+            String why = "";
+            try {
+                Finder.identify(Route.ANY, "127.0.0.1", c.port(), Finder.Make.REOLINK, "admin", "wrong");
+            } catch (IOException e) {
+                why = e.getMessage();
+            }
+            check(why.contains("password"), "a wrong password: " + why);
+        }
+        dahuaFound();
+        Finder.Found said = Finder.probeMatch("10.0.0.9", "<d:Scopes>onvif://www.onvif.org/name/Back%20pole "
+                + "onvif://www.onvif.org/hardware/RLC-810A onvif://www.onvif.org/manufacturer/Reolink</d:Scopes>");
+        check(said != null && said.make == Finder.Make.REOLINK && said.name.equals("Back pole"), "a name from ONVIF");
+        check(Finder.probeMatch("10.0.0.9", "<d:Scopes>onvif://www.onvif.org/name/Printer</d:Scopes>") == null, "not a camera we know");
+        List<Finder.Found> merged = Finder.merge(List.of(new Finder.Found("10.0.0.10", Finder.Make.DAHUA, "", ""),
+                new Finder.Found("10.0.0.9", Finder.Make.REOLINK, "", "")), List.of(said));
+        check(merged.size() == 2 && merged.get(0).host.equals("10.0.0.9") && merged.get(0).name.equals("Back pole"), "one entry each");
+        String dahua = merged.get(1).address();
+        check(Addresses.camera(dahua, true).equals(dahua) && Addresses.small(dahua).endsWith("subtype=1")
+                && Addresses.camera(dahua, false).endsWith("subtype=1") && Addresses.host(dahua).equals("10.0.0.10"), "a Dahua's address");
+        check(Addresses.needsPassword(dahua) && Addresses.needsPassword("cam.local:8554")
+                && !Addresses.needsPassword("rtsp://a:b@10.0.0.5/x"), "when the password is asked for");
+        check(Addresses.camera("cam.local:8554", true).equals("rtsp://cam.local:8554/h264Preview_01_main")
+                && Addresses.host("cam.local:8554").equals("cam.local"), "a typed name and port");
+    }
+
+    /** A made-up Dahua: refuses with a digest challenge, then checks the answer to it. */
+    private static void dahuaFound() throws Exception {
+        try (ServerSocket server = new ServerSocket(0, 20, InetAddress.getLoopbackAddress())) {
+            Thread thread = new Thread(() -> {
+                while (!server.isClosed()) {
+                    try (Socket socket = server.accept()) {
+                        BufferedReader in = new BufferedReader(new InputStreamReader(socket.getInputStream(), "UTF-8"));
+                        String first = in.readLine();
+                        String given = "";
+                        for (String line = in.readLine(); line != null && !line.isEmpty(); line = in.readLine()) {
+                            given = line.startsWith("Authorization:") ? line : given;
+                        }
+                        String path = first.split(" ")[1];
+                        java.util.regex.Matcher m = java.util.regex.Pattern.compile("response=\"(\\w+)\".*cnonce=\"(\\w+)\"").matcher(given);
+                        boolean right = m.find() && m.group(1).equals(md5(md5("admin:Login to x:pw") + ":n1:00000001:" + m.group(2)
+                                + ":auth:" + md5("GET:" + path)));
+                        String body = path.endsWith("getMachineName") ? "name=Gym\r\n" : "deviceType=IPC\r\nserialNumber=D-7\r\n";
+                        String answer = !first.startsWith("GET") ? "HTTP/1.1 404 Not Found\r\n\r\n"
+                                : right ? "HTTP/1.1 200 OK\r\n\r\n" + body
+                                : "HTTP/1.1 401 Unauthorized\r\nWWW-Authenticate: Digest realm=\"Login to x\", qop=\"auth\", "
+                                        + "nonce=\"n1\", opaque=\"o\"\r\n\r\n";
+                        socket.getOutputStream().write(answer.getBytes("UTF-8"));
+                    } catch (IOException e) {
+                        // The next one.
+                    }
+                }
+            });
+            thread.setDaemon(true);
+            thread.start();
+            int port = server.getLocalPort();
+            Finder.Found found = Finder.ask(Route.ANY, "127.0.0.1", port);
+            check(found != null && found.make == Finder.Make.DAHUA, "a Dahua is known without a password");
+            Finder.Found is = Finder.identify(Route.ANY, "127.0.0.1", port, Finder.Make.DAHUA, "admin", "pw");
+            check(is.name.equals("Gym") && is.serial.equals("D-7"), "a Dahua's name after the login");
+        }
+    }
+
+    private static String md5(String text) {
+        try {
+            StringBuilder hex = new StringBuilder();
+            for (byte b : java.security.MessageDigest.getInstance("MD5").digest(text.getBytes(java.nio.charset.StandardCharsets.UTF_8))) {
+                hex.append(String.format("%02x", b));
+            }
+            return hex.toString();
+        } catch (java.security.NoSuchAlgorithmException e) {
+            throw new IllegalStateException(e);
+        }
     }
 
     private static void check(boolean ok, String what) {
