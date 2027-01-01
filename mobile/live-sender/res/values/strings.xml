@@ -209,7 +209,6 @@
     <string name="ttt_waiting_note">Waiting for the browser sign-in</string>
     <string name="ttt_no_browser">No browser could be opened to sign in.</string>
     <string name="ttt_asking">Asking Team Tech Tools\u2026</string>
-    <string name="ttt_channel">Streams go to %1$s</string>
     <string name="ttt_for">For: %1$s</string>
     <string name="ttt_pick">What is this stream for?</string>
     <string name="ttt_new">New YouTube stream</string>
@@ -220,12 +219,12 @@
     <string name="ttt_end_what">Its watch link gets no more picture. A stream that never went live is deleted.</string>
     <string name="ttt_set_up">Set up YouTube</string>
     <string name="ttt_sign_out">Sign out of Team Tech Tools</string>
-    <string name="ttt_not_connected">Connect your YouTube channel first.</string>
-    <string name="ttt_reconnect">YouTube needs your permission again.</string>
-    <string name="ttt_no_allowance">Your own YouTube allowance is not set up yet.</string>
-    <string name="ttt_allowance_refused">Google refuses your YouTube allowance. Check that it is the same Google account.</string>
-    <string name="ttt_no_channel">That Google account has no YouTube channel yet.</string>
-    <string name="ttt_live_off">Live streaming is off on your channel. Turning it on can take up to 24 hours.</string>
+    <string name="ttt_no_allowance">Your own YouTube allowance is not set up yet. Set it up, or paste a stream key below.</string>
+    <string name="youtube_sign_in">Sign in with Google</string>
+    <string name="youtube_why">Let Soccer-Cam Live make streams on your YouTube channel. The permission stays on this phone.</string>
+    <string name="youtube_allow">Google needs your permission again: tap Sign in with Google.</string>
+    <string name="youtube_no_token">Google did not give this app permission. %1$s</string>
+    <string name="youtube_sign_out">Sign out of Google</string>
     <string name="saved_cameras">Saved cameras</string>
     <string name="saved_not_found">Couldn\'t reach %1$s on this Wi-Fi.</string>
 </resources>

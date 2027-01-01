@@ -499,7 +499,10 @@ public final class MainActivity extends Activity {
 
     @Override
     protected void onActivityResult(int request, int result, Intent data) {
-        if (result == RESULT_OK && data != null) {
+        if (request == GoogleAccess.PICK) {
+            GoogleAccess.answered(this, data);
+            render();
+        } else if (result == RESULT_OK && data != null) {
             split(data.getBooleanExtra(RouterActivity.SPLIT, true));
         }
     }
@@ -614,6 +617,13 @@ public final class MainActivity extends Activity {
             // Such as a test site; empty for the usual one.
             TttPhone.setBase(this, String.valueOf(intent.getStringExtra("ttt")));
             ttt.refresh();
+        }
+        if (intent.getBooleanExtra("google", false)) {
+            // Google's permission sheet by itself, to try it without a Team Tech Tools account.
+            GoogleAccess.ask(this, () -> {
+                android.util.Log.i("SoccerCamLive", "Google: allowed=" + GoogleAccess.allowed(this) + " " + GoogleAccess.failed());
+                render();
+            });
         }
         webPort = intent.getIntExtra("webPort", webPort);
         String from = intent.getStringExtra("camera");

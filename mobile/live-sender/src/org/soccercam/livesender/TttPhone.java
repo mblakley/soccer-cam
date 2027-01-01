@@ -6,15 +6,17 @@ import android.net.Network;
 import java.io.IOException;
 import java.net.HttpURLConnection;
 import java.net.URL;
+import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
+import java.util.Map;
 import java.util.Set;
-import java.util.UUID;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
 /**
  * What the phone keeps and does for Team Tech Tools: the session (encrypted, see `Vault`), the service's address, and the
- * YouTube stream in hand. The stream's address with its key is held in memory only and asked for again after a restart.
+ * YouTube stream in hand, which the phone makes itself. The stream's address with its key is held in memory only and asked
+ * for again after a restart.
  */
 final class TttPhone {
     private static final String SESSION = "ttt";
@@ -23,11 +25,15 @@ final class TttPhone {
 
     /** The stream in hand, as far as it is written down. */
     static final class Chosen {
+        /** The phone's own number for the stream, which Team Tech Tools knows it by. */
         String request = "";
         String teamId;
         String gameId;
-        /** Empty until the service has made the stream. */
+        /** The broadcast's id at YouTube, which is its video's. */
         String id = "";
+        String stream = "";
+        /** Whose allowance it was made with, and is ended with. */
+        String project = "";
         String title = "";
         String watchUrl = "";
         /** Pictures have gone out on it, so stopping the stream ends it. */
@@ -100,43 +106,69 @@ final class TttPhone {
      */
     static <T> T call(Context context, Call<T> call) throws IOException {
         Context app = context.getApplicationContext();
-        PhoneRoute[] mobile = new PhoneRoute[1];
-        Ttt.Ways ways = new Ttt.Ways() {
-            @Override
-            public int count() {
-                return 2;
-            }
-
-            @Override
-            public HttpURLConnection open(int way, URL url) throws IOException {
-                if (way == 0) {
-                    return (HttpURLConnection) url.openConnection();
-                }
-                mobile[0] = new PhoneRoute(app, true);
-                Network network = mobile[0].network();
-                return (HttpURLConnection) network.openConnection(url);
-            }
-        };
-        try {
+        try (Routes ways = new Routes(app)) {
             return call.with(new Ttt(base(app), store(app), ways));
-        } finally {
-            if (mobile[0] != null) {
-                mobile[0].close();
+        }
+    }
+
+    private static final class Routes implements Ttt.Ways, AutoCloseable {
+        private final Context app;
+        private PhoneRoute mobile;
+
+        Routes(Context app) {
+            this.app = app;
+        }
+
+        @Override
+        public int count() {
+            return 2;
+        }
+
+        @Override
+        public HttpURLConnection open(int way, URL url) throws IOException {
+            if (way == 0) {
+                return (HttpURLConnection) url.openConnection();
             }
+            if (mobile == null) {
+                mobile = new PhoneRoute(app, true);
+            }
+            Network network = mobile.network();
+            return (HttpURLConnection) network.openConnection(url);
+        }
+
+        @Override
+        public void close() {
+            if (mobile != null) {
+                mobile.close();
+            }
+        }
+    }
+
+    interface Job<T> {
+        T with(YouTube youtube) throws IOException;
+    }
+
+    /** Calls YouTube with the person's permission and their own project; without a project id nothing is sent. */
+    private static <T> T youtube(Context context, String project, Job<T> job) throws IOException {
+        Context app = context.getApplicationContext();
+        try (Routes ways = new Routes(app)) {
+            return job.with(new YouTube(GoogleAccess.tokens(app), project, YouTube.API, ways));
         }
     }
 
     static synchronized Chosen chosen(Context context) {
         SharedPreferences saved = prefs(context);
-        String request = saved.getString("request", "");
-        if (request.isEmpty()) {
+        String id = saved.getString("id", "");
+        if (id.isEmpty()) {
             return null;
         }
         Chosen chosen = new Chosen();
-        chosen.request = request;
         chosen.teamId = saved.getString("team", null);
         chosen.gameId = saved.getString("game", null);
-        chosen.id = saved.getString("id", "");
+        chosen.id = id;
+        chosen.request = saved.getString("request", "");
+        chosen.stream = saved.getString("stream", "");
+        chosen.project = saved.getString("project", "");
         chosen.title = saved.getString("title", "");
         chosen.watchUrl = saved.getString("watch", "");
         chosen.wentLive = saved.getBoolean("live", false);
@@ -144,13 +176,14 @@ final class TttPhone {
     }
 
     private static synchronized void keep(Context context, Chosen chosen) {
-        prefs(context).edit().putString("request", chosen.request).putString("team", chosen.teamId)
+        prefs(context).edit().putString("request", chosen.request).putString("team", chosen.teamId).putString("stream", chosen.stream)
+                .putString("project", chosen.project)
                 .putString("game", chosen.gameId).putString("id", chosen.id).putString("title", chosen.title)
                 .putString("watch", chosen.watchUrl).putBoolean("live", chosen.wentLive).apply();
     }
 
     static synchronized void drop(Context context) {
-        prefs(context).edit().remove("request").remove("team").remove("game").remove("id").remove("title")
+        prefs(context).edit().remove("request").remove("stream").remove("project").remove("team").remove("game").remove("id").remove("title")
                 .remove("watch").remove("live").apply();
         ingest = null;
         ingestOf = null;
@@ -159,49 +192,43 @@ final class TttPhone {
     /** Signed out, or another service: what was in hand belongs to neither. */
     static void forget(Context context) {
         drop(context);
-        prefs(context).edit().remove("ends").apply();
+        // What is still to be ended at YouTube needs no Team Tech Tools, and stays.
+        prefs(context).edit().remove("reports").apply();
         store(context).put("");
     }
 
     /** The stream's address with its key, if this run of the app has it. */
     static String ingest(Chosen chosen) {
-        return chosen != null && chosen.request.equals(ingestOf) ? ingest : null;
+        return chosen != null && chosen.id.equals(ingestOf) ? ingest : null;
     }
 
-    /**
-     * Makes the stream for a team and game, or gets the one in hand again with its address. The request's number is written down
-     * first, so that a lost answer does not make a second stream. On the work thread.
-     */
-    static void make(Context context, String teamId, String gameId) throws IOException {
+    /** Makes the stream for a team and game, on the camera manager's own channel and allowance. On the work thread. */
+    static void make(Context context, String project, Ttt.Game game) throws IOException {
+        String title = game.streamTitle(java.time.LocalDate.now());
+        YouTube.Broadcast made = youtube(context, project, youtube -> youtube.create(title));
+        Chosen chosen = new Chosen();
+        chosen.request = java.util.UUID.randomUUID().toString();
+        chosen.teamId = game.teamId;
+        chosen.gameId = game.gameId;
+        chosen.id = made.video;
+        chosen.stream = made.stream;
+        chosen.project = project;
+        chosen.title = title;
+        chosen.watchUrl = YouTube.watch(made.video);
+        keep(context, chosen);
+        ingest = made.destination;
+        ingestOf = made.video;
+    }
+
+    /** Gets the address of the stream in hand again, as after a restart. On the work thread. */
+    static void fetch(Context context) throws IOException {
         Chosen chosen = chosen(context);
-        if (chosen == null || chosen.id.isEmpty() && !(same(chosen.teamId, teamId) && same(chosen.gameId, gameId))) {
-            chosen = new Chosen();
-            chosen.request = UUID.randomUUID().toString();
-            chosen.teamId = teamId;
-            chosen.gameId = gameId;
-            keep(context, chosen);
+        if (chosen == null) {
+            return;
         }
-        Chosen asked = chosen;
-        Ttt.Stream stream;
-        try {
-            stream = call(context, ttt -> ttt.create(asked.request, asked.teamId, asked.gameId,
-                    java.time.LocalDate.now().toString()));
-        } catch (Ttt.Refused e) {
-            if (e.code.equals("stream_ended")) {
-                drop(context);
-            }
-            throw e;
-        }
-        asked.id = stream.id;
-        asked.title = stream.title == null ? "YouTube stream" : stream.title;
-        asked.watchUrl = stream.watchUrl == null ? "" : stream.watchUrl;
-        keep(context, asked);
-        ingest = stream.ingestUrl;
-        ingestOf = asked.request;
-    }
-
-    private static boolean same(String a, String b) {
-        return a == null ? b == null : a.equals(b);
+        String to = youtube(context, chosen.project, youtube -> youtube.address(chosen.stream));
+        ingest = to;
+        ingestOf = chosen.id;
     }
 
     static synchronized void wentLive(Context context, String id) {
@@ -212,46 +239,98 @@ final class TttPhone {
         }
     }
 
-    /** The stream in hand is over. It is told to the service now, or when it can next be reached. */
+    /** The stream in hand is over. It is ended at YouTube now, or when that can next be reached. */
     static void end(Context context) {
         Chosen chosen = chosen(context);
         drop(context);
         if (chosen != null && !chosen.id.isEmpty()) {
             synchronized (TttPhone.class) {
-                Set<String> ends = ends(context);
-                ends.add(chosen.id);
+                Set<String> ends = set(context, "ends");
+                ends.add(chosen.id + " " + chosen.project);
                 prefs(context).edit().putStringSet("ends", ends).apply();
             }
         }
-        sendEnds(context);
+        sendPending(context);
     }
 
-    private static Set<String> ends(Context context) {
-        return new LinkedHashSet<>(prefs(context).getStringSet("ends", new LinkedHashSet<>()));
+    /** Whether YouTube shows the stream in hand; if so, Team Tech Tools is told where. On the work thread. */
+    static boolean tellWhenLive(Context context, String id) throws IOException {
+        Chosen chosen = chosen(context);
+        if (chosen == null || !chosen.id.equals(id)) {
+            return true;
+        }
+        if (!youtube(context, chosen.project, youtube -> youtube.live(id))) {
+            return false;
+        }
+        report(context, chosen.request, chosen.teamId, chosen.gameId, chosen.watchUrl);
+        return true;
     }
 
-    static void sendEnds(Context context) {
+    /** Tells Team Tech Tools about a stream, now or when it can next be reached. */
+    static synchronized void report(Context context, String request, String teamId, String gameId, String watch) {
+        Map<String, Object> one = new LinkedHashMap<>();
+        one.put("request", request);
+        one.put("team", teamId);
+        one.put("game", gameId);
+        one.put("watch", watch);
+        Set<String> reports = set(context, "reports");
+        reports.removeIf(other -> other.contains(request));
+        reports.add(Json.write(one));
+        prefs(context).edit().putStringSet("reports", reports).apply();
+        sendPending(context);
+    }
+
+    private static Set<String> set(Context context, String name) {
+        return new LinkedHashSet<>(prefs(context).getStringSet(name, new LinkedHashSet<>()));
+    }
+
+    private static synchronized void done(Context context, String name, String one) {
+        Set<String> left = set(context, name);
+        left.remove(one);
+        prefs(context).edit().putStringSet(name, left).apply();
+    }
+
+    /** Ends at YouTube and reports to Team Tech Tools that could not be done at once. */
+    static void sendPending(Context context) {
         Context app = context.getApplicationContext();
         WORK.execute(() -> {
-            for (String id : ends(app)) {
+            for (String one : set(app, "ends")) {
+                String[] part = one.split(" ", 2);
                 try {
-                    call(app, ttt -> {
-                        ttt.end(id);
+                    youtube(app, part.length < 2 ? "" : part[1], youtube -> {
+                        youtube.end(part[0]);
                         return null;
                     });
-                } catch (Ttt.Refused e) {
-                    // No such stream, or it can't be ended: asking again changes nothing.
-                    if (e.status != 404 && e.status != 409 && e.status != 422) {
+                } catch (YouTube.Refused e) {
+                    // Gone, or not ours to end: asking again changes nothing. A used-up allowance is tried again.
+                    if (e.reason.equals("quotaExceeded")) {
                         continue;
                     }
                 } catch (IOException | RuntimeException e) {
                     continue;
                 }
-                synchronized (TttPhone.class) {
-                    Set<String> left = ends(app);
-                    left.remove(id);
-                    prefs(app).edit().putStringSet("ends", left).apply();
+                done(app, "ends", one);
+            }
+            if (!signedIn(app)) {
+                return;
+            }
+            for (String one : set(app, "reports")) {
+                try {
+                    Map<?, ?> kept = (Map<?, ?>) Json.read(one);
+                    call(app, ttt -> {
+                        ttt.report((String) kept.get("request"), (String) kept.get("team"), (String) kept.get("game"),
+                                (String) kept.get("watch"));
+                        return null;
+                    });
+                } catch (Ttt.Refused e) {
+                    // A value it does not take, or not for this account: asking again changes nothing.
+                    if (e.status == 429 || e.status >= 500) {
+                        continue;
+                    }
+                } catch (IOException | RuntimeException e) {
+                    continue;
                 }
+                done(app, "reports", one);
             }
         });
     }

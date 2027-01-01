@@ -99,19 +99,32 @@ Two ways, both on the YouTube card.
 **A pasted stream key** (no account needed): paste the key from YouTube Studio (studio.youtube.com: Create, Go live). A key does
 not tell where to watch, so the game's watch link can be pasted too; "Watch" and "Share link" then appear.
 
-**Team Tech Tools** (for accounts it is switched on for, and a camera manager of a team): "Sign in to Team Tech Tools" opens the
-browser, Soccer-Cam's own device sign-in. Then pick a game or team and tap "New YouTube stream": the service makes an unlisted
-broadcast on your own channel, using your own YouTube allowance, and the app fills in its address without showing it. "Watch" and
-"Share link" use its link. Stopping a stream that went live ends it (later, if the service can't be reached then); one that never
-got a picture out is kept for another try until "End this stream". The account's saved cameras are listed under "Find camera":
-tap one and type its password. The app never signs in to Google and does not call YouTube's API.
+**Team Tech Tools** (for accounts it is switched on for, and a camera manager of a team):
 
-- `Ttt` holds the calls (plain Java), `Callback` takes the browser back on this phone only, `TttPhone` keeps things, `TttPanel` is
-  the card's part. The session is encrypted with a key in the Android Keystore. The stream's address, which holds the key, is kept
-  in memory only and asked for again after a restart.
+1. "Sign in to Team Tech Tools" opens the browser: Soccer-Cam's own device sign-in.
+2. "Sign in with Google" shows Google's own permission sheet (Play services, `AuthorizationClient`, YouTube only). The
+   permission stays on the phone; Team Tech Tools never gets a Google token or a stream key.
+3. Pick a game or team and tap "New YouTube stream". The app itself makes an unlisted broadcast on your channel, not made for
+   kids, that goes live when pictures arrive, and fills in its address without showing it. "Watch" and "Share link" use its link.
+4. Once YouTube says it is live, the app tells Team Tech Tools the watch link and the game (later, if it can't be reached).
+   With a pasted stream key it does the same with the pasted watch link.
+
+Stopping a stream that went live ends it at YouTube (later, if YouTube can't be reached then); one that never got a picture out
+is kept for another try until "End this stream". The account's saved cameras are listed under "Find camera": tap one and type
+its password.
+
+Every YouTube request names your own Google project (`x-goog-user-project`), whose id Team Tech Tools holds for the account
+(Soccer-Cam sends it after "Set up my allowance", or it is set on the web), so that it uses your own daily allowance. Without
+that id the app makes no YouTube call. The Google account chosen on the phone must be allowed to use the project, and the
+project needs the YouTube Data API. Google knows the app by its package name and signing key (an Android OAuth client).
+
+- `Ttt` and `YouTube` hold the calls (plain Java), `Callback` takes the browser back on this phone only, `GoogleAccess` asks for
+  the permission, `TttPhone` keeps things, `TttPanel` is the card's part. The Team Tech Tools session is encrypted with a key in
+  the Android Keystore. The stream's address, which holds the key, is kept in memory only and asked from YouTube again after a
+  restart.
 - The service's address is `https://api.teamtechtools.com`. A debuggable build takes another one over adb (`--es ttt <https
   address of the API>`, empty for the usual one). It has to be the API's own address: a web front that asks for a passphrase
-  answers the app with its passphrase page.
+  answers the app with its passphrase page. `--ez google true` shows Google's permission sheet by itself.
 
 ## Using the place's Wi-Fi
 
@@ -165,7 +178,8 @@ when it is switched off. "Back to before" restores what it had when the first ch
 ## Build
 
 `ANDROID_HOME=<sdk> ./build.sh` makes `build/live-sender-debug.apk` (needs platform 35, build-tools 35.0.0, a JDK 17 or later, and
-ffmpeg for the test clip). `CLIP=4096x1152 ./build.sh` makes a build for trying the phone test on phones that stop at 4096,
+ffmpeg for the test clip). The libraries for Google's permission sheet, and R8, are fetched once into `libs/` as `libraries.txt`
+names and checksums them. `CLIP=4096x1152 ./build.sh` makes a build for trying the phone test on phones that stop at 4096,
 and `RATE=35` a clip of about that many Mbps instead of 20.
 
 `./test.sh` checks the parts that need no phone.

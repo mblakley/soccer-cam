@@ -35,6 +35,10 @@
             android:screenOrientation="portrait" />
         <activity android:name=".RouterActivity" android:exported="false" android:label="@string/router"
             android:screenOrientation="portrait" />
+        <!-- What Play services' libraries need for Google's permission sheet, from their own manifests. -->
+        <meta-data android:name="com.google.android.gms.version" android:value="@integer/google_play_services_version" />
+        <activity android:name="com.google.android.gms.common.api.GoogleApiActivity" android:exported="false"
+            android:theme="@android:style/Theme.Translucent.NoTitleBar" />
         <service android:name=".SendService" android:exported="false" android:foregroundServiceType="dataSync" />
         <service android:name=".SignInService" android:exported="false" android:foregroundServiceType="dataSync" />
     </application>

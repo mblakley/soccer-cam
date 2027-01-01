@@ -67,6 +67,13 @@ final class Setup {
         return link.group(1).isEmpty() ? "https://" + link.group() : link.group();
     }
 
+    /** The link to one YouTube video in `link`, as Team Tech Tools takes it, or null: a half typed one is not. */
+    static String videoLink(String link) {
+        String web = watchLink(link);
+        return web != null && web.matches(
+                "(?i)https?://((www\\.|m\\.)?youtube\\.com/(watch\\?v=|live/)|youtu\\.be/)[A-Za-z0-9_-]{11}([?&#].*)?") ? web : null;
+    }
+
     /** "412 MB", and from a thousand of those "1.2 GB". */
     static String data(long bytes) {
         return bytes < 1_000_000_000L ? bytes / 1_000_000 + " MB" : String.format(java.util.Locale.ROOT, "%.1f GB", bytes / 1e9);

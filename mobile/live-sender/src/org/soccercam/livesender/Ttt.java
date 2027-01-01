@@ -19,8 +19,8 @@ import java.util.Map;
 
 /**
  * The few calls this app makes to Team Tech Tools: sign in (the same browser sign-in as Soccer-Cam's), what there is to stream,
- * and making, starting and ending a YouTube stream. Nothing here calls YouTube. Plain Java, so that it can be checked on a
- * computer. Nothing is logged: the answers hold tokens and the stream key.
+ * telling it where a stream can be watched, and whose YouTube allowance the account uses. The YouTube calls themselves are the phone's (`YouTube`). Plain Java, so that
+ * it can be checked on a computer. Nothing is logged: the answers hold tokens.
  */
 final class Ttt {
     /** The public service, as in Soccer-Cam. Another one can be set, such as a test site. */
@@ -91,6 +91,19 @@ final class Ttt {
         String date;
         String time;
         String opponent;
+        /** The service's own name for the game, or null. */
+        String named;
+
+        /** The broadcast's title on YouTube, at most 100 characters and without what YouTube refuses. */
+        String streamTitle(java.time.LocalDate today) {
+            String what = named;
+            if (what == null) {
+                what = (teamName == null ? "Soccer-Cam live" : teamName) + ", "
+                        + today.format(java.time.format.DateTimeFormatter.ofPattern("MMMM d", java.util.Locale.US));
+            }
+            String plain = what.replace("<", "").replace(">", "");
+            return plain.substring(0, Math.min(plain.length(), 100));
+        }
 
         /** How the game is listed. */
         String title() {
@@ -112,11 +125,10 @@ final class Ttt {
     }
 
     static final class Options {
-        String connectUrl;
-        boolean ready;
-        /** One of the service's error codes, or null. */
-        String problem;
-        String channel;
+        /** Where the allowance is set up, on the web. */
+        String setupUrl;
+        /** The id of the camera manager's own Google project, or null while it isn't set up. */
+        String project;
         final List<Game> games = new ArrayList<>();
         final List<Camera> cameras = new ArrayList<>();
 
@@ -129,14 +141,6 @@ final class Ttt {
             }
             return 0;
         }
-    }
-
-    static final class Stream {
-        String id;
-        String title;
-        String watchUrl;
-        /** Holds the stream key: send to it, never log or store it. */
-        String ingestUrl;
     }
 
     final String base;
@@ -307,11 +311,8 @@ final class Ttt {
     Options setup() throws IOException {
         Map<?, ?> got = object(call("GET", "/api/live-streams/setup", null));
         Options options = new Options();
-        options.connectUrl = string(got, "connect_url");
-        Map<?, ?> youtube = map(got.get("youtube"));
-        options.ready = Boolean.TRUE.equals(youtube.get("ready"));
-        options.problem = string(youtube, "problem");
-        options.channel = string(youtube, "channel_title");
+        options.setupUrl = string(got, "setup_url");
+        options.project = string(got, "quota_project_id");
         for (Object one : list(got.get("teams"))) {
             Map<?, ?> team = map(one);
             for (Object at : list(team.get("games"))) {
@@ -321,6 +322,7 @@ final class Ttt {
                 entry.date = string(game, "date");
                 entry.time = string(game, "time");
                 entry.opponent = string(game, "opponent");
+                entry.named = string(game, "title");
                 options.games.add(entry);
             }
         }
@@ -349,33 +351,17 @@ final class Ttt {
         return entry;
     }
 
-    /** The same `request` gives the same stream again, so it is kept over a lost connection or a restart. */
-    Stream create(String request, String teamId, String gameId, String date) throws IOException {
+    /**
+     * Where a stream can be watched, and for which game, once it is live. The same `request` changes that record, so sending it
+     * again is safe. No stream address or key is ever part of it.
+     */
+    void report(String request, String teamId, String gameId, String watchUrl) throws IOException {
         Map<String, Object> body = new LinkedHashMap<>();
         body.put("request_id", request);
         body.put("team_id", teamId);
         body.put("game_id", gameId);
-        body.put("local_date", date);
-        Map<?, ?> got = object(call("POST", "/api/live-streams", Json.write(body)));
-        Stream stream = new Stream();
-        stream.id = string(got, "id");
-        stream.title = string(got, "title");
-        stream.watchUrl = string(got, "watch_url");
-        stream.ingestUrl = string(got, "ingest_url");
-        if (stream.id == null || !stream.id.matches("[A-Za-z0-9-]+") || stream.ingestUrl == null
-                || !stream.ingestUrl.matches("(?i)rtmps?://.+")) {
-            throw new IOException("Team Tech Tools answered with something unexpected");
-        }
-        return stream;
-    }
-
-    /** True once YouTube shows the stream. */
-    boolean live(String id) throws IOException {
-        return Boolean.TRUE.equals(object(call("POST", "/api/live-streams/" + id + "/live", "")).get("live"));
-    }
-
-    void end(String id) throws IOException {
-        call("POST", "/api/live-streams/" + id + "/end", "");
+        body.put("watch_url", watchUrl);
+        call("POST", "/api/live-streams", Json.write(body));
     }
 
     // ------------------------------------------------------------------ the wire

@@ -26,9 +26,13 @@ public final class SendService extends Service {
     /** YouTube is asked about a new stream this long after pictures first go out, then this often, this many times. */
     private static final long FIRST_ASK_MS = 15_000;
     private static final long NEXT_ASK_MS = 10_000;
-    private static final int ASKS = 6;
+    private static final long LATE_ASK_MS = 60_000;
+    private static final int QUICK_ASKS = 6;
     private int asks;
     private volatile boolean confirmed;
+    /** The pasted watch link that Team Tech Tools has been told about, and the number it knows this stream by. */
+    private String told;
+    private String pasted;
     /** What viewers get when the cut-out is on: 1080p at 5 Mbps. */
     static final Relay.CutSettings VIEW = new Relay.CutSettings(1920, 1080, Relay.CutSettings.BITS_PER_SECOND);
 
@@ -135,6 +139,9 @@ public final class SendService extends Service {
             asks = 1;
             handler.postDelayed(() -> ask(id), FIRST_ASK_MS);
         }
+        if (id == null && air == Job.Air.LIVE && !(running instanceof PhoneTest)) {
+            tellPasted();
+        }
         if (air != shownAir) {
             shownAir = air;
             getSystemService(NotificationManager.class).notify(1, notification(air, running.airMs()));
@@ -150,21 +157,35 @@ public final class SendService extends Service {
         handler.postDelayed(this::log, 1_000);
     }
 
-    /** Has YouTube show the stream: it starts by itself when pictures arrive, and the service is told when it has. */
+    /** Tells Team Tech Tools once YouTube says the stream is live: it starts by itself when pictures arrive. */
     private void ask(String id) {
-        if (confirmed || asks > ASKS || !id.equals(stream)) {
+        if (confirmed || !id.equals(stream)) {
             return;
         }
         asks++;
         android.content.Context app = getApplicationContext();
         TttPhone.WORK.execute(() -> {
             try {
-                confirmed = TttPhone.call(app, ttt -> ttt.live(id));
+                confirmed = TttPhone.tellWhenLive(app, id);
             } catch (java.io.IOException | RuntimeException e) {
-                // Asked again below; YouTube starts the stream without being asked.
+                // Asked again below.
             }
         });
-        handler.postDelayed(() -> ask(id), NEXT_ASK_MS);
+        handler.postDelayed(() -> ask(id), asks <= QUICK_ASKS ? NEXT_ASK_MS : LATE_ASK_MS);
+    }
+
+    /** With a pasted stream key: the watch link, if the person pasted one, once pictures are going out. */
+    private void tellPasted() {
+        String link = Setup.videoLink(getSharedPreferences("settings", MODE_PRIVATE).getString("watch", ""));
+        if (link == null || link.equals(told) || !TttPhone.signedIn(this)) {
+            return;
+        }
+        told = link;
+        if (pasted == null) {
+            pasted = java.util.UUID.randomUUID().toString();
+        }
+        Ttt.Game game = TttPanel.pickedGame();
+        TttPhone.report(this, pasted, game == null ? null : game.teamId, game == null ? null : game.gameId, link);
     }
 
     @Override
@@ -184,6 +205,10 @@ public final class SendService extends Service {
             }
             stream = null;
         }
+        asks = 0;
+        confirmed = false;
+        told = null;
+        pasted = null;
         job = null;
     }
 
