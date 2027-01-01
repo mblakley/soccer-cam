@@ -1766,7 +1766,7 @@ def create_app(
         from video_grouper.web.config_editor import build_router as _build_config
 
         app.include_router(_build_config(config_path))
-        app.include_router(camera_edit.build_router(config_path))
+        app.include_router(camera_edit.build_router(config_path, client))
 
         # And the onboarding wizard at /setup/*. Same trigger as the config
         # editor — both need a writable config path.

@@ -52,7 +52,12 @@ _PIPELINE_QUESTIONS = (
     "never built in TTT (planned after the core loop, decided 2026-11-27), and dead "
     "here: TTTQuestionService, the only caller, is never instantiated"
 )
+_LIVE_STREAMS = "newer than ttt_api_subset.json (TTT's live streaming routes)"
 KNOWN_MISSING: dict[tuple[str, str], str] = {
+    ("GET", "/api/live-streams/setup"): _LIVE_STREAMS,
+    ("GET", "/api/live-streams/cameras/{}/password"): _LIVE_STREAMS,
+    ("PUT", "/api/live-streams/cameras/{}/password"): _LIVE_STREAMS,
+    ("DELETE", "/api/live-streams/cameras/{}/password"): _LIVE_STREAMS,
     ("POST", "/api/pipeline-questions"): _PIPELINE_QUESTIONS,
     ("GET", "/api/pipeline-questions/{}"): _PIPELINE_QUESTIONS,
     ("PATCH", "/api/pipeline-questions/{}/respond"): _PIPELINE_QUESTIONS,

@@ -87,6 +87,8 @@ On either make, **disable AI features** (motion detection, face detection, etc.)
    - **Team Tech Tools** and **YouTube** -- optional; you can skip both and set them up later. If you manage several Team Tech Tools teams, select the team that should receive this installation's recordings and provide its game schedule.
 4. Click **Save and start**. You'll see a soccer-cam icon in your system tray -- right-click it to open the dashboard and monitor progress.
 
+**Camera passwords and Team Tech Tools.** Soccer-Cam keeps the camera password in its settings file on this computer. If you're signed in to Team Tech Tools, your account has this feature, and Team Tech Tools already has the camera (matched by serial number), the camera pages also say so: a password you type is saved to Team Tech Tools (encrypted there) once the camera accepts it, **Use the password saved in Team Tech Tools** fills it in without showing it, and **Remove saved password** (**Settings → camera**) deletes it from Team Tech Tools while this computer keeps its copy. Setup can only offer it for a camera already set up on this computer, because a camera gives its serial number only after sign-in. Without all of that, nothing changes.
+
 ### Option B: From Source (for developers)
 
 ```bash
