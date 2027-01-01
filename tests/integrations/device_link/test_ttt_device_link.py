@@ -814,7 +814,14 @@ async def test_quota_project_id_is_sent_while_signed_in():
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
     ("status", "outcome"),
-    [(404, "retry"), (403, "retry"), (502, "retry"), (None, "retry"), (422, "refused")],
+    [
+        (404, "retry"),
+        (403, "retry"),
+        (502, "retry"),
+        (None, "retry"),
+        (422, "refused"),
+        (400, "refused"),
+    ],
 )
 async def test_quota_project_id_not_taken(status, outcome, caplog):
     link, client = _link()

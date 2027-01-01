@@ -1830,8 +1830,8 @@ class TTTApiClient:
         """Tell TTT which Google Cloud project the user's YouTube allowance is on.
 
         PUT {api_base_url}/api/internal/youtube/quota-project ``{"project_id"}``.
-        Only the id. 403 when the caller isn't a camera manager, 422 for a
-        malformed id, 404 where TTT doesn't offer this.
+        Only the id. 403 when the caller isn't a camera manager, 400 or 422 for
+        a malformed id, 404 where TTT doesn't offer this.
         """
         url = f"{self.api_base_url}/api/internal/youtube/quota-project"
         body = {"project_id": project_id}

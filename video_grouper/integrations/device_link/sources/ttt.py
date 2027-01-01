@@ -514,7 +514,7 @@ class TTTDeviceLink(IDeviceLink):
             await asyncio.to_thread(self._client.set_youtube_quota_project, project_id)
         except Exception as e:
             status = getattr(e, "status_code", None)
-            if status == 422:
+            if status in (400, 422):
                 logger.warning("TTT: the YouTube quota project id was refused")
                 return "refused"
             log = logger.debug if status == 404 else logger.warning
