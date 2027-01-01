@@ -4,6 +4,109 @@ Each experiment has: hypothesis, method, result, conclusion. Failures are as val
 
 *Shortened on 2026-12-31:* the per-game details of the eight entries of this date were taken out after the results were written. No rule, total or verdict changed.
 
+## 2027-01-01 — Planned: the release on 800 random moments of four locked games, counted once
+
+The full rule, committed before any prediction was opened and with one answer given, which was not read. Kept privately as the same text, sha256 `ae753cf9641bcb04d1d2438b9ef88217cf53e531e34dd7009a6799da4461a9dd`. Interval: `training/experiments/hare/share_interval.py`, tests in `tests/test_hare_share_interval.py`.
+
+Written 2027-01-01 from documents and made-up numbers only. No prediction or answer of the four sets was opened. Games are called G1 to G4; names are kept privately.
+
+**It replaces the counting part of the rule of 2026-12-30 for these sets** (the drawing stays). That one counted clicked balls only and took one drawn width per game. One answer existed when this was written, given on 2026-12-30 under the sets' old sentence; the private result names its frame.
+
+**What is counted.** 200 moments a game, drawn uniformly without replacement from every frame between kickoff and halftime and between the second start and the end. They are moments of playing time, not the tracker's looks: about 1 in 8 falls on a look, the rest between looks.
+
+**What is judged.** The release as shipped, one run a game, its own camera path in the closer view and its own track. No other way, model or candidate is counted or shown.
+
+### 1. Answers
+
+| answer | picture | position |
+|---|---|---|
+| ball clicked | counts | counts |
+| B with a click: hidden, or in play but out of the camera's view | counts, at the click | counts, at the click |
+| O, play stopped, with or without a place | no | no |
+| unknown: N, or B without a place | in the bounds | no; its number is told |
+
+- **Play on** is the judgement of whoever answers. The convention, for the record: on from the touch that restarts play; off once the ball is wholly out or play is visibly stopped. There is no replay footage. A click means play on, because the sentence asks for one only then. Clicks more than 2 m outside the outline are numbered, as description only.
+- **Out of the camera's view:** the place is judged by eye with the 10 frames either side. The page takes no click outside the picture, so the click is at its nearest edge, as the sets' sentence says. Whether a B was hidden or out of view is not recorded; places within 10 px of the recording's edge are numbered, as description only.
+- **The neighbouring frames** are confirmed present in all four sets before marking, and that confirmation is on record. If a set was marked without them, the result's first line says so.
+- **Until the blind submission point answers may be corrected.** The point is the lead's written word that the answers are complete. Then the files are copied once, with sha256, and nothing later counts. The page keeps one answer a frame with its time, the last one; earlier ones are lost unless the server keeps them, and the result says which.
+- **N once more:** before the point, moments answered N may be shown once more with longer context and no hint, as an ordinary correction. The files are copied first, so that the changes can be numbered. The result says whether this was done and how many changed.
+- *Duplicate:* two rows for one frame with the same answer and place; one counts. *Conflicting:* two rows that differ; the later time counts, and with equal times the moment is unknown. *Blank:* no row, or only decoys marked. *Invalid:* another action, a click without a finite place inside the picture, or an answer not given by a person. Blank and invalid frames are listed before the point, by number only, and asked again; what is left at the point is unknown. A row for a frame outside the set is a stop.
+
+### 2. The two measures, at the moment's own frame
+
+- **Coordinates:** pixels of the recording as it is shown, from its upper left corner, for answers, track and camera path alike. No half-pixel shift. Answers map to recording pixels by a mapping that is on record before marking: none is needed where the set's picture is the whole frame at its own size; a crop or a scaled copy has its offset and scale written down.
+- **In the picture:** the place is inside or on the edge of the closer view at that frame. No camera at that frame counts as out.
+- **Within 3 ball widths:** the straight distance from the release's place at that frame, divided by the width, is 3 or less. The place between looks is the one the counting code gives (7c775d64, as in the development counts). No place counts as not within.
+- **Width:** the one expected at the answered place from the field's outline, at least 6 px; 6 px where the outline gives none. Beside it, as description: the same with the sizes drawn by hand.
+- **Near:** the place's line is 1000 x height / 2160 or more; equal counts as near. Otherwise **far**.
+- Also told: clicks and B apart; on a look (frame divisible by 8) and between; no place; more than 10 widths off (over 10; a missing place is not in it).
+
+### 3. The headline
+
+**The average of the four games' shares, each game the same weight.** It is not the share of their combined playing minutes. The four games' own figures stand beside it just as large. The plain total is told too.
+
+Near and far are plain totals over the games, with each game's numbers; fewer than 20 on a side get numbers and no share. The different weighting is intentional: one game may have few balls on a side. An unknown moment has no side.
+
+### 4. Intervals and lines
+
+- **The average:** a score interval found by inverting a test. For each possible average the games' shares are fitted as likely as they can be with that average; the interval holds every average the test does not reject. Code and tests: `share_interval.py`, committed with this rule. Beside it, named approximate: Wilson's with n = 16 / (1/n1 + 1/n2 + 1/n3 + 1/n4).
+- **One game, near, far:** Wilson.
+- All are two-sided 95%. Only "a game misses the floor" uses 98.75%, because four games are tried. Ends are compared unrounded: met if the lower end is at the line or above, not met if the upper end is below it.
+- They speak of the playing time of these four games, not of other games.
+
+**Unknown moments work against any verdict.** Three picture figures are always told: unknown *all out*, unknown *all in*, and without them, named **"conditional on a markable ball"**.
+
+| line | met | not met | otherwise |
+|---|---|---|---|
+| picture, average, 95% | interval of *all out* clears it | interval of *all in* misses it | not decided |
+| picture, every game, floor 85% | *all out* clears it in every game | *all in* misses it in a game | not decided |
+| near, within 3 widths, 85% | interval clears it | interval misses it | not decided |
+
+- The near line is conditional on a markable place; the share of unknown moments is told beside it.
+- Far within 3 widths is told against 70%, "the lead's working number", without a verdict. Position in each game: figures, no verdict.
+
+**One secondary reading, named now: "picture on markable moments".** The average over the games of the share among markable moments, with the same score interval, is called met, not met or not decided against 95% by that interval. It is always printed with the share of unknown moments and the sentence "this does not establish the line for moments that could not be marked". It never enters the combined word.
+
+**The combined word.** "Met on these four games" if all three lines are met; "not met" if any is not met; otherwise "not decided". Each line is always told separately.
+
+**Needed first:** all four sets complete, and at least 100 markable moments in every game. Otherwise figures and intervals, and neither a line nor the secondary reading is called.
+
+**What it takes** (made-up, four games alike, 600 moments not stopped): the average is met from 581 in the picture, so with at most 19 missed or unknown together; not met if in and unknown together are 559 or fewer. One game of 150: 137 clears the floor, 116 or fewer misses it. Near, 190 places: 172 and 151. With 2 unknown in 100, a release that truly shows 98% of the markable balls is called met in about 19 of 100 such samples; with none unknown, in 98.
+
+**If a game was used before.** If any use of a game in selecting or judging the release is found in the records, or cannot be ruled out, that game is told apart. The average is then given with it and without it, and the three lines, the secondary reading and the combined word are judged on the three others only, at the same levels.
+
+### 5. What the result may be said to show
+
+May: what the release does at random moments of playing time in these four games, both measures, with intervals; and how much the games differ.
+
+May, with its limit: whether the development figures from picked moments look different from ordinary play. These are other games, so a difference mixes picked moments with other games. The clean comparison is the count on random moments of the development games, told beside it.
+
+May not:
+- that the release reaches 95% in general or on new games;
+- anything about a candidate, or that one would be better;
+- anything about run time;
+- how long the ball is out of the picture, or the long-loss goals: single moments cannot show that;
+- a part (near, far, clicks, a game's half) as a result by itself, beyond the near line.
+
+Nothing is tuned, trained or chosen from it. The answers never become training labels.
+
+### 6. Order and sealing
+
+1. This rule is committed.
+2. The four runs are made and pinned by sha256 (release commit, models, settings, track, camera path). Nobody reads them.
+3. **Alignment is settled beforehand and without any prediction:** every moment maps to one frame of the recording by segment and frame, each run covers exactly the recording's frames, and each set picture is matched against its decoded frame, through the mapping of section 2. No offset is ever chosen by agreement with the release.
+4. All four sets are answered, up to the blind submission point.
+5. The four games are opened together, on the lead's written word, and counted once.
+6. If a game will not be finished, that is written down before anything is opened. Complete games are then told one by one, with no average and no line. A half-answered set gives no share: its moments are in time order, so the end of the game would be missing.
+
+**Stops before the headline:** the pins hold, the mapping of section 2 and the alignment of point 3 are on record, and two routes to "in the picture" agree at every moment.
+
+**After the headline, as a diagnostic only:** position with the answers moved by -8, -4, -2, -1, 0, 1, 2, 4, 8 frames. It starts no repair and changes no figure.
+
+**Repairs.** Only the lead allows a rerun, in writing, for a reason known without the contents of the outputs, with the same commit, models and settings. The original outputs and every failed check are kept and told. A failure of the release is never mended as a fault of the evaluation.
+
+A change after the commit is said in the result's first line.
+
 ## 2026-12-31 — Planned: one successor of the place between looks on random moments of play, counted once
 
 The refinement of the entries below is stopped as a method: over whole games its path jumps, because a crop nearly always gives some peak. That was seen on the path itself, not on marks. Its planned count on random moments stays as written, but as a description of a stopped method; its stop line decides nothing any more. A successor will be chosen on path figures and agreement with the slow detector, never on marks. This rule for it was written before one exists and while the click sets had no answers. The full rule is kept privately, sha256 `37a58fb2a2ef81f66073b796108a3b43ace8d548750eb1115ed9241904ff2447`.
