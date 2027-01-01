@@ -53,6 +53,8 @@ final class Checks {
         onTheField();
         setup();
         finding();
+        teamTechTools();
+        comingBack();
         finishing(samples.resolve("4096x1152.h265"));
         System.out.println(passed + " checks passed");
     }
@@ -441,6 +443,126 @@ final class Checks {
         } catch (java.security.NoSuchAlgorithmException e) {
             throw new IllegalStateException(e);
         }
+    }
+
+    /** The calls to Team Tech Tools, against a made-up service on this computer. */
+    private static void teamTechTools() throws Exception {
+        List<String> asked = Collections.synchronizedList(new ArrayList<>());
+        int[] renewed = new int[1];
+        boolean[] refuse = new boolean[1];
+        com.sun.net.httpserver.HttpServer server = com.sun.net.httpserver.HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        String base = "http://127.0.0.1:" + server.getAddress().getPort();
+        server.createContext("/", at -> {
+            String path = at.getRequestURI().getPath();
+            String body = new String(at.getRequestBody().readAllBytes(), java.nio.charset.StandardCharsets.UTF_8);
+            String bearer = String.valueOf(at.getRequestHeaders().getFirst("Authorization"));
+            asked.add(at.getRequestMethod() + " " + path + " " + body);
+            int status = 200;
+            String reply = "{}";
+            if (path.equals("/api/device-auth/token")) {
+                reply = "{\"access_token\":\"a1\",\"refresh_token\":\"r1\",\"expires_in\":3600,\"sync\":{\"token_url\":\""
+                        + base + "/renew\",\"api_key\":\"public\",\"check_in_url\":\"x\"}}";
+            } else if (path.equals("/renew")) {
+                renewed[0]++;
+                status = refuse[0] ? 400 : 200;
+                reply = "{\"access_token\":\"a2\",\"refresh_token\":\"r2\",\"expires_in\":3600}";
+            } else if (!bearer.equals("Bearer a2")) {
+                status = 401;
+            } else if (path.equals("/api/live-streams/setup")) {
+                reply = "{\"connect_url\":\"https://web.example/connect/youtube\",\"youtube\":{\"ready\":true,\"problem\":null,"
+                        + "\"channel_title\":\"A channel\"},\"teams\":[{\"team_id\":\"t1\",\"name\":\"BU15\",\"games\":["
+                        + "{\"game_id\":\"g2\",\"date\":\"2027-01-09\",\"time\":null,\"opponent\":\"Rovers\"},"
+                        + "{\"game_id\":\"g1\",\"date\":\"2027-01-03\",\"time\":\"10:00\",\"opponent\":\"Lakefront SC\"}]}],"
+                        + "\"cameras\":[{\"name\":\"Field cam\",\"type\":\"reolink\",\"serial\":\"ABC\",\"address\":null}]}";
+            } else if (path.equals("/api/live-streams")) {
+                reply = "{\"id\":\"s-1\",\"title\":\"BU15 vs Rovers\",\"watch_url\":\"https://www.youtube.com/watch?v=v\","
+                        + "\"ingest_url\":\"rtmps://in.example/live2/key\"}";
+            } else if (path.equals("/api/live-streams/s-1/live")) {
+                reply = "{\"live\":true,\"status\":\"live\"}";
+            } else if (path.equals("/api/live-streams/s-1/end")) {
+                status = 409;
+                reply = "{\"code\":\"stream_ended\",\"detail\":\"This stream is over\"}";
+            }
+            byte[] out = reply.getBytes(java.nio.charset.StandardCharsets.UTF_8);
+            at.sendResponseHeaders(status, out.length);
+            at.getResponseBody().write(out);
+            at.close();
+        });
+        server.start();
+        String[] kept = {""};
+        Ttt.Store store = new Ttt.Store() {
+            @Override
+            public String get() {
+                return kept[0];
+            }
+
+            @Override
+            public void put(String session) {
+                kept[0] = session;
+            }
+        };
+        Ttt ttt = new Ttt(base + "/", store, Ttt.DEFAULT_WAY);
+        Ttt.SignIn one = ttt.begin("http://127.0.0.1:5000/ttt/callback");
+        check(one.url.startsWith(base + "/api/device-auth/start?redirect_uri=http%3A%2F%2F127.0.0.1%3A5000%2Fttt%2Fcallback&state=")
+                && one.verifier.length() >= 43 && !one.url.contains(one.verifier), "the sign-in page's address");
+        check(!ttt.signedIn(), "not signed in yet");
+        ttt.finish("c1", one.verifier, "http://127.0.0.1:5000/ttt/callback");
+        check(ttt.signedIn() && !new Ttt("https://other.example", store, Ttt.DEFAULT_WAY).signedIn(),
+                "signed in, and only at that address");
+        Ttt.Options options = ttt.setup();
+        check(renewed[0] == 1, "a refused token is renewed and the call made again");
+        check(options.ready && options.games.size() == 4 && options.games.get(0).gameId.equals("g1")
+                && options.games.get(0).title().equals("BU15 vs Lakefront SC, 2027-01-03 10:00")
+                && options.games.get(2).title().equals("BU15, no game") && options.games.get(3).teamId == null, "the games to pick");
+        check(options.likely("2027-01-09") == 1 && options.likely("2027-02-01") == 0, "today's game is offered");
+        check(options.cameras.size() == 1 && options.cameras.get(0).address == null, "the saved cameras");
+        Ttt.Stream stream = ttt.create("req", "t1", "g2", "2027-01-09");
+        check(stream.ingestUrl.equals("rtmps://in.example/live2/key") && stream.watchUrl.endsWith("v=v"), "a new stream");
+        check(asked.get(asked.size() - 1).contains("\"request_id\":\"req\""), "with the phone's own number for it");
+        check(ttt.live("s-1"), "live");
+        try {
+            ttt.end("s-1");
+            check(false, "refused");
+        } catch (Ttt.Refused e) {
+            check(e.status == 409 && e.code.equals("stream_ended") && e.getMessage().equals("This stream is over"), "the service's words");
+        }
+        refuse[0] = true;
+        kept[0] = kept[0].replaceAll("\"expires_at\":\\d+", "\"expires_at\":0");
+        try {
+            ttt.setup();
+            check(false, "signed out");
+        } catch (Ttt.SignedOut e) {
+            check(!ttt.signedIn(), "a refused renewal signs out");
+        }
+        server.stop(0);
+        check(Ttt.usable("https://api.example") && !Ttt.usable("http://api.example") && !Ttt.usable("https://a.example/@b"),
+                "only an encrypted service");
+        check(Addresses.local("192.168.8.20") && Addresses.local("10.0.0.5") && Addresses.local("cam.local")
+                && !Addresses.local("8.8.8.8") && !Addresses.local("example.com") && !Addresses.local(""), "a camera on this network");
+        check(Finder.same("ABC", "abc") && Finder.same(null, "x") && !Finder.same("ABC", "XYZ"), "the same camera");
+    }
+
+    /** The listener the browser comes back to. */
+    private static void comingBack() throws Exception {
+        try (Callback callback = new Callback()) {
+            String[] code = new String[1];
+            Thread waiting = new Thread(() -> {
+                try {
+                    code[0] = callback.await("st", "soccercamlive://signed-in", 5_000);
+                } catch (java.io.IOException e) {
+                    code[0] = e.getMessage();
+                }
+            });
+            waiting.start();
+            check(visit(callback.redirect + "?code=bad&state=other") == 404, "another state is not taken");
+            check(visit(callback.redirect + "?code=the%2Bcode&state=st") == 200, "the browser gets a page");
+            waiting.join(5_000);
+            check("the+code".equals(code[0]), "the code comes back");
+        }
+    }
+
+    private static int visit(String url) throws java.io.IOException {
+        return ((java.net.HttpURLConnection) new java.net.URL(url).openConnection()).getResponseCode();
     }
 
     private static void check(boolean ok, String what) {

@@ -63,6 +63,11 @@ final class Finder {
 
     private Finder() {}
 
+    /** Whether a camera that answered can be the saved one: unless both tell a serial number and they differ. */
+    static boolean same(String saved, String found) {
+        return saved == null || saved.isEmpty() || found.isEmpty() || saved.equalsIgnoreCase(found);
+    }
+
     /** The other addresses of the phone's network; of a large one only the 256 around the phone, as a sweep of more is no use. */
     static List<String> hosts(String mine, int prefix) {
         String[] part = mine.split("\\.");

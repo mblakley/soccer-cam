@@ -53,7 +53,7 @@ part of a Soccer-Cam release.
   unchanged, a stream can only leave pictures out.
 - The camera's recording is not touched: the app only reads a stream and changes no camera setting.
 - What is typed and ticked is kept on the phone: the camera's address and user name, the switches, choices and sliders, and, encrypted
-  with a key in the Android Keystore, the stream key or address (`Vault`). The app takes no part in backups. The camera password
+  with a key in the Android Keystore, the stream key or address and the Team Tech Tools session (`Vault`). The app takes no part in backups. The camera password
   and the router's admin password are not saved: they are asked for once each time the app runs. The field's six marks are kept for
   12 hours, for the same game.
 - Each password and the stream key are hidden, with an eye beside the field that shows what is in it.
@@ -94,9 +94,24 @@ A camera with HTTP switched off is not found: type its address. Tried against ma
 
 ## The YouTube stream
 
-Paste the stream key from YouTube Studio (studio.youtube.com: Create, Go live). A key does not tell where to watch, so the
-game's watch link can be pasted too; "Watch" and "Share link" then appear. The app does not sign in to Google and does not
-call YouTube's API.
+Two ways, both on the YouTube card.
+
+**A pasted stream key** (no account needed): paste the key from YouTube Studio (studio.youtube.com: Create, Go live). A key does
+not tell where to watch, so the game's watch link can be pasted too; "Watch" and "Share link" then appear.
+
+**Team Tech Tools** (for accounts it is switched on for, and a camera manager of a team): "Sign in to Team Tech Tools" opens the
+browser, Soccer-Cam's own device sign-in. Then pick a game or team and tap "New YouTube stream": the service makes an unlisted
+broadcast on your own channel, using your own YouTube allowance, and the app fills in its address without showing it. "Watch" and
+"Share link" use its link. Stopping a stream that went live ends it (later, if the service can't be reached then); one that never
+got a picture out is kept for another try until "End this stream". The account's saved cameras are listed under "Find camera":
+tap one and type its password. The app never signs in to Google and does not call YouTube's API.
+
+- `Ttt` holds the calls (plain Java), `Callback` takes the browser back on this phone only, `TttPhone` keeps things, `TttPanel` is
+  the card's part. The session is encrypted with a key in the Android Keystore. The stream's address, which holds the key, is kept
+  in memory only and asked for again after a restart.
+- The service's address is `https://api.teamtechtools.com`. A debuggable build takes another one over adb (`--es ttt <https
+  address of the API>`, empty for the usual one). It has to be the API's own address: a web front that asks for a passphrase
+  answers the app with its passphrase page.
 
 ## Using the place's Wi-Fi
 

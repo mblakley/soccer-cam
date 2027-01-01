@@ -49,6 +49,9 @@ final class FindCamera {
     private final TextView said;
     private final Button wifi;
     private final LinearLayout list;
+    /** The cameras saved with the person's account, by name. */
+    private final LinearLayout mine;
+    private String shownMine = "";
     /** The addresses of the cameras in the list. The screen puts this where addresses are typed, out of sight. */
     final TextView where;
     private boolean busy;
@@ -63,6 +66,7 @@ final class FindCamera {
         wifi = look.add(card, look.button(screen.getString(R.string.router_wifi), Look.Kind.PLAIN, v -> screen.startActivity(
                 new Intent(Build.VERSION.SDK_INT >= 29 ? Settings.Panel.ACTION_WIFI : Settings.ACTION_WIFI_SETTINGS))), 6);
         list = look.add(card, look.column(), 0);
+        mine = look.add(card, look.column(), 0);
         where = look.text("", 13, look.quiet);
         said.setVisibility(View.GONE);
         wifi.setVisibility(View.GONE);
@@ -217,11 +221,107 @@ final class FindCamera {
         where.setText(addresses);
     }
 
+    /** Lists the account's cameras under "Find camera". */
+    void saved(List<Ttt.Camera> cameras) {
+        List<String> names = new ArrayList<>();
+        StringBuilder all = new StringBuilder();
+        for (Ttt.Camera one : cameras) {
+            names.add(one.name);
+            all.append(one.name).append('\t').append(one.serial).append('\t').append(one.address).append('\n');
+        }
+        String now = all.toString();
+        if (now.equals(shownMine)) {
+            return;
+        }
+        shownMine = now;
+        mine.removeAllViews();
+        if (names.isEmpty()) {
+            return;
+        }
+        look.add(mine, look.text(screen.getString(R.string.saved_cameras), 13, look.quiet), 10);
+        List<String> titles = Setup.apart(names);
+        for (int i = 0; i < cameras.size(); i++) {
+            Ttt.Camera one = cameras.get(i);
+            String title = titles.get(i);
+            look.add(mine, look.button(title, Look.Kind.OUTLINE,
+                    v -> askPassword(title, password -> logInSaved(one, title, password))), 8);
+        }
+    }
+
+    /** Where it was last, if it still answers there; else it is looked for and known by its serial number. */
+    private void logInSaved(Ttt.Camera camera, String name, String password) {
+        if (busy || password.isEmpty()) {
+            return;
+        }
+        if (!PhoneRoute.onWifi(screen)) {
+            say(screen.getString(R.string.find_no_wifi), true);
+            return;
+        }
+        busy = true;
+        find.setEnabled(false);
+        say(screen.getString(R.string.find_connecting, name), false);
+        String user = chosen.user();
+        Finder.Make make = "dahua".equalsIgnoreCase(camera.type) ? Finder.Make.DAHUA : Finder.Make.REOLINK;
+        new Thread(() -> {
+            PhoneRoute route = new PhoneRoute(screen, false);
+            Finder.Found is = null;
+            String wrong = null;
+            try {
+                String host = camera.address == null ? "" : Addresses.host(camera.address);
+                boolean there = false;
+                if (Addresses.local(host)) {
+                    try (java.net.Socket socket = route.connect(host, PORT, 2_000)) {
+                        there = true;
+                    } catch (IOException e) {
+                        // Moved, or switched off.
+                    }
+                }
+                if (there) {
+                    is = Finder.identify(route, host, PORT, make, user, password);
+                    if (!Finder.same(camera.serial, is.serial)) {
+                        is = null;
+                    }
+                }
+                if (is == null) {
+                    android.net.LinkAddress own = route.address();
+                    for (Finder.Found one : Finder.sweep(route,
+                            Finder.hosts(own.getAddress().getHostAddress(), own.getPrefixLength()), PORT)) {
+                        if (one.make != make || camera.serial == null || camera.serial.isEmpty()) {
+                            continue;
+                        }
+                        try {
+                            Finder.Found asked = Finder.identify(route, one.host, PORT, make, user, password);
+                            if (asked.serial.equalsIgnoreCase(camera.serial)) {
+                                is = asked;
+                                break;
+                            }
+                        } catch (IOException e) {
+                            // Another camera, with another password.
+                        }
+                    }
+                }
+            } catch (IOException | RuntimeException e) {
+                wrong = Setup.plain(String.valueOf(e.getMessage()));
+            } catch (InterruptedException e) {
+                wrong = e.getClass().getSimpleName();
+            }
+            route.close();
+            Finder.Found known = is;
+            String failed = wrong;
+            screen.runOnUiThread(() -> loggedIn(known, name, password, failed != null ? failed
+                    : screen.getString(R.string.saved_not_found, name)));
+        }, "saved camera").start();
+    }
+
     private void askPassword(Finder.Found camera, String name) {
+        askPassword(name, password -> logIn(camera, name, password));
+    }
+
+    private void askPassword(String name, java.util.function.Consumer<String> then) {
         EditText typed = look.input(InputType.TYPE_TEXT_VARIATION_PASSWORD);
         new AlertDialog.Builder(screen).setTitle(screen.getString(R.string.find_password, name)).setView(look.hidden(typed, R.string.secret_camera))
                 .setNegativeButton(R.string.seam_not_now, null)
-                .setPositiveButton(android.R.string.ok, (dialog, which) -> logIn(camera, name, typed.getText().toString()))
+                .setPositiveButton(android.R.string.ok, (dialog, which) -> then.accept(typed.getText().toString()))
                 .show();
     }
 
@@ -245,24 +345,26 @@ final class FindCamera {
             route.close();
             Finder.Found known = is;
             String failed = wrong;
-            screen.runOnUiThread(() -> {
-                busy = false;
-                find.setEnabled(true);
-                if (screen.isDestroyed()) {
-                    return;
-                }
-                if (known == null) {
-                    // The list stays: a tap asks for the password again.
-                    say(failed, false);
-                    return;
-                }
-                list.removeAllViews();
-                where.setText("");
-                remember(known);
-                chosen.camera(known.address(), password);
-                say(screen.getString(R.string.find_done, known.name.isEmpty() ? name : known.name), false);
-            });
+            screen.runOnUiThread(() -> loggedIn(known, name, password, failed));
         }, "camera login").start();
+    }
+
+    private void loggedIn(Finder.Found known, String name, String password, String failed) {
+        busy = false;
+        find.setEnabled(true);
+        if (screen.isDestroyed()) {
+            return;
+        }
+        if (known == null) {
+            // The list stays: a tap asks for the password again.
+            say(failed, false);
+            return;
+        }
+        list.removeAllViews();
+        where.setText("");
+        remember(known);
+        chosen.camera(known.address(), password);
+        say(screen.getString(R.string.find_done, known.name.isEmpty() ? name : known.name), false);
     }
 
     private Finder.Make make() {

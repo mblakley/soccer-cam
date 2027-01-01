@@ -34,6 +34,14 @@ final class Addresses {
         return rest.contains(":") ? rest.substring(0, rest.indexOf(':')) : rest;
     }
 
+    /**
+     * Whether a host is on a local network. A camera's address that came from elsewhere is only asked, with the camera's
+     * password, when it is one.
+     */
+    static boolean local(String host) {
+        return host.matches("(10|192\\.168|172\\.(1[6-9]|2\\d|3[01])|169\\.254)(\\.\\d{1,3}){2,3}") || host.matches("[A-Za-z0-9-]+\\.local");
+    }
+
     /** From a YouTube stream key. */
     static String destination(String typed) {
         return typed.isEmpty() || typed.contains("://") ? typed : "rtmps://a.rtmps.youtube.com:443/live2/" + typed;

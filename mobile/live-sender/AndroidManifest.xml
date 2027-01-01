@@ -23,10 +23,19 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
+        <activity android:name=".ReturnActivity" android:exported="true" android:theme="@android:style/Theme.NoDisplay">
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="soccercamlive" android:host="signed-in" />
+            </intent-filter>
+        </activity>
         <activity android:name=".SeamActivity" android:exported="false" android:label="@string/seam"
             android:screenOrientation="portrait" />
         <activity android:name=".RouterActivity" android:exported="false" android:label="@string/router"
             android:screenOrientation="portrait" />
         <service android:name=".SendService" android:exported="false" android:foregroundServiceType="dataSync" />
+        <service android:name=".SignInService" android:exported="false" android:foregroundServiceType="dataSync" />
     </application>
 </manifest>

@@ -19,6 +19,16 @@ public final class SendService extends Service {
     private static final String CHANNEL = "live";
     /** Handed over in memory, so that no address with a key or password is written down by Android. */
     static volatile Job job;
+    /** The Team Tech Tools stream the running job sends to, or null for a pasted key. */
+    private static volatile String stream;
+    /** The person asked to stop: then, and only then, a stream that went live is over. */
+    private static volatile boolean asked;
+    /** YouTube is asked about a new stream this long after pictures first go out, then this often, this many times. */
+    private static final long FIRST_ASK_MS = 15_000;
+    private static final long NEXT_ASK_MS = 10_000;
+    private static final int ASKS = 6;
+    private int asks;
+    private volatile boolean confirmed;
     /** What viewers get when the cut-out is on: 1080p at 5 Mbps. */
     static final Relay.CutSettings VIEW = new Relay.CutSettings(1920, 1080, Relay.CutSettings.BITS_PER_SECOND);
 
@@ -53,6 +63,12 @@ public final class SendService extends Service {
     }
 
     static void start(Context context, Job next) {
+        start(context, next, null);
+    }
+
+    static void start(Context context, Job next, String tttStream) {
+        stream = tttStream;
+        asked = false;
         job = next;
         context.startForegroundService(new Intent(context, SendService.class));
     }
@@ -64,6 +80,7 @@ public final class SendService extends Service {
     /** What the Stop button does: the last seconds still go out; asked again, it ends at once. */
     static void end(Context context) {
         Job now = job;
+        asked = true;
         if (now == null || !now.finish()) {
             stop(context);
         }
@@ -112,6 +129,12 @@ public final class SendService extends Service {
 
     private void log() {
         Job.Air air = running.air();
+        String id = stream;
+        if (id != null && air == Job.Air.LIVE && asks == 0) {
+            TttPhone.wentLive(this, id);
+            asks = 1;
+            handler.postDelayed(() -> ask(id), FIRST_ASK_MS);
+        }
         if (air != shownAir) {
             shownAir = air;
             getSystemService(NotificationManager.class).notify(1, notification(air, running.airMs()));
@@ -127,6 +150,23 @@ public final class SendService extends Service {
         handler.postDelayed(this::log, 1_000);
     }
 
+    /** Has YouTube show the stream: it starts by itself when pictures arrive, and the service is told when it has. */
+    private void ask(String id) {
+        if (confirmed || asks > ASKS || !id.equals(stream)) {
+            return;
+        }
+        asks++;
+        android.content.Context app = getApplicationContext();
+        TttPhone.WORK.execute(() -> {
+            try {
+                confirmed = TttPhone.call(app, ttt -> ttt.live(id));
+            } catch (java.io.IOException | RuntimeException e) {
+                // Asked again below; YouTube starts the stream without being asked.
+            }
+        });
+        handler.postDelayed(() -> ask(id), NEXT_ASK_MS);
+    }
+
     @Override
     public void onDestroy() {
         handler.removeCallbacksAndMessages(null);
@@ -137,6 +177,12 @@ public final class SendService extends Service {
             if (awake.isHeld()) {
                 awake.release();
             }
+            // Only now, with the last seconds sent. One that never went live is kept for another try.
+            TttPhone.Chosen chosen = TttPhone.chosen(this);
+            if (asked && chosen != null && chosen.id.equals(stream) && chosen.wentLive) {
+                TttPhone.end(this);
+            }
+            stream = null;
         }
         job = null;
     }

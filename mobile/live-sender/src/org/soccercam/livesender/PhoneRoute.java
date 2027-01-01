@@ -52,7 +52,8 @@ final class PhoneRoute extends ConnectivityManager.NetworkCallback implements Ro
         }
     }
 
-    private synchronized Network network() throws IOException {
+    /** The network itself, once there is one: for a web call that has to go this way. */
+    synchronized Network network() throws IOException {
         long until = System.nanoTime() + WAIT_MS * 1_000_000;
         while (network == null && !closed) {
             long left = (until - System.nanoTime()) / 1_000_000;

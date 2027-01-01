@@ -99,6 +99,9 @@ public final class MainActivity extends Activity {
     private LinearLayout locked;
     private TextView lockedStatus;
     private FindCamera finder;
+    private TttPanel ttt;
+    /** The pasted stream key and watch link, out of the way while a Team Tech Tools stream is in hand. */
+    private LinearLayout pasted;
     /** The address and user name, closed until asked for. */
     private LinearLayout typing;
     private Button typingButton;
@@ -251,9 +254,11 @@ public final class MainActivity extends Activity {
                 v -> startActivityForResult(new Intent(this, RouterActivity.class), 1)), 10);
 
         youtubeCard = card(R.string.card_youtube);
-        destination = look.secretField(youtubeCard.body, R.string.destination, R.string.secret_stream);
-        look.add(youtubeCard.body, look.text(getString(R.string.key_hint), 14, look.quiet), 4);
-        watchPage = look.field(youtubeCard.body, R.string.watch_page, InputType.TYPE_TEXT_VARIATION_URI);
+        ttt = new TttPanel(this, look, youtubeCard.body, this::render);
+        pasted = look.add(youtubeCard.body, look.column(), 4);
+        destination = look.secretField(pasted, R.string.destination, R.string.secret_stream);
+        look.add(pasted, look.text(getString(R.string.key_hint), 14, look.quiet), 4);
+        watchPage = look.field(pasted, R.string.watch_page, InputType.TYPE_TEXT_VARIATION_URI);
         watchPage.addTextChangedListener(new android.text.TextWatcher() {
             @Override
             public void beforeTextChanged(CharSequence s, int start, int count, int after) {}
@@ -357,9 +362,26 @@ public final class MainActivity extends Activity {
         return part;
     }
 
+    /** The watch page of the stream in hand, else the pasted one; null when there is none. */
+    private String watchLink() {
+        TttPhone.Chosen made = made();
+        return Setup.watchLink(made != null ? made.watchUrl : watchPage.getText().toString());
+    }
+
+    /** The Team Tech Tools stream in hand, once the service has made it. */
+    private TttPhone.Chosen made() {
+        TttPhone.Chosen chosen = TttPhone.chosen(this);
+        return chosen == null || chosen.id.isEmpty() ? null : chosen;
+    }
+
+    /** Where the stream goes, for "is it set up": a stream in hand counts, also before its address has been asked for again. */
+    private String where() {
+        return made() != null ? "ttt" : destination.getText().toString();
+    }
+
     /** Opens the watch page in the YouTube app or the browser. The stream goes on: its service does not need this screen. */
     private void watch() {
-        String link = Setup.watchLink(watchPage.getText().toString());
+        String link = watchLink();
         if (link == null) {
             return;
         }
@@ -371,7 +393,7 @@ public final class MainActivity extends Activity {
     }
 
     private void share() {
-        String link = Setup.watchLink(watchPage.getText().toString());
+        String link = watchLink();
         if (link != null) {
             startActivity(Intent.createChooser(
                     new Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, link), null));
@@ -588,6 +610,11 @@ public final class MainActivity extends Activity {
             SendService.VIEW.lookAt(intent.getFloatExtra("lookX", 0.5f), intent.getFloatExtra("lookY", 0.5f),
                     intent.getFloatExtra("zoom", 0));
         }
+        if (intent.hasExtra("ttt")) {
+            // Such as a test site; empty for the usual one.
+            TttPhone.setBase(this, String.valueOf(intent.getStringExtra("ttt")));
+            ttt.refresh();
+        }
         webPort = intent.getIntExtra("webPort", webPort);
         String from = intent.getStringExtra("camera");
         String to = intent.getStringExtra("destination");
@@ -719,6 +746,14 @@ public final class MainActivity extends Activity {
         }
         String from = Addresses.camera(camera.getText().toString().trim(), cut.isChecked());
         String to = Addresses.destination(destination.getText().toString().trim());
+        TttPhone.Chosen made = made();
+        if (made != null) {
+            to = TttPhone.ingest(made);
+            if (to == null) {
+                ttt.fetchAddress(this::startOrStop);
+                return;
+            }
+        }
         if (from.isEmpty() || to.isEmpty()) {
             say(R.string.missing);
             return;
@@ -738,7 +773,7 @@ public final class MainActivity extends Activity {
         }
         Relay relay = SendService.relay(this, from, to, login(), cut.isChecked(), split);
         SendService.start(this, following ? SendService.following(this, relay, Addresses.small(from), login(), split,
-                Outline.field(FieldView.points())) : relay);
+                Outline.field(FieldView.points())) : relay, made == null ? null : made.id);
         render();
     }
 
@@ -777,7 +812,7 @@ public final class MainActivity extends Activity {
     }
 
     private Setup.Need missing() {
-        return Setup.missing(camera.getText().toString(), destination.getText().toString(), follow.isChecked() && cut.isChecked(),
+        return Setup.missing(camera.getText().toString(), where(), follow.isChecked() && cut.isChecked(),
                 Outline.possible(FieldView.points()));
     }
 
@@ -877,6 +912,7 @@ public final class MainActivity extends Activity {
         handler.post(this::tick);
         if (SendService.job == null) {
             finder.check();
+            ttt.refresh();
         }
     }
 
@@ -1003,6 +1039,10 @@ public final class MainActivity extends Activity {
     private void showSetup() {
         String from = camera.getText().toString().trim();
         String to = destination.getText().toString().trim();
+        TttPhone.Chosen made = made();
+        ttt.render();
+        pasted.setVisibility(made == null ? View.VISIBLE : View.GONE);
+        finder.saved(ttt.options() == null ? java.util.Collections.emptyList() : ttt.options().cameras);
         Job.Reading failed = shown != null && shown.air() == Job.Air.FAILED ? shown.reading() : null;
         boolean badCamera = failed != null && Setup.link(failed.camera) == Setup.Link.LOST;
         boolean badInternet = failed != null && Setup.link(failed.internet) == Setup.Link.LOST;
@@ -1022,8 +1062,8 @@ public final class MainActivity extends Activity {
                         : password.length() == 0 && Addresses.needsPassword(from) ? getString(R.string.camera_asks, name) : name);
         internetCard.show(badInternet ? Card.Mark.WRONG : Card.Mark.DONE,
                 getString(split ? R.string.internet_mobile : R.string.internet_wifi));
-        youtubeCard.show(to.isEmpty() ? Card.Mark.TO_DO : Card.Mark.DONE, getString(to.isEmpty() ? R.string.youtube_none
-                : to.contains("://") ? R.string.youtube_address : R.string.youtube_key));
+        youtubeCard.show(made == null && to.isEmpty() ? Card.Mark.TO_DO : Card.Mark.DONE, made != null ? made.title
+                : getString(to.isEmpty() ? R.string.youtube_none : to.contains("://") ? R.string.youtube_address : R.string.youtube_key));
         boolean marked = Outline.possible(FieldView.points());
         boolean following = follow.isChecked() && cut.isChecked();
         pictureCard.show(following && !marked ? Card.Mark.TO_DO : Card.Mark.DONE, getString(!cut.isChecked() ? R.string.picture_full
@@ -1042,7 +1082,7 @@ public final class MainActivity extends Activity {
     }
 
     private void showButton(Job job) {
-        watching.setVisibility(Setup.watchLink(watchPage.getText().toString()) == null ? View.GONE : View.VISIBLE);
+        watching.setVisibility(watchLink() == null ? View.GONE : View.VISIBLE);
         test.setEnabled(job == null);
         lock.setVisibility(onAir ? View.VISIBLE : View.GONE);
         still.setVisibility(job == null ? View.VISIBLE : View.GONE);
@@ -1063,7 +1103,7 @@ public final class MainActivity extends Activity {
             kind = Look.Kind.MAIN;
         }
         if (job == null) {
-            int count = Setup.missingCount(camera.getText().toString(), destination.getText().toString(),
+            int count = Setup.missingCount(camera.getText().toString(), where(),
                     follow.isChecked() && cut.isChecked(), Outline.possible(FieldView.points()));
             still.setText(count == 0 ? getString(R.string.ready) : getString(R.string.still, count));
         }
