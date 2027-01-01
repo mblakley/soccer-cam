@@ -4,7 +4,62 @@ Each experiment has: hypothesis, method, result, conclusion. Failures are as val
 
 *Shortened on 2026-12-31:* the per-game details of the eight entries of this date were taken out after the results were written. No rule, total or verdict changed.
 
+## 2027-01-01 — Amendment 5 to the rule for the 800 random moments: the release is the shipped pipeline, run from the recording alone
+
+**Amended on 2027-01-01, before any answer or prediction was opened; 1 of 800 moments answered. A protocol deviation was found before unsealing:** every sealed run called a release run was made by an experiment harness that took the field outline from the game's record. The shipped product finds the outline itself. Everything not named here stays as in the rule (d480f0f7) and amendments 1 to 4 (c91806d1, 1e8eb341, fcc8cb89, bde5c12f).
+
+Kept privately as the same text, sha256 `5d614c971e38fe972167897d0187f4d6dae506d186805bec92b6b3eb923e4a53`.
+
+### 1. What is run
+
+- **"The release" in every statement of this rule is the shipped pipeline,** pinned version and preset, run by the product's own runner from the original recording alone, with whatever outline and playing times it finds. The run reads nothing from the game's record. This replaces "the product's normal fast run" of amendment 2, and the pinning of the earlier runs there.
+- **The procedure is frozen in writing before it is run on any game of either set.** It covers everything between the camera's files and the film as a customer's ordinary run has it: combining, start offset, trimming, the end, the pipeline. It holds:
+  - version, preset, settings and the checksums of every model;
+  - input isolation: an empty folder with the recording only, no earlier results or calibration of any kind beside it, no online account;
+  - a written policy for the case in which the product would ask its user for the start;
+  - what counts as a failure of the machine, and how often a run may then be repeated;
+  - the mapping of recording frames to film frames.
+- **Which search the product uses is its own choice.** It can leave the fast search for the whole-field search by itself. Its choice counts, and is told for each game. Nobody chooses it after seeing a result.
+
+### 2. Failure
+
+A game on which the shipped path produces no camera path counts every moment as out of the picture and as not within 3 widths.
+
+### 3. The runs already made
+
+They are kept sealed under the name **"recorded-outline harness, exploratory diagnostic only"**. No qualification decision, substitution, fallback result or selective reporting may rest on them. They are opened only after the primary result of their set is locked. A difference between the two is not put down to field detection alone.
+
+### 4. The yardstick's own inputs
+
+- **The owner's playing times define the sampling windows. The owner's outline gives the expected ball width,** and with it the position measure. Near and far are split by a line of the picture in this rule and do not use the outline.
+- Both are made on the project's labeling pages, still pictures, from their fixed defaults. The product has no such editor for customers. In amendments 3 and 4 "the normal customer-facing workflow" and "the normal customer-facing editor" are corrected to that, and "viewed with sound muted" is dropped as moot. **Every prohibition on suggestions, restoring and review by an agent stays,** and so does recording earlier exposure, and locking before sampling and evaluation.
+- Taking the outline out of the release's inputs does not take it out of the yardstick. Where it came from still matters for the position measure; it does not for the raw picture count.
+- **One measurement game's recorded outline is a field model's.** It is not accepted as the yardstick. Before unsealing it is replaced, openly and on record, by one the owner draws from the fixed default shape; the model's is kept aside with its checksum. Both position figures may be told; the owner's is the one that counts. Nothing locked is replaced silently.
+
+### 5. Coverage
+
+- Moments are sampled in the owner's playing windows, in frames of the original recording. The delivered film is judged against them.
+- **Play in a sampled moment that the product's own trimming left out of the film counts as out of the picture** and as not within 3 widths. The view judged is the one the film shows at that frame.
+- "On a look" and "between" follow the looks the run really made, mapped to recording frames.
+- The mapping and the treatment of missing coverage are frozen before counting, in the procedure.
+
+### 6. When the measurement set is opened
+
+Amendment 2's conditions stand. Added: the procedure is frozen, the release has been run by it on all three games, and the one outline is replaced and locked.
+
+### 7. Eligibility
+
+No game is eligible yet. Of the two further games one is eligible in prospect, its inputs still to be made. The other is unresolved again: whether the owner has seen an outline suggested for it is not established. If that cannot be cleared it is excluded under amendment 4. The list with its reasons is kept privately, sha256 `cad74c019eeccbec29ca296d86bd1978f4a6d38ec0c3f92b97cb464f303519bd`; it replaces the fifth list.
+
+### Added to section 5 of the rule, "may not"
+
+- **Development figures beside the result.** Any development figure quoted beside it was made with recorded outlines and is labelled so, until the development games have been run again on the shipped path.
+
+**A correction to earlier entries of this log.** Where they give 981 of 1,050 in the picture and 751 within 3 widths as "release 1.0.0", they mean the release's path and camera code on stored finds of an earlier detector run, with recorded outlines. They are not figures of the shipped pipeline. Comparisons between two ways on the same stored finds are not changed by this.
+
 ## 2027-01-01 — Amendment 4 to the rule for the 800 random moments: the reserved game is excluded, and how a qualification game's inputs are made
+
+*Amended again the same day, before anything was opened: see the entry above. The text below is as first committed.*
 
 **Amended on 2027-01-01, before any answer or prediction was opened, after a corrected record and an independent review; 1 of 800 moments answered.** Everything not named here stays as in the rule (d480f0f7) and amendments 1 to 3 (c91806d1, 1e8eb341, fcc8cb89).
 
