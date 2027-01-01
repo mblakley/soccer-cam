@@ -1,0 +1,41 @@
+package org.soccercam.livesender;
+
+/** What is still missing before going live, and the short words of the live screen. Plain Java, so that it can be checked. */
+final class Setup {
+    enum Need { CAMERA, STREAM, FIELD }
+
+    /** How a connection is doing, from the words {@link Relay} reports. */
+    enum Link { OK, WAIT, LOST, OFF }
+
+    private Setup() {}
+
+    /**
+     * The first thing to set up, or null when Go live can be tried. The password is not here: it is asked for when needed.
+     * `follow` is following asked for and possible to ask for (with the cut-out on).
+     */
+    static Need missing(String camera, String destination, boolean follow, boolean fieldMarked) {
+        return camera.trim().isEmpty() ? Need.CAMERA : destination.trim().isEmpty() ? Need.STREAM
+                : follow && !fieldMarked ? Need.FIELD : null;
+    }
+
+    static int missingCount(String camera, String destination, boolean follow, boolean fieldMarked) {
+        return (camera.trim().isEmpty() ? 1 : 0) + (destination.trim().isEmpty() ? 1 : 0) + (follow && !fieldMarked ? 1 : 0);
+    }
+
+    static Link link(String state) {
+        return state.startsWith("Lost") || state.startsWith("Not ready") ? Link.LOST
+                : state.equals("Sending") || state.equals("Receiving") || state.equals("Ready") || state.equals("Finishing") ? Link.OK
+                : state.equals("Stopped") ? Link.OFF : Link.WAIT;
+    }
+
+    /** The one line of a phone test's result that says how it went: the first of its second part. Empty when there is none. */
+    static String verdict(String result) {
+        String[] parts = result.split("\n\n");
+        return parts.length < 2 ? "" : parts[1].split("\n")[0];
+    }
+
+    /** "412 MB", and from a thousand of those "1.2 GB". */
+    static String data(long bytes) {
+        return bytes < 1_000_000_000L ? bytes / 1_000_000 + " MB" : String.format(java.util.Locale.ROOT, "%.1f GB", bytes / 1e9);
+    }
+}

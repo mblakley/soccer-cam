@@ -3,7 +3,6 @@ package org.soccercam.livesender;
 import android.app.Activity;
 import android.app.AlertDialog;
 import android.content.SharedPreferences;
-import android.content.res.Configuration;
 import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
 import android.graphics.BitmapRegionDecoder;
@@ -13,7 +12,6 @@ import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
 import android.view.View;
-import android.view.WindowInsets;
 import android.view.WindowManager;
 import android.widget.Button;
 import android.widget.LinearLayout;
@@ -46,6 +44,7 @@ public final class SeamActivity extends Activity implements SeamWork.Screen {
 
     private final Handler handler = new Handler(Looper.getMainLooper());
     private final List<Button> moves = new ArrayList<>();
+    private Look style;
     private Target camera;
     private SharedPreferences saved;
     private SeamView view;
@@ -61,7 +60,9 @@ public final class SeamActivity extends Activity implements SeamWork.Screen {
 
     @Override
     protected void onCreate(Bundle state) {
+        Look.apply(this);
         super.onCreate(state);
+        style = new Look(this);
         camera = target;
         if (camera == null) {
             finish();
@@ -75,6 +76,7 @@ public final class SeamActivity extends Activity implements SeamWork.Screen {
         LinearLayout list = new LinearLayout(this);
         list.setOrientation(LinearLayout.VERTICAL);
         int gap = (int) (8 * getResources().getDisplayMetrics().density);
+        list.addView(style.title(getString(R.string.seam)));
         text(list, R.string.seam_how, gap);
         view = new SeamView(this, this::moved);
         list.addView(view, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1));
@@ -84,6 +86,7 @@ public final class SeamActivity extends Activity implements SeamWork.Screen {
         list.addView(again);
         auto = button(R.string.seam_auto, v -> askFirst());
         list.addView(auto);
+        style.kind(auto, Look.Kind.MAIN);
         row(list, move(R.string.seam_up, 0, 0, 1), move(R.string.seam_down, 0, 0, -1));
         row(list, move(R.string.seam_less, 0, -1, 0), move(R.string.seam_more, 0, 1, 0));
         before = button(R.string.seam_before, v -> work.want(work.before));
@@ -94,13 +97,7 @@ public final class SeamActivity extends Activity implements SeamWork.Screen {
             finish();
         });
         row(list, before, factory, keep);
-        if (Build.VERSION.SDK_INT >= 30) {
-            list.setOnApplyWindowInsetsListener((v, insets) -> {
-                android.graphics.Insets bars = insets.getInsets(WindowInsets.Type.systemBars() | WindowInsets.Type.displayCutout());
-                v.setPadding(bars.left, bars.top, bars.right, bars.bottom);
-                return insets;
-            });
-        }
+        Look.clearOfBars(list);
         setContentView(list);
     }
 
@@ -137,27 +134,16 @@ public final class SeamActivity extends Activity implements SeamWork.Screen {
     }
 
     private TextView text(LinearLayout list, int what, int gap) {
-        TextView text = new TextView(this);
-        text.setText(what);
-        text.setTextSize(16);
         // Full contrast: this is read in the sun.
-        text.setTextColor(getColor(night() ? android.R.color.white : android.R.color.black));
+        TextView text = style.text(getString(what), 16, style.text);
         text.setPadding(2 * gap, gap, 2 * gap, gap);
         list.addView(text);
         return text;
     }
 
-    private boolean night() {
-        return (getResources().getConfiguration().uiMode & Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES;
-    }
-
     private Button button(int label, View.OnClickListener tap) {
-        Button b = new Button(this);
-        b.setText(label);
-        b.setAllCaps(false);
+        Button b = style.button(getString(label), Look.Kind.PLAIN, tap);
         b.setTextSize(18);
-        b.setMinHeight((int) (60 * getResources().getDisplayMetrics().density));
-        b.setOnClickListener(tap);
         return b;
     }
 
@@ -183,7 +169,9 @@ public final class SeamActivity extends Activity implements SeamWork.Screen {
     private void row(LinearLayout list, Button... buttons) {
         LinearLayout row = new LinearLayout(this);
         for (Button b : buttons) {
-            row.addView(b, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.MATCH_PARENT, 1));
+            LinearLayout.LayoutParams at = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.MATCH_PARENT, 1);
+            at.setMargins(style.dp(3), style.dp(3), style.dp(3), style.dp(3));
+            row.addView(b, at);
         }
         list.addView(row);
     }

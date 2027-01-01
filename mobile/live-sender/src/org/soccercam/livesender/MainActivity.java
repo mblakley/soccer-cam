@@ -12,15 +12,21 @@ import android.os.Looper;
 import android.text.InputType;
 import android.view.View;
 import android.view.WindowInsets;
+import android.view.Gravity;
+import android.view.ViewGroup;
 import android.widget.Button;
-import android.widget.CheckBox;
 import android.widget.EditText;
+import android.widget.FrameLayout;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.SeekBar;
+import android.widget.Switch;
 import android.widget.TextView;
 
-/** One screen: where the camera is, where the stream goes, and Start or Stop. */
+/**
+ * The main screen, in two shapes: before the game a card for each thing to set up and "Go live" at the bottom; while a stream
+ * runs, the sign, three numbers, the view's controls and "Stop streaming".
+ */
 public final class MainActivity extends Activity {
     /** The last job on the screen: its result stays there when it has ended. */
     private Job shown;
@@ -30,10 +36,11 @@ public final class MainActivity extends Activity {
     private EditText password;
     private EditText destination;
     private YouTubeSection youtube;
-    private CheckBox cut;
-    private CheckBox split;
-    private CheckBox follow;
-    private CheckBox straight;
+    private Switch cut;
+    /** Whether the stream goes over mobile data while the camera is on the Wi-Fi. */
+    private boolean split = true;
+    private Switch follow;
+    private Switch straight;
     private SeekBar tilt;
     private Button show;
     private int webPort = 80;
@@ -51,104 +58,343 @@ public final class MainActivity extends Activity {
     private Button button;
     private Button test;
     private TextView status;
-    /** At the top, outside the scrolling part: whether viewers get pictures. */
+    /** The phone test's full result, on the Tools card only: it runs to a hundred lines. */
+    private TextView testResult;
+    private Job tested;
+
+    private Look look;
+    private ScrollView scroll;
+    private LinearLayout setup;
+    private LinearLayout live;
+    private boolean onAir;
+    /** The sign at the top, outside the scrolling part: whether viewers get pictures. */
+    private LinearLayout sign;
     private TextView air;
+    private TextView under;
+    private LinearLayout title;
+    private LinearLayout result;
+    private TextView resultName;
+    private Card cameraCard;
+    private Card internetCard;
+    private Card youtubeCard;
+    private Card pictureCard;
+    private Card toolsCard;
+    private Card moreCard;
+    private Button mobileData;
+    private Button placeWifi;
+    private TextView internetHow;
+    private LinearLayout viewCard;
+    private LinearLayout followRow;
+    private LinearLayout panPart;
+    private LinearLayout zoomPart;
+    private LinearLayout tunePart;
+    private Button seam;
+    /** "Watch" and "Share link", for a stream made here: on the YouTube card and on the live screen. */
+    private LinearLayout watching;
+    private Button end;
+    private final TextView[] tiles = new TextView[3];
+    private TextView note;
+    private TextView still;
+    private Button lock;
+    private LinearLayout locked;
+    private TextView lockedStatus;
+    /** The failed job whose card has been opened already. */
+    private Job told;
 
     @Override
     protected void onCreate(Bundle saved) {
+        Look.apply(this);
         super.onCreate(saved);
-        LinearLayout list = new LinearLayout(this);
-        list.setOrientation(LinearLayout.VERTICAL);
-        int gap = (int) (16 * getResources().getDisplayMetrics().density);
-        list.setPadding(gap, gap, gap, gap);
-        camera = field(list, R.string.camera, InputType.TYPE_TEXT_VARIATION_URI);
-        user = field(list, R.string.user, InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
+        if (overLock && Build.VERSION.SDK_INT >= 27) {
+            setShowWhenLocked(true);
+        }
+        look = new Look(this);
+        setup = page();
+        live = page();
+        setUp();
+        liveScreen();
+        LinearLayout both = look.column();
+        both.addView(setup);
+        both.addView(live);
+        live.setVisibility(View.GONE);
+        scroll = new ScrollView(this);
+        scroll.addView(both);
+
+        LinearLayout middle = look.column();
+        middle.addView(scroll, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1));
+        middle.addView(foot());
+        FrameLayout layers = new FrameLayout(this);
+        layers.addView(middle);
+        layers.addView(lockScreen(), new FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
+
+        LinearLayout screen = look.column();
+        screen.addView(sign());
+        title = look.title(getString(R.string.title));
+        title.addView(themeButton());
+        screen.addView(title);
+        screen.addView(layers, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1));
+        setContentView(screen);
+        // On the whole screen, so that the sign stays clear of the status bar.
+        Look.clearOfBars(findViewById(android.R.id.content));
+        arrange(false);
+        restore();
+        Setup.Need need = missing();
+        if (need != null) {
+            cardFor(need).open(true);
+        }
+        render();
+        // A screen made anew, as after changing the look, must not start over what it was told when it opened.
+        if (saved == null) {
+            fromDeveloper(getIntent());
+        }
+    }
+
+    private LinearLayout page() {
+        LinearLayout page = look.column();
+        page.setPadding(look.dp(16), look.dp(4), look.dp(16), look.dp(16));
+        return page;
+    }
+
+    /** The cards of the setup. Views that the live screen needs too are only made here, and put in place by `arrange`. */
+    private void setUp() {
+        result = look.column();
+        result.setPadding(look.dp(14), look.dp(12), look.dp(14), look.dp(12));
+        resultName = look.add(result, look.head(getString(R.string.last_stream), 18, look.text), 0);
+        status = look.text("", 15, look.text);
+        status.setTextIsSelectable(true);
+        look.add(setup, result, 0);
+
+        cameraCard = card(R.string.card_camera);
+        camera = look.field(cameraCard.body, R.string.camera, InputType.TYPE_TEXT_VARIATION_URI);
+        user = look.field(cameraCard.body, R.string.user, InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
         user.setText("admin");
-        password = field(list, R.string.password, InputType.TYPE_TEXT_VARIATION_PASSWORD);
-        destination = field(list, R.string.destination, InputType.TYPE_TEXT_VARIATION_PASSWORD);
-        youtube = new YouTubeSection(this, list, address -> {
+        password = look.field(cameraCard.body, R.string.password, InputType.TYPE_TEXT_VARIATION_PASSWORD);
+
+        internetCard = card(R.string.card_internet);
+        LinearLayout choice = look.row();
+        mobileData = look.button(getString(R.string.split), Look.Kind.PLAIN, v -> split(true));
+        placeWifi = look.button(getString(R.string.wifi), Look.Kind.PLAIN, v -> split(false));
+        LinearLayout.LayoutParams half = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1);
+        half.rightMargin = look.dp(8);
+        choice.addView(mobileData, half);
+        choice.addView(placeWifi, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1));
+        look.add(internetCard.body, choice, 4);
+        internetHow = look.add(internetCard.body, look.text("", 14, look.quiet), 6);
+        look.add(internetCard.body, look.button(getString(R.string.router), Look.Kind.PLAIN,
+                v -> startActivityForResult(new Intent(this, RouterActivity.class), 1)), 10);
+
+        youtubeCard = card(R.string.card_youtube);
+        LinearLayout first = look.add(youtubeCard.body, look.column(), 0);
+        destination = look.field(youtubeCard.body, R.string.destination, InputType.TYPE_TEXT_VARIATION_PASSWORD);
+        LinearLayout last = look.add(youtubeCard.body, look.column(), 0);
+        watching = watching();
+        youtube = new YouTubeSection(this, look, first, last, address -> {
             destination.setText(address);
             keep();
         });
-        Button seam = new Button(this);
-        seam.setText(R.string.seam);
-        seam.setOnClickListener(v -> lineUp());
-        list.addView(seam);
-        Button router = new Button(this);
-        router.setText(R.string.router);
-        router.setOnClickListener(v -> startActivityForResult(new Intent(this, RouterActivity.class), 1));
-        list.addView(router);
-        cut = new CheckBox(this);
-        cut.setText(R.string.cut);
+
+        pictureCard = card(R.string.card_picture);
+        cut = toggle(R.string.cut);
         cut.setChecked(true);
-        list.addView(cut);
-        straighten(list);
-        split = new CheckBox(this);
-        split.setText(R.string.split);
-        split.setChecked(true);
-        list.addView(split);
-        follow = new CheckBox(this);
-        follow.setText(R.string.follow);
+        cut.setOnCheckedChangeListener((box, on) -> render());
+        follow = toggle(R.string.follow);
+        followRow = look.column();
+        followRow.addView(follow);
+        followRow.addView(look.text(getString(R.string.follow_how), 14, look.quiet));
+        show = look.button(getString(R.string.show_field), Look.Kind.OUTLINE, v -> withPassword(this::fetchField));
+        hint = look.text("", 15, look.text);
+        field = new FieldView(this, this::tellPoints);
         follow.setOnCheckedChangeListener((box, on) -> {
             SendService.VIEW.following(on);
             tellPoints();
+            render();
         });
-        list.addView(follow);
-        show = new Button(this);
-        show.setText(R.string.show_field);
-        show.setOnClickListener(v -> withPassword(this::fetchField));
-        list.addView(show);
-        hint = new TextView(this);
-        list.addView(hint);
-        field = new FieldView(this, this::tellPoints);
-        list.addView(field);
-        tellPoints();
-        pan = slider(list, R.string.pan, (int) Math.round(SendService.VIEW.goal() * 100));
-        zoom = slider(list, R.string.zoom, (int) Math.round(SendService.VIEW.zoom() * 100));
-        button = new Button(this);
-        button.setOnClickListener(v -> {
-            if (SendService.job != null) {
-                startOrStop();
-            } else {
-                withPassword(this::startOrStop);
-            }
-        });
-        list.addView(button);
-        test = new Button(this);
-        test.setText(R.string.test);
-        test.setOnClickListener(v -> {
+        panPart = look.column();
+        pan = slider(panPart, R.string.pan, R.string.pan_left, R.string.pan_right, (int) Math.round(SendService.VIEW.goal() * 100));
+        zoomPart = look.column();
+        zoom = slider(zoomPart, R.string.zoom, R.string.zoom_out, R.string.zoom_in, (int) Math.round(SendService.VIEW.zoom() * 100));
+        tunePart = straighten();
+
+        toolsCard = card(R.string.card_tools);
+        seam = look.button(getString(R.string.seam), Look.Kind.PLAIN, v -> lineUp());
+        test = look.button(getString(R.string.test), Look.Kind.PLAIN, v -> {
             askForNotifications();
             SendService.start(this, new PhoneTest(this, 60));
+            render();
         });
-        list.addView(test);
-        status = new TextView(this);
-        status.setTextIsSelectable(true);
-        status.setTextSize(16);
-        status.setPadding(0, gap, 0, 0);
-        list.addView(status);
-        ScrollView scroll = new ScrollView(this);
-        scroll.addView(list);
-        if (Build.VERSION.SDK_INT >= 30) {
-            // On the whole screen, so that the sign stays clear of the status bar.
-            getWindow().getDecorView().findViewById(android.R.id.content).setOnApplyWindowInsetsListener((v, insets) -> {
-                android.graphics.Insets bars = insets.getInsets(WindowInsets.Type.systemBars() | WindowInsets.Type.ime());
-                v.setPadding(bars.left, bars.top, bars.right, bars.bottom);
-                return insets;
-            });
+        testResult = look.text("", 13, look.quiet);
+        testResult.setTextIsSelectable(true);
+        tellPoints();
+    }
+
+    private Card card(int name) {
+        return look.add(setup, new Card(look, name), 10);
+    }
+
+    private void liveScreen() {
+        LinearLayout numbers = look.row();
+        int[] names = {R.string.tile_camera, R.string.tile_internet, R.string.tile_data};
+        for (int i = 0; i < names.length; i++) {
+            LinearLayout tile = look.column();
+            tile.setBackground(look.box(look.card, look.line, 8));
+            tile.setPadding(look.dp(6), look.dp(10), look.dp(6), look.dp(10));
+            TextView name = look.add(tile, look.text(getString(names[i]), 13, look.quiet), 0);
+            name.setGravity(Gravity.CENTER);
+            tiles[i] = look.add(tile, look.head("", 21, look.text), 2);
+            tiles[i].setGravity(Gravity.CENTER);
+            tiles[i].setSingleLine(true);
+            LinearLayout.LayoutParams at = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1);
+            at.leftMargin = i == 0 ? 0 : look.dp(8);
+            numbers.addView(tile, at);
         }
-        air = new TextView(this);
-        air.setTextSize(26);
-        air.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
-        air.setGravity(android.view.Gravity.CENTER);
-        air.setPadding(gap, gap, gap, gap);
-        air.setVisibility(View.GONE);
-        LinearLayout screen = new LinearLayout(this);
-        screen.setOrientation(LinearLayout.VERTICAL);
-        screen.addView(air);
-        screen.addView(scroll, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1));
-        setContentView(screen);
-        restore();
-        fromDeveloper(getIntent());
+        look.add(live, numbers, 8);
+        note = look.text("", 16, look.text);
+        note.setBackground(look.box(look.card, look.warn, 10));
+        note.setPadding(look.dp(14), look.dp(10), look.dp(14), look.dp(10));
+        look.add(live, note, 10);
+        viewCard = look.column();
+        viewCard.setBackground(look.box(look.card, look.line, 12));
+        viewCard.setPadding(look.dp(14), look.dp(2), look.dp(14), look.dp(8));
+        look.add(live, viewCard, 10);
+        moreCard = look.add(live, new Card(look, R.string.card_more), 10);
+        moreCard.show(Card.Mark.NONE, getString(R.string.more_what));
+        end = look.button(getString(R.string.youtube_end), Look.Kind.GRAVE, v -> youtube.askEnd());
+        LinearLayout theme = look.row();
+        theme.setGravity(Gravity.END);
+        theme.addView(themeButton());
+        look.add(live, theme, 10);
+    }
+
+    private LinearLayout watching() {
+        LinearLayout part = look.column();
+        LinearLayout row = look.row();
+        LinearLayout.LayoutParams half = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1);
+        half.rightMargin = look.dp(8);
+        row.addView(look.button(getString(R.string.watch), Look.Kind.OUTLINE, v -> watch()), half);
+        row.addView(look.button(getString(R.string.share_short), Look.Kind.OUTLINE, v -> share()),
+                new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1));
+        look.add(part, row, 0);
+        look.add(part, look.text(getString(R.string.watch_data), 13, look.quiet), 4).setGravity(Gravity.CENTER);
+        return part;
+    }
+
+    /** Opens the watch page in the YouTube app or the browser. The stream goes on: its service does not need this screen. */
+    private void watch() {
+        String link = youtube.watchLink(destination.getText().toString());
+        if (link == null) {
+            return;
+        }
+        try {
+            startActivity(new Intent(Intent.ACTION_VIEW, android.net.Uri.parse(link)));
+        } catch (android.content.ActivityNotFoundException e) {
+            status.setText(link);
+        }
+    }
+
+    private void share() {
+        String link = youtube.watchLink(destination.getText().toString());
+        if (link != null) {
+            startActivity(Intent.createChooser(
+                    new Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, link), null));
+        }
+    }
+
+    /** Puts the controls that both screens have where the one now showing wants them. */
+    private void arrange(boolean streaming) {
+        if (streaming) {
+            if (watching.getParent() != null) {
+                ((ViewGroup) watching.getParent()).removeView(watching);
+            }
+            // Right under the tiles and the note, above the view's controls.
+            live.addView(watching, live.indexOfChild(viewCard), below(10));
+            into(viewCard, followRow, panPart, zoomPart);
+            into(moreCard.body, tunePart, seam, end, status);
+        } else {
+            into(pictureCard.body, cut, followRow, show, hint, field, panPart, zoomPart, tunePart);
+            into(toolsCard.body, seam, test, testResult);
+            if (watching.getParent() != null) {
+                ((ViewGroup) watching.getParent()).removeView(watching);
+            }
+            // On the YouTube card, above the stream key's field.
+            youtubeCard.body.addView(watching, 1, below(8));
+            into(result, status);
+        }
+    }
+
+    private LinearLayout.LayoutParams below(int above) {
+        LinearLayout.LayoutParams at = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        at.topMargin = look.dp(above);
+        return at;
+    }
+
+    private void into(LinearLayout to, View... views) {
+        for (View view : views) {
+            if (view.getParent() != null) {
+                ((ViewGroup) view.getParent()).removeView(view);
+            }
+            look.add(to, view, 8);
+        }
+    }
+
+    private LinearLayout sign() {
+        sign = look.column();
+        sign.setPadding(look.dp(12), look.dp(10), look.dp(12), look.dp(14));
+        air = look.add(sign, look.head("", 40, 0xffffffff), 0);
+        air.setGravity(Gravity.CENTER);
+        air.setFontFeatureSettings("tnum");
+        under = look.add(sign, look.text("", 16, 0xffffffff), 0);
+        under.setGravity(Gravity.CENTER);
+        under.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
+        sign.setVisibility(View.GONE);
+        return sign;
+    }
+
+    private Button themeButton() {
+        Button swap = look.button(getString(look.sun ? R.string.dark : R.string.sun), Look.Kind.PLAIN, v -> Look.swap(this));
+        swap.setContentDescription(getString(look.sun ? R.string.dark_says : R.string.sun_says));
+        swap.setTextSize(15);
+        swap.setMinHeight(look.dp(48));
+        swap.setMinimumHeight(look.dp(48));
+        return swap;
+    }
+
+    private LinearLayout foot() {
+        LinearLayout foot = look.column();
+        foot.setPadding(look.dp(16), look.dp(6), look.dp(16), look.dp(12));
+        still = look.add(foot, look.text("", 14, look.quiet), 0);
+        still.setGravity(Gravity.CENTER);
+        LinearLayout row = look.row();
+        lock = look.button(getString(R.string.lock), Look.Kind.PLAIN, v -> locked.setVisibility(View.VISIBLE));
+        LinearLayout.LayoutParams left = new LinearLayout.LayoutParams(0, look.dp(64), 2);
+        left.rightMargin = look.dp(10);
+        row.addView(lock, left);
+        button = look.button("", Look.Kind.MAIN, v -> tapped());
+        button.setTypeface(Look.condensed());
+        row.addView(button, new LinearLayout.LayoutParams(0, look.dp(64), 3));
+        look.add(foot, row, 4);
+        return foot;
+    }
+
+    /** Over the controls, so that a phone in a pocket or a hand changes nothing. The sign stays in sight. */
+    private LinearLayout lockScreen() {
+        locked = look.column();
+        locked.setGravity(Gravity.CENTER);
+        locked.setPadding(look.dp(32), look.dp(32), look.dp(32), look.dp(32));
+        locked.setBackgroundColor(look.background);
+        locked.setClickable(true);
+        TextView name = look.add(locked, look.head(getString(R.string.locked), 28, look.text), 0);
+        name.setGravity(Gravity.CENTER);
+        lockedStatus = look.add(locked, look.text("", 16, look.quiet), 10);
+        lockedStatus.setGravity(Gravity.CENTER);
+        Button unlock = look.add(locked, look.button(getString(R.string.unlock), Look.Kind.OUTLINE, null), 32);
+        unlock.setOnLongClickListener(v -> {
+            locked.setVisibility(View.GONE);
+            return true;
+        });
+        locked.setVisibility(View.GONE);
+        return locked;
     }
 
     @Override
@@ -156,7 +402,7 @@ public final class MainActivity extends Activity {
         if (request == YouTubeSection.PICK) {
             youtube.picked(result, data);
         } else if (result == RESULT_OK && data != null) {
-            split.setChecked(data.getBooleanExtra(RouterActivity.SPLIT, true));
+            split(data.getBooleanExtra(RouterActivity.SPLIT, true));
         }
     }
 
@@ -176,7 +422,7 @@ public final class MainActivity extends Activity {
         password.setText(cameraPassword);
         destination.setText(new Vault(this).get(Vault.STREAM));
         cut.setChecked(saved.getBoolean("cut", true));
-        split.setChecked(saved.getBoolean("split", true));
+        split(saved.getBoolean("split", true));
         if (FieldView.POINTS.isEmpty() && System.currentTimeMillis() - saved.getLong("marked", 0) < FIELD_KEPT_MS) {
             String[] marks = saved.getString("field", "").split(" ");
             for (int i = 0; marks.length == 2 * Outline.POINTS && i < marks.length; i += 2) {
@@ -202,7 +448,7 @@ public final class MainActivity extends Activity {
                 .putString("camera", camera.getText().toString().replaceFirst("//[^/@]*@", "//"))
                 .putString("user", user.getText().toString())
                 .putBoolean("cut", cut.isChecked())
-                .putBoolean("split", split.isChecked())
+                .putBoolean("split", split)
                 .putBoolean("follow", follow.isChecked())
                 .putInt("pan", pan.getProgress())
                 .putInt("zoom", zoom.getProgress())
@@ -288,28 +534,44 @@ public final class MainActivity extends Activity {
         }
     }
 
-    private EditText field(LinearLayout list, int label, int type) {
-        TextView text = new TextView(this);
-        text.setText(label);
-        EditText edit = new EditText(this);
-        edit.setId(View.generateViewId());
-        edit.setInputType(InputType.TYPE_CLASS_TEXT | type);
-        edit.setSaveEnabled(false);
-        text.setLabelFor(edit.getId());
-        list.addView(text);
-        list.addView(edit);
-        return edit;
+    private void split(boolean mobile) {
+        split = mobile;
+        look.kind(mobileData, mobile ? Look.Kind.MAIN : Look.Kind.PLAIN);
+        look.kind(placeWifi, mobile ? Look.Kind.PLAIN : Look.Kind.MAIN);
+        mobileData.setSelected(mobile);
+        placeWifi.setSelected(!mobile);
+        internetHow.setText(mobile ? R.string.internet_mobile_how : R.string.internet_wifi_how);
     }
 
-    private SeekBar slider(LinearLayout list, int label, int value) {
-        TextView text = new TextView(this);
-        text.setText(label);
+    private Switch toggle(int label) {
+        Switch box = new Switch(this);
+        box.setText(label);
+        box.setTextSize(17);
+        box.setTextColor(look.text);
+        box.setMinHeight(look.dp(48));
+        box.setSaveEnabled(false);
+        return box;
+    }
+
+    private SeekBar bar(int max, int value) {
         SeekBar bar = new SeekBar(this);
         bar.setId(View.generateViewId());
-        bar.setMax(100);
+        bar.setMax(max);
         bar.setProgress(value);
         bar.setSaveEnabled(false);
+        bar.setMinimumHeight(look.dp(48));
+        bar.setPadding(look.dp(16), look.dp(12), look.dp(16), look.dp(12));
+        return bar;
+    }
+
+    private SeekBar slider(LinearLayout part, int label, int low, int high, int value) {
+        TextView text = look.add(part, look.text(getString(label), 14, look.quiet), 0);
+        SeekBar bar = look.add(part, bar(100, value), 0);
         text.setLabelFor(bar.getId());
+        LinearLayout ends = look.row();
+        ends.addView(look.text(getString(low), 13, look.quiet), new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1));
+        ends.addView(look.text(getString(high), 13, look.quiet));
+        look.add(part, ends, 0);
         bar.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
             @Override
             public void onProgressChanged(SeekBar b, int now, boolean byHand) {
@@ -325,28 +587,19 @@ public final class MainActivity extends Activity {
             @Override
             public void onStopTrackingTouch(SeekBar b) {}
         });
-        list.addView(text);
-        list.addView(bar);
         return bar;
     }
 
     /** Whether a panorama is straightened, and how far the camera looks down. Both also act during a stream. */
-    private void straighten(LinearLayout list) {
-        straight = new CheckBox(this);
-        straight.setText(R.string.straighten);
+    private LinearLayout straighten() {
+        LinearLayout part = look.column();
+        straight = look.add(part, toggle(R.string.straighten), 0);
         straight.setChecked(SendService.VIEW.straighten);
-        list.addView(straight);
-        TextView text = new TextView(this);
-        text.setText(getString(R.string.tilt, SendService.VIEW.tilt));
-        tilt = new SeekBar(this);
-        SeekBar bar = tilt;
-        bar.setId(View.generateViewId());
-        bar.setMax(Dewarp.MAX_TILT);
-        bar.setProgress(SendService.VIEW.tilt);
-        bar.setSaveEnabled(false);
-        bar.setEnabled(straight.isChecked());
-        text.setLabelFor(bar.getId());
-        bar.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
+        TextView text = look.add(part, look.text(getString(R.string.tilt, SendService.VIEW.tilt), 14, look.quiet), 8);
+        tilt = look.add(part, bar(Dewarp.MAX_TILT, SendService.VIEW.tilt), 0);
+        tilt.setEnabled(straight.isChecked());
+        text.setLabelFor(tilt.getId());
+        tilt.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
             @Override
             public void onProgressChanged(SeekBar b, int now, boolean byHand) {
                 SendService.VIEW.tilt = now;
@@ -361,10 +614,9 @@ public final class MainActivity extends Activity {
         });
         straight.setOnCheckedChangeListener((box, on) -> {
             SendService.VIEW.straighten = on;
-            bar.setEnabled(on);
+            tilt.setEnabled(on);
         });
-        list.addView(text);
-        list.addView(bar);
+        return part;
     }
 
     /** The view goes where the two sliders say. */
@@ -382,32 +634,75 @@ public final class MainActivity extends Activity {
     private void startOrStop() {
         if (SendService.job != null) {
             SendService.end(this);
-            handler.removeCallbacksAndMessages(null);
-            show();
+            render();
             return;
         }
         String from = Addresses.camera(camera.getText().toString().trim(), cut.isChecked());
         String to = Addresses.destination(destination.getText().toString().trim());
         if (from.isEmpty() || to.isEmpty()) {
-            status.setText(R.string.missing);
+            say(R.string.missing);
             return;
         }
         boolean following = follow.isChecked() && cut.isChecked();
         if (following && Addresses.small(from) == null) {
-            status.setText(R.string.no_small);
+            say(R.string.no_small);
             return;
         }
         if (following && !Outline.possible(FieldView.points())) {
-            status.setText(R.string.points_first);
+            say(R.string.points_first);
             return;
         }
         askForNotifications();
         if (!following) {
             byHand();
         }
-        Relay relay = SendService.relay(this, from, to, login(), cut.isChecked(), split.isChecked());
-        SendService.start(this, following ? SendService.following(this, relay, Addresses.small(from), login(), split.isChecked(),
+        Relay relay = SendService.relay(this, from, to, login(), cut.isChecked(), split);
+        SendService.start(this, following ? SendService.following(this, relay, Addresses.small(from), login(), split,
                 Outline.field(FieldView.points())) : relay);
+        render();
+    }
+
+    /** Why what was tapped can't be done, where it can't be missed. */
+    private void say(int what) {
+        new AlertDialog.Builder(this).setMessage(what).setPositiveButton(android.R.string.ok, null).show();
+    }
+
+    /** The big button at the bottom. */
+    private void tapped() {
+        Job job = SendService.job;
+        if (job == null) {
+            Setup.Need need = missing();
+            if (need == null) {
+                withPassword(this::startOrStop);
+                return;
+            }
+            Card card = cardFor(need);
+            card.open(true);
+            scroll.post(() -> scroll.smoothScrollTo(0, card.getTop()));
+            return;
+        }
+        // With viewers watching, one stray tap must not end it. A second tap while finishing ends at once, as before.
+        Job.Air now = job.air();
+        if (job.finishing() || (now != Job.Air.LIVE && now != Job.Air.RECONNECTING)) {
+            startOrStop();
+            return;
+        }
+        new AlertDialog.Builder(this).setTitle(R.string.stop_ask).setMessage(R.string.stop_ask_what)
+                .setNegativeButton(R.string.keep_streaming, null)
+                .setPositiveButton(R.string.stop, (dialog, which) -> {
+                    if (SendService.job == job) {
+                        startOrStop();
+                    }
+                }).show();
+    }
+
+    private Setup.Need missing() {
+        return Setup.missing(camera.getText().toString(), destination.getText().toString(), follow.isChecked() && cut.isChecked(),
+                Outline.possible(FieldView.points()));
+    }
+
+    private Card cardFor(Setup.Need need) {
+        return need == Setup.Need.CAMERA ? cameraCard : need == Setup.Need.STREAM ? youtubeCard : pictureCard;
     }
 
     private void lineUp() {
@@ -417,11 +712,11 @@ public final class MainActivity extends Activity {
             return;
         }
         if (host.isEmpty() || password.length() == 0) {
-            status.setText(R.string.seam_missing);
+            say(R.string.seam_missing);
             return;
         }
         SeamActivity.target = new SeamActivity.Target(host, webPort, user.getText().toString().trim(), password.getText().toString(),
-                split.isChecked());
+                split);
         startActivity(new Intent(this, SeamActivity.class));
     }
 
@@ -436,7 +731,7 @@ public final class MainActivity extends Activity {
             hint.setText(R.string.no_small);
             return;
         }
-        fetchField(from, login(), split.isChecked());
+        fetchField(from, login(), split);
     }
 
     private void fetchField(String from, RtspSource.Login login, boolean overWifi) {
@@ -499,7 +794,7 @@ public final class MainActivity extends Activity {
     @Override
     protected void onResume() {
         super.onResume();
-        handler.post(this::show);
+        handler.post(this::tick);
     }
 
     @Override
@@ -509,39 +804,188 @@ public final class MainActivity extends Activity {
         keep();
     }
 
-    private void show() {
-        Job job = SendService.job;
-        button.setText(job == null ? R.string.start : job instanceof PhoneTest ? R.string.stop_test
-                : job.finishing() ? R.string.finishing : R.string.stop);
-        test.setEnabled(job == null);
-        if (job != null) {
-            shown = job;
-            status.setText(job.text());
-        } else if (shown != null) {
-            status.setText(shown.text());
-        } else if (status.length() == 0 && PhoneTest.file(this).exists()) {
-            try {
-                status.setText(new String(java.nio.file.Files.readAllBytes(PhoneTest.file(this).toPath()),
-                        java.nio.charset.StandardCharsets.UTF_8));
-            } catch (java.io.IOException e) {
-                status.setText(R.string.unreadable);
-            }
-        }
-        onAir(job != null ? job : shown);
-        handler.postDelayed(this::show, 1_000);
+    private void tick() {
+        render();
+        handler.removeCallbacksAndMessages(null);
+        handler.postDelayed(this::tick, 1_000);
     }
 
-    private void onAir(Job job) {
+    /** Everything on the screen that follows from what is typed and from what the running job says. */
+    private void render() {
+        // Switches report changes while the screen is still being built.
+        if (button == null) {
+            return;
+        }
+        Job job = SendService.job;
+        if (job instanceof PhoneTest) {
+            tested = job;
+        } else if (job != null) {
+            shown = job;
+        }
+        if (shown != null) {
+            status.setText(shown.text());
+        }
+        if (tested != null) {
+            testResult.setText(tested.text());
+        } else if (testResult.length() == 0 && PhoneTest.file(this).exists()) {
+            try {
+                testResult.setText(new String(java.nio.file.Files.readAllBytes(PhoneTest.file(this).toPath()),
+                        java.nio.charset.StandardCharsets.UTF_8));
+            } catch (java.io.IOException e) {
+                testResult.setText(R.string.unreadable);
+            }
+        }
+        boolean streaming = job != null && !(job instanceof PhoneTest) && !job.finished();
+        if (streaming != onAir) {
+            onAir = streaming;
+            arrange(streaming);
+            setup.setVisibility(streaming ? View.GONE : View.VISIBLE);
+            live.setVisibility(streaming ? View.VISIBLE : View.GONE);
+            title.setVisibility(streaming ? View.GONE : View.VISIBLE);
+            locked.setVisibility(View.GONE);
+            scroll.scrollTo(0, 0);
+        }
+        showSign(job != null ? job : shown);
+        if (streaming) {
+            showLive(job);
+        } else {
+            showSetup();
+        }
+        showButton(job);
+    }
+
+    private void showSign(Job job) {
         Job.Air now = job == null ? Job.Air.NONE : job.air();
-        air.setVisibility(now == Job.Air.NONE ? View.GONE : View.VISIBLE);
+        sign.setVisibility(now == Job.Air.NONE ? View.GONE : View.VISIBLE);
         if (now == Job.Air.NONE) {
             return;
         }
-        long seconds = job.airMs() / 1_000;
-        air.setText(now == Job.Air.LIVE ? getString(R.string.air_live, android.text.format.DateUtils.formatElapsedTime(seconds))
-                : getString(now == Job.Air.STARTING ? R.string.air_starting
-                        : now == Job.Air.RECONNECTING ? R.string.air_reconnecting : R.string.air_failed));
-        air.setBackgroundColor(now == Job.Air.LIVE ? 0xffc00000 : now == Job.Air.FAILED ? 0xff303030 : 0xffffb300);
-        air.setTextColor(now == Job.Air.LIVE || now == Job.Air.FAILED ? 0xffffffff : 0xff000000);
+        boolean on = now == Job.Air.LIVE;
+        boolean failed = now == Job.Air.FAILED;
+        air.setText(on ? getString(R.string.air_live, android.text.format.DateUtils.formatElapsedTime(job.airMs() / 1_000))
+                : getString(now == Job.Air.STARTING ? R.string.head_starting
+                        : failed ? R.string.head_failed : R.string.head_reconnecting));
+        air.setTextSize(on ? 44 : 32);
+        under.setText(job.finishing() ? R.string.under_finishing : on ? R.string.under_live
+                : now == Job.Air.STARTING ? R.string.under_starting : failed ? R.string.under_failed : R.string.under_reconnecting);
+        int ink = on || failed ? 0xffffffff : 0xff000000;
+        air.setTextColor(ink);
+        under.setTextColor(ink);
+        sign.setBackgroundColor(getColor(on ? R.color.live : failed ? R.color.off : R.color.waiting));
+    }
+
+    private void showLive(Job job) {
+        boolean cutOut = cut.isChecked();
+        boolean follower = job instanceof Relay && ((Relay) job).follower != null;
+        viewCard.setVisibility(cutOut ? View.VISIBLE : View.GONE);
+        followRow.setVisibility(follower ? View.VISIBLE : View.GONE);
+        // Dimmed while the app points the view: moving one takes over.
+        float strength = follower && follow.isChecked() ? 0.5f : 1;
+        panPart.setAlpha(strength);
+        zoomPart.setAlpha(strength);
+        tunePart.setVisibility(cutOut ? View.VISIBLE : View.GONE);
+        end.setVisibility(youtube.canEnd() ? View.VISIBLE : View.GONE);
+        Job.Reading now = job.reading();
+        if (now == null) {
+            return;
+        }
+        Setup.Link from = Setup.link(now.camera);
+        Setup.Link to = Setup.link(now.internet);
+        tile(tiles[0], from, getString(R.string.tile_ok));
+        tile(tiles[1], to, getString(now.mobile ? R.string.tile_mobile : R.string.wifi));
+        tiles[2].setText(Setup.data(now.bytes));
+        StringBuilder wrong = new StringBuilder();
+        if (from == Setup.Link.LOST) {
+            wrong.append(getString(R.string.tile_camera)).append(": ").append(now.camera);
+        }
+        if (to == Setup.Link.LOST) {
+            wrong.append(wrong.length() == 0 ? "" : "\n").append(getString(R.string.tile_internet)).append(": ").append(now.internet);
+        }
+        if (now.slow) {
+            wrong.append(wrong.length() == 0 ? "" : "\n").append(getString(R.string.slow));
+        }
+        note.setVisibility(wrong.length() == 0 ? View.GONE : View.VISIBLE);
+        if (!wrong.toString().contentEquals(note.getText())) {
+            note.setText(wrong);
+        }
+        lockedStatus.setText(getString(R.string.locked_status, tiles[0].getText(), tiles[1].getText(), tiles[2].getText()));
+    }
+
+    private void tile(TextView tile, Setup.Link link, String fine) {
+        tile.setText(link == Setup.Link.OK ? fine : getString(link == Setup.Link.LOST ? R.string.tile_lost
+                : link == Setup.Link.OFF ? R.string.tile_off : R.string.tile_wait));
+        tile.setTextColor(link == Setup.Link.OK ? look.ok : link == Setup.Link.LOST ? look.warn : look.quiet);
+    }
+
+    private void showSetup() {
+        String from = camera.getText().toString().trim();
+        String to = destination.getText().toString().trim();
+        Job.Reading failed = shown != null && shown.air() == Job.Air.FAILED ? shown.reading() : null;
+        boolean badCamera = failed != null && Setup.link(failed.camera) == Setup.Link.LOST;
+        boolean badInternet = failed != null && Setup.link(failed.internet) == Setup.Link.LOST;
+        if (failed != null && told != shown) {
+            told = shown;
+            cameraCard.open(badCamera);
+            internetCard.open(badInternet);
+        }
+
+        String host = Addresses.host(from);
+        String name = host.isEmpty() ? from : host;
+        cameraCard.show(badCamera ? Card.Mark.WRONG : from.isEmpty() ? Card.Mark.TO_DO : Card.Mark.DONE,
+                from.isEmpty() ? getString(R.string.camera_none)
+                        : password.length() == 0 && !from.contains("://") ? getString(R.string.camera_asks, name) : name);
+        internetCard.show(badInternet ? Card.Mark.WRONG : Card.Mark.DONE,
+                getString(split ? R.string.internet_mobile : R.string.internet_wifi));
+        youtubeCard.show(to.isEmpty() ? Card.Mark.TO_DO : Card.Mark.DONE, getString(to.isEmpty() ? R.string.youtube_none
+                : youtube.made(to) ? R.string.youtube_made : to.contains("://") ? R.string.youtube_address : R.string.youtube_key));
+        boolean marked = Outline.possible(FieldView.points());
+        boolean following = follow.isChecked() && cut.isChecked();
+        pictureCard.show(following && !marked ? Card.Mark.TO_DO : Card.Mark.DONE, getString(!cut.isChecked() ? R.string.picture_full
+                : !follow.isChecked() ? R.string.picture_hand : marked ? R.string.picture_follow : R.string.picture_mark));
+        String verdict = Setup.verdict(testResult.getText().toString());
+        toolsCard.show(Card.Mark.NONE, verdict.isEmpty() ? getString(R.string.tools_what) : getString(R.string.tools_tested, verdict));
+        testResult.setVisibility(testResult.length() == 0 ? View.GONE : View.VISIBLE);
+
+        followRow.setVisibility(View.VISIBLE);
+        panPart.setAlpha(1);
+        zoomPart.setAlpha(1);
+        tunePart.setVisibility(View.VISIBLE);
+        resultName.setVisibility(shown instanceof Relay && failed == null ? View.VISIBLE : View.GONE);
+        result.setVisibility(status.length() == 0 ? View.GONE : View.VISIBLE);
+        result.setBackground(look.box(look.card, failed != null ? look.danger : look.line, 12));
+    }
+
+    private void showButton(Job job) {
+        watching.setVisibility(youtube.watchLink(destination.getText().toString()) == null ? View.GONE : View.VISIBLE);
+        test.setEnabled(job == null);
+        lock.setVisibility(onAir ? View.VISIBLE : View.GONE);
+        still.setVisibility(job == null ? View.VISIBLE : View.GONE);
+        Setup.Need need = missing();
+        int label;
+        Look.Kind kind;
+        if (job instanceof PhoneTest) {
+            label = R.string.stop_test;
+            kind = Look.Kind.OUTLINE;
+        } else if (job != null) {
+            label = job.finishing() ? R.string.finishing : R.string.stop;
+            kind = Look.Kind.STOP;
+        } else if (need != null) {
+            label = need == Setup.Need.CAMERA ? R.string.go_camera : need == Setup.Need.STREAM ? R.string.go_stream : R.string.go_field;
+            kind = Look.Kind.OUTLINE;
+        } else {
+            label = shown != null && shown.air() == Job.Air.FAILED ? R.string.go_again : R.string.start;
+            kind = Look.Kind.MAIN;
+        }
+        if (job == null) {
+            int count = Setup.missingCount(camera.getText().toString(), destination.getText().toString(),
+                    follow.isChecked() && cut.isChecked(), Outline.possible(FieldView.points()));
+            still.setText(count == 0 ? getString(R.string.ready) : getString(R.string.still, count));
+        }
+        // Only when it changes, so that a press is not lost to the once-a-second redraw.
+        if (!getString(label).contentEquals(button.getText())) {
+            button.setText(label);
+            button.setTextSize(job != null && job.finishing() ? 17 : 21);
+            look.kind(button, kind);
+        }
     }
 }

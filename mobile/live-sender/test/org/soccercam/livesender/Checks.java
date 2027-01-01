@@ -52,6 +52,7 @@ final class Checks {
         fallback();
         onTheField();
         youtube();
+        setup();
         finishing(samples.resolve("4096x1152.h265"));
         System.out.println(passed + " checks passed");
     }
@@ -324,6 +325,22 @@ final class Checks {
             }
             return false;
         }
+    }
+
+    /** What the setup still asks for, and the words of the live screen. */
+    private static void setup() {
+        check(Setup.missing("", "", false, false) == Setup.Need.CAMERA && Setup.missingCount("", "", true, false) == 3,
+                "the camera is asked for first");
+        check(Setup.missing("192.168.8.100", " ", false, false) == Setup.Need.STREAM, "then where the stream goes");
+        check(Setup.missing("192.168.8.100", "key", true, false) == Setup.Need.FIELD, "following needs the field");
+        check(Setup.missing("192.168.8.100", "key", true, true) == null && Setup.missing("192.168.8.100", "key", false, false) == null,
+                "then it can go live");
+        check(Setup.link("Sending") == Setup.Link.OK && Setup.link("Receiving") == Setup.Link.OK && Setup.link("Connecting") == Setup.Link.WAIT
+                && Setup.link("Lost: timed out") == Setup.Link.LOST && Setup.link("Not ready: refused") == Setup.Link.LOST
+                && Setup.link("Stopped") == Setup.Link.OFF, "how a connection is doing");
+        check(Setup.data(412_345_678L).equals("412 MB") && Setup.data(1_234_000_000L).equals("1.2 GB"), "data used");
+        check(Setup.verdict("Phone test: Finished\nmaker\nchip\n\nPASS so far: this phone keeps up.\n\nMinutes: 100")
+                .equals("PASS so far: this phone keeps up.") && Setup.verdict("").isEmpty(), "the phone test in one line");
     }
 
     private static void check(boolean ok, String what) {

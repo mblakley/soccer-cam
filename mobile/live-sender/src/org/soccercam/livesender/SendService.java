@@ -97,7 +97,7 @@ public final class SendService extends Service {
         int title = job instanceof PhoneTest ? R.string.testing : air == Job.Air.STARTING ? R.string.air_starting
                 : air == Job.Air.RECONNECTING ? R.string.air_reconnecting : R.string.sending;
         Notification.Builder builder = new Notification.Builder(this, CHANNEL)
-                .setSmallIcon(R.drawable.icon)
+                .setSmallIcon(R.drawable.notify)
                 .setContentTitle(air == Job.Air.LIVE ? getString(R.string.air_live, "") : getString(title))
                 .setContentIntent(PendingIntent.getActivity(this, 0, new Intent(this, MainActivity.class),
                         PendingIntent.FLAG_IMMUTABLE))

@@ -30,25 +30,24 @@ final class YouTubeSection {
     private final SharedPreferences saved;
     private final Button sign;
     private final Button make;
-    private final Button share;
     private final Button end;
     private final Button out;
     private final TextView said;
+    private final Look look;
     private boolean busy;
 
-    /** `destination` takes the address of a new stream. */
-    YouTubeSection(Activity screen, LinearLayout list, Consumer<String> destination) {
+    /** `destination` takes the address of a new stream; `first` and `last` are above and below the stream key's field. */
+    YouTubeSection(Activity screen, Look look, LinearLayout first, LinearLayout last, Consumer<String> destination) {
         this.screen = screen;
+        this.look = look;
         this.destination = destination;
         saved = screen.getSharedPreferences("youtube", Activity.MODE_PRIVATE);
-        sign = button(list, R.string.youtube_sign_in, v -> pick());
-        make = button(list, R.string.youtube_new, v -> askNew());
-        said = new TextView(screen);
+        sign = button(first, R.string.youtube_sign_in, Look.Kind.OUTLINE, v -> pick());
+        make = button(first, R.string.youtube_new, Look.Kind.OUTLINE, v -> askNew());
+        said = look.add(first, look.text("", 15, look.text), 6);
         said.setTextIsSelectable(true);
-        list.addView(said);
-        share = button(list, R.string.youtube_share, v -> share());
-        end = button(list, R.string.youtube_end, v -> askEnd());
-        out = button(list, R.string.youtube_sign_out, v -> {
+        end = button(last, R.string.youtube_end, Look.Kind.GRAVE, v -> askEnd());
+        out = button(last, R.string.youtube_sign_out, Look.Kind.PLAIN, v -> {
             saved.edit().remove("account").apply();
             said.setText("");
             show();
@@ -57,6 +56,20 @@ final class YouTubeSection {
             said.setText(YouTube.watch(video()));
         }
         show();
+    }
+
+    /** Whether `address` is the stream made here, as far as is known. */
+    boolean made(String address) {
+        return !video().isEmpty() && saved.getInt("for", 0) == address.hashCode();
+    }
+
+    /** The watch page of the stream that `address` sends to, or null: for a key typed by hand there is no telling. */
+    String watchLink(String address) {
+        return made(address) ? YouTube.watch(video()) : null;
+    }
+
+    boolean canEnd() {
+        return !account().isEmpty() && !video().isEmpty();
     }
 
     /** What the account picker, or the consent screen, came back with. */
@@ -134,7 +147,7 @@ final class YouTubeSection {
                 java.time.LocalDateTime.now().format(java.time.format.DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm")));
         work(R.string.youtube_making, () -> {
             YouTube.Broadcast made = new YouTube(tokens()).create(title);
-            saved.edit().putString("video", made.video).apply();
+            saved.edit().putString("video", made.video).putInt("for", made.destination.hashCode()).apply();
             return () -> {
                 destination.accept(made.destination);
                 said.setText(screen.getString(R.string.youtube_ready, YouTube.watch(made.video)));
@@ -142,12 +155,7 @@ final class YouTubeSection {
         });
     }
 
-    private void share() {
-        screen.startActivity(Intent.createChooser(
-                new Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, YouTube.watch(video())), null));
-    }
-
-    private void askEnd() {
+    void askEnd() {
         new AlertDialog.Builder(screen).setMessage(R.string.youtube_end_ask).setNegativeButton(R.string.seam_not_now, null)
                 .setPositiveButton(R.string.youtube_end, (d, w) -> {
                     String video = video();
@@ -195,7 +203,6 @@ final class YouTubeSection {
         show(sign, !in);
         show(make, in);
         show(out, in);
-        show(share, !video().isEmpty());
         show(end, in && !video().isEmpty());
         for (Button b : new Button[] {sign, make, end, out}) {
             b.setEnabled(!busy);
@@ -206,12 +213,7 @@ final class YouTubeSection {
         view.setVisibility(shown ? View.VISIBLE : View.GONE);
     }
 
-    private Button button(LinearLayout list, int text, View.OnClickListener tap) {
-        Button b = new Button(screen);
-        b.setText(text);
-        b.setAllCaps(false);
-        b.setOnClickListener(tap);
-        list.addView(b);
-        return b;
+    private Button button(LinearLayout list, int text, Look.Kind kind, View.OnClickListener tap) {
+        return look.add(list, look.button(screen.getString(text), kind, tap), 8);
     }
 }

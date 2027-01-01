@@ -620,9 +620,20 @@ final class Relay implements Job {
     }
 
     @Override
+    public Reading reading() {
+        Reading now = new Reading();
+        now.camera = cameraState;
+        now.internet = internetState;
+        now.mobile = internetRoute.mobile();
+        now.slow = rate.lowered();
+        now.bytes = bytesSent;
+        return now;
+    }
+
+    @Override
     public String text() {
         if (problem != null) {
-            return "NOT STREAMING. Fix this, then tap Start again:" + problem;
+            return "NOT STREAMING. Fix this, then tap Go live again:" + problem;
         }
         return (finishing() ? "Finishing: the last seconds are on their way.\n" : "") + "Camera: " + cameraState + "\nInternet: " + internetState + (internetRoute.mobile() ? " (mobile data)" : "")
                 + "\nPictures sent: " + framesSent + ", left out: " + framesSkipped

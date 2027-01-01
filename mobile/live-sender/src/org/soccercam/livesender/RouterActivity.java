@@ -12,7 +12,6 @@ import android.provider.Settings;
 import android.text.InputType;
 import android.text.format.DateUtils;
 import android.view.View;
-import android.view.WindowInsets;
 import android.view.WindowManager;
 import android.widget.Button;
 import android.widget.EditText;
@@ -45,6 +44,7 @@ public final class RouterActivity extends Activity {
     private TextView elapsed;
     private Button wifi;
     private long since;
+    private Look style;
     private PhoneRoute route;
     private Router router;
     private boolean busy;
@@ -59,7 +59,9 @@ public final class RouterActivity extends Activity {
 
     @Override
     protected void onCreate(Bundle state) {
+        Look.apply(this);
         super.onCreate(state);
+        style = new Look(this);
         if (MainActivity.overLock && Build.VERSION.SDK_INT >= 27) {
             setShowWhenLocked(true);
         }
@@ -69,8 +71,7 @@ public final class RouterActivity extends Activity {
         list.setOrientation(LinearLayout.VERTICAL);
         int gap = (int) (16 * getResources().getDisplayMetrics().density);
         list.setPadding(gap, gap, gap, gap);
-        status = new TextView(this);
-        status.setTextSize(18);
+        status = style.text("", 19, style.text);
         status.setPadding(0, 0, 0, gap);
         list.addView(status);
         spinner = new ProgressBar(this);
@@ -81,14 +82,13 @@ public final class RouterActivity extends Activity {
         list.addView(elapsed);
         wifi = button(list, R.string.router_wifi, v -> startActivity(new Intent(
                 Build.VERSION.SDK_INT >= 29 ? Settings.Panel.ACTION_WIFI : Settings.ACTION_WIFI_SETTINGS)));
-        label = new TextView(this);
-        label.setText(R.string.router_password);
+        label = style.text(getString(R.string.router_password), 14, style.quiet);
         list.addView(label);
         password = secret();
         password.setId(View.generateViewId());
         password.setText(adminPassword);
         label.setLabelFor(password.getId());
-        list.addView(password);
+        style.add(list, password, 4);
         login = button(list, R.string.router_login, v -> logIn());
         stream = button(list, R.string.router_stream, v -> {
             streamOver(false);
@@ -101,14 +101,11 @@ public final class RouterActivity extends Activity {
         list.addView(networks);
         ScrollView scroll = new ScrollView(this);
         scroll.addView(list);
-        if (Build.VERSION.SDK_INT >= 30) {
-            scroll.setOnApplyWindowInsetsListener((v, insets) -> {
-                android.graphics.Insets bars = insets.getInsets(WindowInsets.Type.systemBars() | WindowInsets.Type.ime());
-                v.setPadding(bars.left, bars.top, bars.right, bars.bottom);
-                return insets;
-            });
-        }
-        setContentView(scroll);
+        LinearLayout screen = style.column();
+        screen.addView(style.title(getString(R.string.router)));
+        screen.addView(scroll);
+        Look.clearOfBars(screen);
+        setContentView(screen);
         waiting(false);
         show(wifi, false);
         show(stream, false);
@@ -333,23 +330,12 @@ public final class RouterActivity extends Activity {
     }
 
     private EditText secret() {
-        EditText edit = new EditText(this);
-        edit.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD);
-        edit.setSaveEnabled(false);
-        return edit;
+        return style.input(InputType.TYPE_TEXT_VARIATION_PASSWORD);
     }
 
     private Button button(LinearLayout list, int text, View.OnClickListener tap) {
-        Button b = new Button(this);
-        if (text != 0) {
-            b.setText(text);
-        }
-        b.setAllCaps(false);
-        b.setTextSize(18);
-        b.setMinHeight((int) (56 * getResources().getDisplayMetrics().density));
-        b.setOnClickListener(tap);
-        list.addView(b);
-        return b;
+        Look.Kind kind = text == R.string.router_login || text == R.string.router_stream ? Look.Kind.MAIN : Look.Kind.PLAIN;
+        return style.add(list, style.button(text == 0 ? "" : getString(text), kind, tap), 10);
     }
 
     private static void show(View view, boolean shown) {

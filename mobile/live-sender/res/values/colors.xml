@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The dark set holds the tokens of docs/UI-DESIGN.md; "sun" is the same meanings with more contrast, for bright light. -->
+<resources>
+    <color name="dark_bg">#0f0f12</color>
+    <color name="dark_card">#1a1a20</color>
+    <color name="dark_line">#2a2a32</color>
+    <color name="dark_text">#f0f0f2</color>
+    <color name="dark_quiet">#a4a4ac</color>
+    <color name="dark_accent">#5b8def</color>
+    <color name="dark_on_accent">#0a0a0e</color>
+    <color name="dark_danger">#ff6b63</color>
+    <color name="dark_ok">#4ade80</color>
+    <color name="dark_warn">#f59e0b</color>
+    <color name="sun_bg">#f2f3f5</color>
+    <color name="sun_card">#ffffff</color>
+    <color name="sun_line">#b8bfca</color>
+    <color name="sun_text">#0b0d12</color>
+    <color name="sun_quiet">#3f4856</color>
+    <color name="sun_accent">#1d5fd6</color>
+    <color name="sun_on_accent">#ffffff</color>
+    <color name="sun_danger">#b3160c</color>
+    <color name="sun_ok">#11702f</color>
+    <color name="sun_warn">#a35200</color>
+    <!-- The sign at the top and the stop button look the same in both. -->
+    <color name="live">#c9190e</color>
+    <color name="waiting">#ffb300</color>
+    <color name="off">#33333c</color>
+</resources>
