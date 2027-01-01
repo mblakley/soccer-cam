@@ -184,7 +184,7 @@ public final class SendService extends Service {
         if (pasted == null) {
             pasted = java.util.UUID.randomUUID().toString();
         }
-        Ttt.Game game = TttPanel.pickedGame();
+        Ttt.Game game = TttPanel.shownGame();
         TttPhone.report(this, pasted, game == null ? null : game.teamId, game == null ? null : game.gameId, link);
     }
 

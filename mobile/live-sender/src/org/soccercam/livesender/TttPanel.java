@@ -30,6 +30,8 @@ final class TttPanel {
     private static String wrong;
     private static boolean busy;
     private static int picked = -1;
+    /** Whether the game picker has been on the screen: only then is the game one the person saw. */
+    private static boolean offering;
 
     private final Activity screen;
     private final Screen out;
@@ -110,8 +112,12 @@ final class TttPanel {
         });
     }
 
-    /** The game in the picker, or null: for a stream made with a pasted key. */
-    static Ttt.Game pickedGame() {
+    /** The game the person saw in the picker, or null: for a stream made with a pasted key. */
+    static Ttt.Game shownGame() {
+        return offering ? pickedGame() : null;
+    }
+
+    private static Ttt.Game pickedGame() {
         Ttt.Options now = options;
         return now != null && picked >= 0 && picked < now.games.size() ? now.games.get(picked) : null;
     }
@@ -162,6 +168,7 @@ final class TttPanel {
         show(setUp, !made && offered && !allowance && options.setupUrl != null);
         show(google, !made && allowance && !allowed);
         show(googleOut, in && allowed);
+        offering |= !made && ready;
         show(game, !made && ready);
         show(make, !made && ready);
         if (ready && picked >= 0 && picked < options.games.size()) {
@@ -208,6 +215,7 @@ final class TttPanel {
     }
 
     private void signOut() {
+        offering = false;
         TttPhone.forget(screen);
         options = null;
         notOffered = false;
