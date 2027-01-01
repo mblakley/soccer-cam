@@ -14,7 +14,7 @@ One check was changed after it had failed, before any refined figure existed (se
 | Midway between looks (405) | 235 | 297 | 76 / 14 |
 | 1 to 3 frames from a look (66) | 40 | 49 | 12 / 3 |
 
-- The first count had 824 (88 / 15): two marks apart. On the fifth game both have the same totals. A comparison mark by mark is still to come.
+- The first count had 824 (88 / 15): two marks apart. On the fifth game both have the same totals. *Compared mark by mark the same day:* the verdicts differ at 4 marks, 3 one way and 1 the other, and at all 4 the release's own place already differs, because the two counts used two detector runs of the same release. From the same start the two never disagree, and where both used one candidate file every verdict is the same.
 - **Repairs and spoils**, where the release has a place between looks: 88 of 133 wrong places repaired, 17 of 275 right ones spoiled (6%). On the fifth game fewer are repaired and somewhat more spoiled, and it gains as well. So the gain depends on how many places are wrong to begin with, and these marks were picked where many are. The random moments decide that.
 - **The model's answer depends on where the crop lies.** Stored finds that a crop centred on them did not give back came back exactly, place and score, with the product's own search windows (8 of 8). That shows that pictures and channels are right; it also means that one crop is one opinion.
 - Picked marks: no share of playing time. Nothing ships from this.
