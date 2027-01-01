@@ -130,6 +130,8 @@ final class Ttt {
 
     /** How long after its kick-off a game is still taken to be the one being filmed. */
     private static final int GAME_MINUTES = 75;
+    /** A game this close to its kick-off is the one being set up for. */
+    private static final int SOON_MINUTES = 15;
 
     static final class Options {
         /** Where the allowance is set up, on the web. */
@@ -140,10 +142,12 @@ final class Ttt {
         final List<Camera> cameras = new ArrayList<>();
 
         /**
-         * The game to offer. Of today's: the first by kick-off that is not long over (`now` is the minute of the day), else the
-         * last; without times, the first. No game today: the first of all, which may be none.
+         * The game to offer; `now` is the minute of the day. Of today's: the one that has kicked off or is about to, and is not
+         * long over, the later of two; else the next one; else the last. Without times, the first. No game today: the first of
+         * all, which may be none.
          */
         int likely(String today, int now) {
+            int on = -1;
             int next = -1;
             int last = -1;
             int untimed = -1;
@@ -156,14 +160,17 @@ final class Ttt {
                     untimed = untimed < 0 ? i : untimed;
                     continue;
                 }
-                if (at + GAME_MINUTES >= now && (next < 0 || at < minute(games.get(next).time))) {
+                if (at <= now + SOON_MINUTES && at + GAME_MINUTES >= now && (on < 0 || at > minute(games.get(on).time))) {
+                    on = i;
+                }
+                if (at > now && (next < 0 || at < minute(games.get(next).time))) {
                     next = i;
                 }
                 if (last < 0 || at > minute(games.get(last).time)) {
                     last = i;
                 }
             }
-            return next >= 0 ? next : last >= 0 ? last : Math.max(untimed, 0);
+            return on >= 0 ? on : next >= 0 ? next : last >= 0 ? last : Math.max(untimed, 0);
         }
 
         /** "10:00" or "1:30 PM" as the minute of the day, or -1. */

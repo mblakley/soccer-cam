@@ -373,6 +373,9 @@ final class Checks {
         check(day.likely("2027-01-03", 8 * 60) == 0 && day.likely("2027-01-03", 10 * 60) == 0
                 && day.likely("2027-01-03", 10 * 60 + 30) == 2 && day.likely("2027-01-03", 13 * 60) == 1
                 && day.likely("2027-01-03", 23 * 60) == 1, "the game by its kick-off");
+        day.games.get(2).time = "10:15";
+        check(day.likely("2027-01-03", 10 * 60 + 10) == 2 && day.likely("2027-01-03", 9 * 60 + 40) == 0,
+                "the next game once it is about to kick off, not before");
         Ttt.Camera a = account("a", "S1", "North", null, true);
         Ttt.Camera b = account("b", null, "soccer-cam", "192.168.8.100", false);
         Ttt.Camera c = account("c", "", "soccer-cam", null, false);

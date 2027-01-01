@@ -1051,7 +1051,7 @@ public final class MainActivity extends Activity {
         if (job == null) {
             Setup.Need need = missing();
             if (need == null) {
-                startOrStop();
+                goLive();
             } else {
                 take(need);
             }
@@ -1067,6 +1067,22 @@ public final class MainActivity extends Activity {
                 .setNegativeButton(R.string.keep_streaming, null)
                 .setPositiveButton(R.string.stop, (dialog, which) -> {
                     if (SendService.job == job) {
+                        startOrStop();
+                    }
+                }).show();
+    }
+
+    /** Starts the stream; a new one for a game that was already streamed only when the person says so. */
+    private void goLive() {
+        Ttt.Game game = made() == null && !keyed() ? TttPanel.shownGame() : null;
+        if (game == null || !TttPhone.streamed(this, game.gameId)) {
+            startOrStop();
+            return;
+        }
+        new AlertDialog.Builder(this).setMessage(R.string.again_ask)
+                .setNegativeButton(R.string.again_other, (dialog, which) -> ttt.pickGame())
+                .setPositiveButton(R.string.again_yes, (dialog, which) -> {
+                    if (SendService.job == null && missing() == null) {
                         startOrStop();
                     }
                 }).show();
@@ -1308,7 +1324,7 @@ public final class MainActivity extends Activity {
     @Override
     protected void onResume() {
         super.onResume();
-        handler.post(this::tick);
+        handler.post(ticker);
         // The camera may have been switched on meanwhile.
         tried = "";
         probedAt = 0;
@@ -1328,10 +1344,13 @@ public final class MainActivity extends Activity {
         keep();
     }
 
+    private final Runnable ticker = this::tick;
+
     private void tick() {
+        // Only the tick itself: what `render` posts, such as a password check, must still run.
+        handler.removeCallbacks(ticker);
         render();
-        handler.removeCallbacksAndMessages(null);
-        handler.postDelayed(this::tick, 1_000);
+        handler.postDelayed(ticker, 1_000);
     }
 
     /** Everything on the screen that follows from what is typed and from what the running job says. */

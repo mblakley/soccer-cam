@@ -162,6 +162,9 @@
     <string name="use_key">Use a stream key instead</string>
     <string name="drop_key">Stop using the stream key</string>
     <string name="key_used">The stream goes to your stream key. It is under Settings.</string>
+    <string name="again_ask">Already streamed. Stream this game again?</string>
+    <string name="again_other">Pick another game</string>
+    <string name="again_yes">Stream again</string>
     <string name="ttt_streamed">%1$s \u00B7 Streamed</string>
     <string name="ttt_sign_out_ask">Sign out of Team Tech Tools?</string>
     <string name="ttt_sign_out_what">A YouTube stream that was made and not used is ended.</string>

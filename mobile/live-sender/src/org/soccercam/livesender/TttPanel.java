@@ -90,8 +90,7 @@ final class TttPanel {
                     String chosenGame = picked >= 0 && options != null && picked < options.games.size()
                             ? options.games.get(picked).title() : null;
                     options = fetched;
-                    java.time.LocalTime time = java.time.LocalTime.now();
-                    picked = fetched.likely(LocalDate.now().toString(), time.getHour() * 60 + time.getMinute());
+                    picked = byTime(fetched);
                     for (int i = 0; pickedByHand && i < fetched.games.size(); i++) {
                         if (fetched.games.get(i).title().equals(chosenGame)) {
                             picked = i;
@@ -112,6 +111,17 @@ final class TttPanel {
                 out.changed();
             }
         });
+    }
+
+    /** A stream went live: a game picked by hand has had its turn, and the time of day picks again. */
+    static void wentLive() {
+        pickedByHand = false;
+    }
+
+    /** The game to offer now. */
+    private static int byTime(Ttt.Options from) {
+        java.time.LocalTime time = java.time.LocalTime.now();
+        return from.likely(LocalDate.now().toString(), time.getHour() * 60 + time.getMinute());
     }
 
     /** The game the person saw in the picker, or null: for a stream made with a pasted key. */
@@ -201,6 +211,10 @@ final class TttPanel {
         show(said, !text.isEmpty());
         show(signIn, !in && !keyed);
         boolean picking = offered && !made && !keyed;
+        // Again with every look at the screen: the app may have been left open since the last game.
+        if (offered && !pickedByHand) {
+            picked = byTime(options);
+        }
         offering = picking;
         show(gameHead, picking);
         show(game, picking);
@@ -273,7 +287,7 @@ final class TttPanel {
         }
     }
 
-    private void pickGame() {
+    void pickGame() {
         if (options == null) {
             return;
         }

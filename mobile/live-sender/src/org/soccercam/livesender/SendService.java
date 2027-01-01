@@ -138,6 +138,7 @@ public final class SendService extends Service {
         String id = stream;
         if (id != null && air == Job.Air.LIVE && asks == 0) {
             TttPhone.wentLive(this, id);
+            TttPanel.wentLive();
             asks = 1;
             handler.postDelayed(() -> ask(id), FIRST_ASK_MS);
         }
