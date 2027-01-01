@@ -332,7 +332,9 @@ def test_an_outline_that_fails_the_planar_fit_still_gets_a_camera_path(tmp_path)
     outline = _outline_from(metres_behind=5.0, metres_up=2.0)
     size = {"field_length_m": 95.0, "field_width_m": 60.0}
     assert not build_field_geometry(outline, **size).valid
-    assert build_field_geometry(outline, **size, image_size=(7680, 2160)).valid
+    sized = build_field_geometry(outline, **size, image_size=(7680, 2160))
+    assert sized.valid
+    assert sized.panorama is not None  # the fit on viewing rays
 
     path = _plan_a_ball_along_the_middle(tmp_path / "close", outline)
 
@@ -345,13 +347,18 @@ def test_an_outline_that_fails_the_planar_fit_still_gets_a_camera_path(tmp_path)
     assert (np.abs(path[:, 1] - ball_y) < half_view * 9 / 16).all()
 
 
+@pytest.mark.parametrize(
+    ("metres_behind", "metres_up"),
+    [(25.0, 8.0), (8.0, 2.0)],  # a good fit, and one just inside the limit
+)
 def test_an_outline_that_passes_the_planar_fit_is_planned_as_without_the_size(
-    tmp_path, monkeypatch
+    tmp_path, monkeypatch, metres_behind, metres_up
 ):
-    outline = _outline_from(metres_behind=25.0, metres_up=8.0)
-    seen = []
+    outline = _outline_from(metres_behind, metres_up)
+    seen, sizes = [], []
 
     def build(polygon, **options):
+        sizes.append(options["image_size"])
         seen.append(build_field_geometry(polygon, **options))
         return seen[-1]
 
@@ -365,9 +372,10 @@ def test_an_outline_that_passes_the_planar_fit_is_planned_as_without_the_size(
     )
     before = _plan_a_ball_along_the_middle(tmp_path / "before", outline)
 
+    assert sizes == [(7680, 2160), None]
     first, second = seen
-    assert first.valid
-    assert first.panorama is None
+    assert first.valid and second.valid
+    assert first.panorama is None and second.panorama is None
     assert first.h_img2world.tobytes() == second.h_img2world.tobytes()
     assert first.h_world2img.tobytes() == second.h_world2img.tobytes()
     assert now.tobytes() == before.tobytes()
@@ -381,6 +389,8 @@ def test_an_outline_that_fails_both_fits_is_refused(tmp_path, monkeypatch):
     outline = _outline_from(metres_behind=5.0, metres_up=2.0)
     # the inner points of the near line, all pushed to its left end
     outline[1:4, 0] = outline[0, 0] + np.array([50.0, 100.0, 150.0])
+    size = {"field_length_m": 95.0, "field_width_m": 60.0}
+    assert not build_field_geometry(outline, **size, image_size=(7680, 2160)).valid
     tried = []
     fit = world_geometry._fit_ray_homography
 

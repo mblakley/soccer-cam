@@ -8,7 +8,8 @@
   picture's size, as the other callers in `video_grouper/` do.
 - Outlines that pass the planar fit are planned as before: on made-up outlines the camera path, the ball's track and the
   trajectory are the same byte for byte. An outline that fails both fits is still refused.
-- Tested with made-up outlines up to the planned camera path; no film of a real recording was made with it yet.
+- Tested with made-up outlines up to the planned camera path. That the ball is inside the planned view is a check of the
+  plan, not of what a film shows; no film of a real recording was made with it yet.
 
 ## 2026-12-30 — Test sets cannot be trained on
 
