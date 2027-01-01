@@ -20,6 +20,7 @@ from video_grouper.utils.youtube_quota_project import (
     classify_probe,
     new_project_id,
     read_quota_project,
+    user_quota_project,
     write_quota_project,
 )
 from video_grouper.web.youtube_connect import youtube_connection
@@ -654,3 +655,39 @@ def test_expired_publisher_token_is_refreshed_before_the_upload(
     assert ok and "refreshed" in message
     assert refreshed == ["soccer-cam-abc12345"]
     assert json.loads(token.read_text())["token"] == "fresh"
+
+
+class TestUserQuotaProject:
+    """The id sent to Team Tech Tools: only ever the user's own project."""
+
+    def _token(self, directory, client_id="app-client"):
+        directory.mkdir(exist_ok=True)
+        (directory / "token.json").write_text(json.dumps({"client_id": client_id}))
+
+    def _secret(self, directory, project_id, client_id="own-client"):
+        blob = {"installed": {"client_id": client_id, "project_id": project_id}}
+        (directory / "client_secret.json").write_text(json.dumps(blob))
+
+    def test_nothing_without_a_connection(self, tmp_path):
+        assert user_quota_project(tmp_path / "youtube") is None
+
+    def test_the_project_saved_for_the_built_in_client(self, tmp_path):
+        self._token(tmp_path)
+        write_quota_project(tmp_path, "soccer-cam-abc12345", None)
+        assert user_quota_project(tmp_path) == "soccer-cam-abc12345"
+
+    def test_the_users_own_client_secret(self, tmp_path):
+        self._token(tmp_path, "own-client")
+        self._secret(tmp_path, "my-own-project")
+        assert user_quota_project(tmp_path) == "my-own-project"
+
+    def test_a_client_secret_the_token_does_not_belong_to_is_ignored(self, tmp_path):
+        self._token(tmp_path)
+        self._secret(tmp_path, "my-own-project")
+        assert user_quota_project(tmp_path) is None
+
+    @pytest.mark.parametrize("project_id", ["team-tech-tools-app", "Not Valid", None])
+    def test_never_the_shared_project_or_a_malformed_id(self, tmp_path, project_id):
+        self._token(tmp_path, "own-client")
+        self._secret(tmp_path, project_id)
+        assert user_quota_project(tmp_path) is None

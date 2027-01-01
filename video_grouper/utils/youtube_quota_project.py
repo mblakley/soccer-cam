@@ -84,6 +84,45 @@ def read_quota_project(youtube_dir: str | Path) -> dict | None:
     return data
 
 
+def user_quota_project(youtube_dir: str | Path) -> str | None:
+    """The id of the user's own Google Cloud project behind the YouTube
+    connection, or None.
+
+    With the built-in client, the one **Set up my allowance** saved; with the
+    user's own ``client_secret.json``, its ``project_id``. Only the id: no
+    token or secret is read out of either file.
+    """
+    from video_grouper.utils.youtube_upload import (
+        CREDENTIALS_FILENAME,
+        EMBEDDED_CLIENT_CONFIG,
+        TOKEN_FILENAME,
+        is_byo_token,
+    )
+
+    directory = Path(youtube_dir)
+    token_file = directory / TOKEN_FILENAME
+    if not token_file.exists():
+        return None
+    if is_byo_token(str(token_file)):
+        try:
+            blob = json.loads(
+                (directory / CREDENTIALS_FILENAME).read_text(encoding="utf-8")
+            )
+            project_id = (blob.get("installed") or blob.get("web") or {}).get(
+                "project_id"
+            )
+        except (OSError, ValueError, AttributeError):
+            return None
+    else:
+        project_id = (read_quota_project(directory) or {}).get("project_id")
+    if not isinstance(project_id, str) or not _ID_RE.match(project_id):
+        return None
+    # The app's own project is shared by every install: never the user's.
+    if project_id == EMBEDDED_CLIENT_CONFIG["installed"]["project_id"]:
+        return None
+    return project_id
+
+
 def write_quota_project(
     youtube_dir: str | Path,
     project_id: str,

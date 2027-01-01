@@ -61,5 +61,8 @@ class NullDeviceLink(IDeviceLink):
     ) -> CommandReport:
         return "refused"
 
+    async def report_quota_project(self, project_id: str) -> CommandReport:
+        return "retry"  # nobody to tell
+
     async def report_stuck_downloads(self, downloads: list[StuckDownload]) -> bool:
         return False  # nobody to tell

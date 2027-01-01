@@ -10,7 +10,9 @@ execute, report the result. A command is run only once its acknowledgement got
 through; a result that did not get through is kept on disk
 (``UNSENT_RESULTS_FILE``) and sent again every tick until the other end takes
 or refuses it, up to ``UNSENT_RESULT_MAX_AGE``. The stitch profile is pulled at
-the first check-in and whenever the work counter moves. Last, the downloads that
+the first check-in and whenever the work counter moves. The id of the user's own
+YouTube quota project is sent when there is one and it (or the account) changed.
+Last, the downloads that
 keep failing here (``directory_state.list_stuck_downloads``) are reported when
 that list changed. A stitch-profile pull or a camera registration that did not
 fully work is tried again after a wait, without waiting for another change. The camera pollers ask :meth:`is_camera_enabled` before
@@ -63,6 +65,8 @@ from ..integrations.device_link.changes import KEEP_ACCOUNT
 from ..models.directory_state import list_stuck_downloads
 from ..utils.atomic_json import read_json, write_json
 from ..utils.config import Config
+from ..utils.youtube_quota_project import user_quota_project
+from ..utils.youtube_upload import YOUTUBE_DIR
 from .base_polling_processor import PollingProcessor
 
 logger = logging.getLogger(__name__)
@@ -147,6 +151,13 @@ class DeviceLinkProcessor(PollingProcessor):
         self._camera_enabled: dict[str, bool] = {}
         # The camera ids the last successful registration returned.
         self._registered_ids: dict[str, str] = {}
+        # The account of the last check-in that reached the other end.
+        self._account: str | None = None
+        # (account, project id) the link has taken or refused for good, and
+        # when one it could not take now is tried again.
+        self._quota_settled: tuple[str | None, str] | None = None
+        self._quota_tried: tuple[str | None, str] | None = None
+        self._quota_retry_at = 0.0
         # The stuck-download list the link last took (None: none yet, so the
         # next tick sends one).
         self._stuck_sent: list[StuckDownload] | None = None
@@ -280,6 +291,32 @@ class DeviceLinkProcessor(PollingProcessor):
             raise
         self._profiles_watch.done()
         logger.info("DEVICE_LINK: stitch profile from the link: %s", outcome)
+
+    # A quota project id the link could not take is tried again after this long.
+    QUOTA_PROJECT_RETRY = 3600
+
+    async def _maybe_report_quota_project(self) -> None:
+        """Send the id of the user's own YouTube quota project when it, or the
+        signed-in account, changed (and once after start-up)."""
+        if not self.link.registers_cameras:  # the same account gate
+            self._quota_settled = self._quota_tried = None
+            return
+        project_id = await asyncio.to_thread(
+            user_quota_project, os.path.join(self.storage_path, YOUTUBE_DIR)
+        )
+        if project_id is None:
+            return
+        key = (self._account, project_id)
+        now = self._clock()
+        if key == self._quota_settled or (
+            key == self._quota_tried and now < self._quota_retry_at
+        ):
+            return
+        if await self.link.report_quota_project(project_id) == "retry":
+            self._quota_tried = key
+            self._quota_retry_at = now + self.QUOTA_PROJECT_RETRY
+        else:
+            self._quota_settled = key
 
     # A report the link could not deliver is tried again after this long, not
     # every tick.
@@ -420,6 +457,9 @@ class DeviceLinkProcessor(PollingProcessor):
             for command in reply.commands:
                 await self._step(f"command {command.id}", self._run_command(command))
         await self._step("stitch profile pull", self._maybe_pull_stitch_profile(reply))
+        if reply.reached:
+            self._account = reply.account
+        await self._step("quota project report", self._maybe_report_quota_project())
         self._after_check_in(reply, changed, was_idle)
         if self._recent_activity:
             # A command or a change just arrived: follow up within a minute.

@@ -14,6 +14,7 @@ check_in(next, health, check_in({p_machine_id, p_service_id,
                        described cameras or none), then check_in again.
 stitch_profiles        get_camera_config(camera_id) per camera; None
                        (can't say) when signed out or any lookup failed
+report_quota_project   set_youtube_quota_project(project_id), while signed in
 acknowledge_command    acknowledge_command(command_id)
 complete_command       complete_command(command_id, result)
 report_stuck_downloads report_stuck_downloads(machine_id, rows)
@@ -503,6 +504,24 @@ class TTTDeviceLink(IDeviceLink):
                 }
             )
         return rows[:_MAX_STUCK_DOWNLOADS]  # oldest first: the most overdue
+
+    async def report_quota_project(self, project_id: str) -> CommandReport:
+        """PUT /youtube/quota-project. A 404 means TTT doesn't offer this (yet):
+        nothing to say about it."""
+        if not await self._signed_in():
+            return "retry"
+        try:
+            await asyncio.to_thread(self._client.set_youtube_quota_project, project_id)
+        except Exception as e:
+            status = getattr(e, "status_code", None)
+            if status == 422:
+                logger.warning("TTT: the YouTube quota project id was refused")
+                return "refused"
+            log = logger.debug if status == 404 else logger.warning
+            log("TTT: could not send the YouTube quota project id: %s", e)
+            return "retry"
+        logger.info("TTT: sent the YouTube quota project id")
+        return "delivered"
 
     async def report_stuck_downloads(self, downloads: list[StuckDownload]) -> bool:
         """PUT /device-link/stuck-downloads: replaces this machine's list."""
