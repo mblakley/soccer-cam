@@ -4,7 +4,28 @@ Each experiment has: hypothesis, method, result, conclusion. Failures are as val
 
 *Shortened on 2026-12-31:* the per-game details of the eight entries of this date were taken out after the results were written. No rule, total or verdict changed.
 
+## 2027-01-01 — Amendment 3 to the rule for the 800 random moments: the input standard for qualification games, and who is eligible now
+
+**Amended on 2027-01-01, before any answer or prediction was opened; 1 of 800 moments answered.** Everything not named here stays as in the rule (d480f0f7), amendment 1 (c91806d1) and amendment 2 (1e8eb341).
+
+Kept privately as the same text, sha256 `0a1b1343cfa618eb8d80655148f5243ab1301c2c71e985e424979f9da4fabc35`.
+
+### The input standard, part of recruiting
+
+> For a qualification game the owner, acting as an ordinary customer, draws the outline and sets the phases using only the normal customer-facing workflow and the original footage, blind to reference outputs, previous annotations, tracker results and sampled moments. Those inputs are locked before the game's moments are drawn or the release is run on it for the qualification. The same standard applies to every qualification game. Where a game's existing locked inputs already meet it they are kept; nothing is redrawn after an answer exists. A game whose outline or phases were first set by an automatic or assisted reading is redrawn independently by the owner, not confirmed.
+
+### Eligibility
+
+- **The reserved game is eligible.** Both conditions of amendment 2 were resolved in its favour, in writing, on 2027-01-01. The reasons are kept privately. For the second condition, the field-fit tolerance, they are circumstantial: no list of the outlines used was found. The resolution falls if a credible route is found by which the recording was available when that tolerance was set.
+- **Its inputs are kept,** because an answer exists. Its phases were set by the owner. An automatic detector had been run on it shortly before and had rejected its own result; whether its times had been seen is not established. The result of the qualification says so.
+- **Two further games are unresolved and out of the pool,** pending the owner's confirmation.
+- So one game is eligible, and the qualification set cannot be opened yet: it needs three.
+
+The list with its reasons is kept privately, sha256 `e08d208ba95e1b8bb69b354eebb6f4913671091973e2811b71ea99058202fdc4`; it replaces the list named in amendment 2.
+
 ## 2027-01-01 — Amendment 2 to the rule for the 800 random moments: what "the release" means, and two separate openings
+
+*Amended again the same day, before anything was opened: see the entry above. The text below is as first committed.*
 
 **Amended on 2027-01-01, before any answer or prediction was opened, after a second records report and an independent review; 1 of 800 moments answered.** Everything not named here stays as in the rule (d480f0f7) and amendment 1 (c91806d1).
 
