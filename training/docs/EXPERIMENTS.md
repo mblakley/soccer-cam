@@ -4,6 +4,16 @@ Each experiment has: hypothesis, method, result, conclusion. Failures are as val
 
 *Shortened on 2026-12-31:* the per-game details of the eight entries of this date were taken out after the results were written. No rule, total or verdict changed.
 
+## 2026-12-31 — Planned: one successor of the place between looks on random moments of play, counted once
+
+The refinement of the entries below is stopped as a method: over whole games its path jumps, because a crop nearly always gives some peak. That was seen on the path itself, not on marks. Its planned count on random moments stays as written, but as a description of a stopped method; its stop line decides nothing any more. A successor will be chosen on path figures and agreement with the slow detector, never on marks. This rule for it was written before one exists and while the click sets had no answers. The full rule is kept privately, sha256 `37a58fb2a2ef81f66073b796108a3b43ace8d548750eb1115ed9241904ff2447`.
+
+- *Compared:* the release and the one successor that is frozen, whatever its form, on the same marks as in the refinement's rule. If none is frozen, nothing is counted.
+- *Blind:* the successor's places at the 99 random frames are made without sight of any answer, and their table is fixed by sha256 before it is compared.
+- *Told:* within 3 ball widths, both right, both wrong, wins, losses, and the net in percentage points.
+- *Read so:* two-sided exact sign test on wins and losses at 5%. A significant gain is corroboration, a significant loss is a warning, anything else is inconclusive and not to be read as no difference. It takes at least 6 to 0, 8 to 1 or 10 to 2.
+- *Never used to adjust a successor.* The other counts on these answers may come first; until the successor's table is fixed only their totals are told, and the result says which came first.
+
 ## 2026-12-31 — Result: a second count finds the same gain from the small model between looks; it also spoils places that were right
 
 One check was changed after it had failed, before any refined figure existed (see the rule two entries below). Every other check held; switched off, the script gives the release at every mark.
