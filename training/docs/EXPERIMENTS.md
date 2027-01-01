@@ -336,6 +336,8 @@ A change after the commit is said in the result's first line.
 
 ## 2026-12-31 — Planned: one successor of the place between looks on random moments of play, counted once
 
+*Closed on 2027-01-01, not counted, no answer opened:* no successor was frozen, and by this rule nothing is counted then. The round that should have tested the candidate on four fresh games ended without figures: on the first of them the release makes no film, because its camera planner refuses the field's geometry. The rule needed all four and allowed no substitute. So the candidate was not tested on fresh games: work on the place between looks is closed, not refuted.
+
 The refinement of the entries below is stopped as a method: over whole games its path jumps, because a crop nearly always gives some peak. That was seen on the path itself, not on marks. Its planned count on random moments stays as written, but as a description of a stopped method; its stop line decides nothing any more. A successor will be chosen on path figures and agreement with the slow detector, never on marks. This rule for it was written before one exists and while the click sets had no answers. The full rule is kept privately, sha256 `37a58fb2a2ef81f66073b796108a3b43ace8d548750eb1115ed9241904ff2447`.
 
 - *Compared:* the release and the one successor that is frozen, whatever its form, on the same marks as in the refinement's rule. If none is frozen, nothing is counted.
@@ -360,6 +362,8 @@ One check was changed after it had failed, before any refined figure existed (se
 - Picked marks: no share of playing time. Nothing ships from this.
 
 ## 2026-12-31 — Planned: the place between looks on random moments of play, counted once
+
+*Note of 2027-01-01, no answer opened:* this stays as the description of a stopped method. It may be counted once, together with the release on random moments, when the answers are complete. Its release side is the stored runs with recorded outlines, not the shipped pipeline.
 
 The refinement of the entry below was found on picked marks, where the straight line is often wrong. In ordinary play most places may already be right, so there may be little to repair and something to spoil. The random moments of the click set judge this. Written while the set had no answers; separate from the rule for the release on random moments, which is unchanged. The full rule is kept privately, sha256 `43e6469204bbf618c5ed6c36fd9f45c6ee627705f90dd4f4abcf01b8854d661e`.
 
