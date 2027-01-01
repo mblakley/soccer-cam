@@ -33,6 +33,7 @@ final class Checks {
         pictureTimes();
         inOrder(samples.resolve("1920x1080.h264"));
         view();
+        viewStays();
         dewarp();
         score();
         finder();
@@ -53,7 +54,12 @@ final class Checks {
         onTheField();
         setup();
         finding();
+        teamTechTools();
+        youtube();
+        keptPermission();
+        comingBack();
         finishing(samples.resolve("4096x1152.h265"));
+        withoutSound(samples.resolve("4096x1152.h265"));
         System.out.println(passed + " checks passed");
     }
 
@@ -327,14 +333,62 @@ final class Checks {
         }
     }
 
+    private static Ttt.Camera account(String id, String serial, String name, String address, boolean hasPassword) {
+        Ttt.Camera camera = new Ttt.Camera();
+        camera.id = id;
+        camera.serial = serial;
+        camera.name = name;
+        camera.address = address;
+        camera.hasPassword = hasPassword;
+        return camera;
+    }
+
     /** What the setup still asks for, and the words of the live screen. */
+    /** The screen can't run here, so its source is read: Google's permission must outlast a restart of the app. */
+    private static void keptPermission() throws IOException {
+        String screen = Files.readString(Path.of("src/org/soccercam/livesender/MainActivity.java"));
+        check(!screen.contains("deleteSharedPreferences(") && !screen.contains("remove(\"allowed\")"),
+                "what Google's permission is noted in is not wiped when the screen starts");
+    }
+
     private static void setup() {
-        check(Setup.missing("", "", false, false) == Setup.Need.CAMERA && Setup.missingCount("", "", true, false) == 3,
-                "the camera is asked for first");
-        check(Setup.missing("192.168.8.100", " ", false, false) == Setup.Need.STREAM, "then where the stream goes");
-        check(Setup.missing("192.168.8.100", "key", true, false) == Setup.Need.FIELD, "following needs the field");
-        check(Setup.missing("192.168.8.100", "key", true, true) == null && Setup.missing("192.168.8.100", "key", false, false) == null,
-                "then it can go live");
+        check(Setup.missing(true, "", false, false, null, false, false) == Setup.Need.SIGN_IN
+                && Setup.missing(false, "", false, false, null, false, false) == Setup.Need.CAMERA
+                && Setup.missingCount(true, "", false, false, null, true, false) == 3, "signing in, then the camera");
+        check(Setup.missing(false, "192.168.8.100", true, true, null, false, false) == Setup.Need.SILENT
+                && Setup.missing(false, "192.168.8.100", false, true, null, false, false) == Setup.Need.PASSWORD
+                && Setup.missingCount(false, "192.168.8.100", true, true, null, false, false) == 1,
+                "a camera that does not answer comes before its password");
+        check(Setup.missing(false, "192.168.8.100", false, false, Setup.Need.GOOGLE, true, false) == Setup.Need.GOOGLE,
+                "then the YouTube side");
+        check(Setup.missing(false, "192.168.8.100", false, false, null, true, false) == Setup.Need.FIELD, "following needs the field");
+        check(Setup.missing(false, "192.168.8.100", false, false, null, true, true) == null
+                && Setup.missingCount(false, "192.168.8.100", false, false, null, false, false) == 0, "then it can go live");
+        Ttt.Options day = new Ttt.Options();
+        for (String at : new String[] {"9:00", "1:30 PM", "11:00"}) {
+            Ttt.Game game = new Ttt.Game();
+            game.date = "2027-01-03";
+            game.time = at;
+            day.games.add(game);
+        }
+        check(day.likely("2027-01-03", 8 * 60) == 0 && day.likely("2027-01-03", 10 * 60) == 0
+                && day.likely("2027-01-03", 10 * 60 + 30) == 2 && day.likely("2027-01-03", 13 * 60) == 1
+                && day.likely("2027-01-03", 23 * 60) == 1, "the game by its kick-off");
+        day.games.get(2).time = "10:15";
+        check(day.likely("2027-01-03", 10 * 60 + 10) == 2 && day.likely("2027-01-03", 9 * 60 + 40) == 0,
+                "the next game once it is about to kick off, not before");
+        Ttt.Camera a = account("a", "S1", "North", null, true);
+        Ttt.Camera b = account("b", null, "soccer-cam", "192.168.8.100", false);
+        Ttt.Camera c = account("c", "", "soccer-cam", null, false);
+        List<Ttt.Camera> all = List.of(a, b, c);
+        check(Setup.mine(all, "", "s1", "x", "") == a && Setup.mine(all, "c", "", "", "") == c, "by serial number, or as tapped");
+        check(Setup.mine(all, "a", "S2", "x", "") == null, "never a camera with another serial number");
+        check(Setup.mine(all, "", "S2", "soccer-cam", "192.168.8.100") == b, "without its serial number, by where it was");
+        check(Setup.mine(all, "", "", "soccer-cam", "") == null, "two of one name are not guessed between");
+        check(Setup.mine(List.of(a, c), "", "S2", "Soccer-Cam", "") == c, "by its name");
+        check(Setup.mine(List.of(c), "", "S2", "", "") == c && Setup.mine(List.of(a), "", "S2", "", "") == null
+                && Setup.mine(List.of(account("d", "", "y", null, true)), "", "", "", "") == null,
+                "the only camera, when nothing saved can be lost");
         check(Setup.link("Sending") == Setup.Link.OK && Setup.link("Receiving") == Setup.Link.OK && Setup.link("Connecting") == Setup.Link.WAIT
                 && Setup.link("Lost: timed out") == Setup.Link.LOST && Setup.link("Not ready: refused") == Setup.Link.LOST
                 && Setup.link("Stopped") == Setup.Link.OFF, "how a connection is doing");
@@ -443,6 +497,152 @@ final class Checks {
         }
     }
 
+    /** The calls to Team Tech Tools, against a made-up service on this computer. */
+    private static void teamTechTools() throws Exception {
+        List<String> asked = Collections.synchronizedList(new ArrayList<>());
+        int[] renewed = new int[1];
+        boolean[] refuse = new boolean[1];
+        com.sun.net.httpserver.HttpServer server = com.sun.net.httpserver.HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        String base = "http://127.0.0.1:" + server.getAddress().getPort();
+        server.createContext("/", at -> {
+            String path = at.getRequestURI().getPath();
+            String body = new String(at.getRequestBody().readAllBytes(), java.nio.charset.StandardCharsets.UTF_8);
+            String bearer = String.valueOf(at.getRequestHeaders().getFirst("Authorization"));
+            asked.add(at.getRequestMethod() + " " + path + " " + body);
+            int status = 200;
+            String reply = "{}";
+            if (path.equals("/api/device-auth/token")) {
+                reply = "{\"access_token\":\"a1\",\"refresh_token\":\"r1\",\"expires_in\":3600,\"sync\":{\"token_url\":\""
+                        + base + "/renew\",\"api_key\":\"public\",\"check_in_url\":\"x\"}}";
+            } else if (path.equals("/renew")) {
+                renewed[0]++;
+                status = refuse[0] ? 400 : 200;
+                reply = "{\"access_token\":\"a2\",\"refresh_token\":\"r2\",\"expires_in\":3600}";
+            } else if (!bearer.equals("Bearer a2")) {
+                status = 401;
+            } else if (path.equals("/api/live-streams/setup")) {
+                reply = "{\"setup_url\":\"https://web.example/connect/live-streaming\",\"quota_project_id\":\"made-up-project\","
+                        + "\"teams\":[{\"team_id\":\"t1\",\"name\":\"BU15\",\"games\":["
+                        + "{\"game_id\":\"g2\",\"date\":\"2027-01-09\",\"time\":null,\"opponent\":\"Rovers\"},"
+                        + "{\"game_id\":\"g1\",\"date\":\"2027-01-03\",\"time\":\"10:00\",\"opponent\":\"Lakefront SC\",\"title\":\"BU15 vs Lakefront SC, January 3\"}]}],"
+                        + "\"cameras\":[{\"camera_id\":\"c-1\",\"has_password\":true,\"name\":\"Field cam\",\"type\":\"reolink\",\"serial\":\"ABC\",\"address\":null}]}";
+            } else if (path.equals("/api/live-streams/cameras/c-1/password")) {
+                reply = "{\"password\":\"made-up\"}";
+            } else if (path.equals("/api/live-streams/cameras/c-2/password")) {
+                status = 404;
+                reply = "{\"detail\":\"Camera not found\"}";
+            } else if (path.equals("/api/live-streams")) {
+                reply = "{\"id\":\"s-1\",\"watch_url\":\"https://www.youtube.com/watch?v=v\"}";
+            }
+            byte[] out = reply.getBytes(java.nio.charset.StandardCharsets.UTF_8);
+            at.sendResponseHeaders(status, out.length);
+            at.getResponseBody().write(out);
+            at.close();
+        });
+        server.start();
+        String[] kept = {""};
+        Ttt.Store store = new Ttt.Store() {
+            @Override
+            public String get() {
+                return kept[0];
+            }
+
+            @Override
+            public void put(String session) {
+                kept[0] = session;
+            }
+        };
+        Ttt ttt = new Ttt(base + "/", store, Ttt.DEFAULT_WAY);
+        Ttt.SignIn one = ttt.begin("http://127.0.0.1:5000/ttt/callback", "Pixel 9");
+        check(one.url.endsWith("&device_name=Pixel+9") && !ttt.begin("http://127.0.0.1:5000/ttt/callback", " ").url.contains("device_name")
+                && Ttt.deviceName("moto g(7) <play>").equals("moto g 7 play") && Ttt.deviceName("()").isEmpty()
+                && Ttt.deviceName("x".repeat(50)).length() == 40, "the phone is named to the connect page");
+        check(one.url.startsWith(base + "/api/device-auth/start?redirect_uri=http%3A%2F%2F127.0.0.1%3A5000%2Fttt%2Fcallback&state=")
+                && one.verifier.length() >= 43 && !one.url.contains(one.verifier), "the sign-in page's address");
+        check(!ttt.signedIn(), "not signed in yet");
+        ttt.finish("c1", one.verifier, "http://127.0.0.1:5000/ttt/callback");
+        check(ttt.signedIn() && !new Ttt("https://other.example", store, Ttt.DEFAULT_WAY).signedIn(),
+                "signed in, and only at that address");
+        Ttt.Options options = ttt.setup();
+        check(renewed[0] == 1, "a refused token is renewed and the call made again");
+        check("made-up-project".equals(options.project) && options.games.size() == 4 && options.games.get(0).gameId.equals("g1")
+                && options.games.get(0).title().equals("BU15 vs Lakefront SC, 2027-01-03 10:00")
+                && options.games.get(2).title().equals("BU15, no game") && options.games.get(3).teamId == null, "the games to pick");
+        java.time.LocalDate day = java.time.LocalDate.of(2027, 1, 3);
+        check(options.games.get(0).streamTitle(day).equals("BU15 vs Lakefront SC, January 3")
+                && options.games.get(2).streamTitle(day).equals("BU15, January 3")
+                && options.games.get(3).streamTitle(day).equals("Soccer-Cam live, January 3"), "the broadcast's title");
+        check(options.likely("2027-01-09", 600) == 1 && options.likely("2027-02-01", 600) == 0, "today's game is offered");
+        check(options.cameras.size() == 1 && options.cameras.get(0).address == null, "the saved cameras");
+        check(options.cameras.get(0).id.equals("c-1") && options.cameras.get(0).hasPassword, "a camera with a saved password");
+        check("made-up".equals(ttt.cameraPassword("c-1")) && ttt.cameraPassword("c-2") == null, "fetched, or none");
+        ttt.saveCameraPassword("c-1", "made-up-2");
+        check(asked.get(asked.size() - 1).startsWith("PUT ") && asked.get(asked.size() - 1).contains("\"password\":\"made-up-2\""), "saved");
+        ttt.removeCameraPassword("c-1");
+        check(asked.get(asked.size() - 1).startsWith("DELETE /api/live-streams/cameras/c-1/password"), "removed");
+        ttt.report("req", "t1", "g2", "https://www.youtube.com/watch?v=v", "2027-01-03T15:00:05Z");
+        String sent = asked.get(asked.size() - 1);
+        check(sent.contains("\"request_id\":\"req\"") && sent.contains("\"watch_url\"") && !sent.contains("rtmp"),
+                "where to watch is told, and no stream address");
+        check(sent.contains("\"started_at\":\"2027-01-03T15:00:05Z\""), "with second 0 of the video");
+        refuse[0] = true;
+        kept[0] = kept[0].replaceAll("\"expires_at\":\\d+", "\"expires_at\":0");
+        try {
+            ttt.setup();
+            check(false, "signed out");
+        } catch (Ttt.SignedOut e) {
+            check(!ttt.signedIn(), "a refused renewal signs out");
+        }
+        server.stop(0);
+        check(Setup.videoLink("see youtu.be/abcdefghijk") != null
+                && Setup.videoLink("https://www.youtube.com/live/abcdefghijk?si=x") != null
+                && Setup.videoLink("https://youtube.com/watch?v=abc") == null
+                && Setup.videoLink("https://other.example/watch?v=abcdefghijk") == null, "one YouTube video's link");
+        check(Ttt.usable("https://api.example") && !Ttt.usable("http://api.example") && !Ttt.usable("https://a.example/@b"),
+                "only an encrypted service");
+        check(Addresses.local("192.168.8.20") && Addresses.local("10.0.0.5") && Addresses.local("cam.local")
+                && !Addresses.local("8.8.8.8") && !Addresses.local("example.com") && !Addresses.local(""), "a camera on this network");
+        check(Finder.same("ABC", "abc") && Finder.same(null, "x") && !Finder.same("ABC", "XYZ"), "the same camera");
+    }
+
+    /** The listener the browser comes back to. */
+    private static void comingBack() throws Exception {
+        try (Callback callback = new Callback()) {
+            String[] code = new String[1];
+            Thread waiting = new Thread(() -> {
+                try {
+                    code[0] = callback.await("st", "soccercamlive://signed-in", 5_000);
+                } catch (java.io.IOException e) {
+                    code[0] = e.getMessage();
+                }
+            });
+            waiting.start();
+            check(visit(callback.redirect + "?code=bad&state=other") == 404, "another state is not taken");
+            check(visit(callback.redirect + "?code=the%2Bcode&state=st") == 200, "the browser gets a page");
+            waiting.join(5_000);
+            check("the+code".equals(code[0]), "the code comes back");
+        }
+        try (Callback callback = new Callback()) {
+            String[] why = new String[1];
+            Thread waiting = new Thread(() -> {
+                try {
+                    callback.await("st", "soccercamlive://signed-in", 5_000);
+                } catch (java.io.IOException e) {
+                    why[0] = e.getMessage();
+                }
+            });
+            waiting.start();
+            check(visit(callback.redirect + "?error=access_denied&state=other") == 404, "another's refusal is not taken");
+            check(visit(callback.redirect + "?error=access_denied&state=st") == 200, "Cancel gets a page");
+            waiting.join(2_000);
+            check("Sign-in was cancelled.".equals(why[0]), "and the app stops waiting");
+        }
+    }
+
+    private static int visit(String url) throws java.io.IOException {
+        return ((java.net.HttpURLConnection) java.net.URI.create(url).toURL().openConnection()).getResponseCode();
+    }
+
     private static void check(boolean ok, String what) {
         if (!ok) {
             throw new AssertionError(what);
@@ -544,6 +744,41 @@ final class Checks {
             }
             check(true, "");
         }
+    }
+
+    /** With following switched off, or a new connection to the camera, the view is where it was. */
+    private static void viewStays() {
+        Relay.CutSettings view = new Relay.CutSettings(1920, 1080, 1);
+        view.path = new ViewPath(7680, 2160, 1920, 1080);
+        view.field = new double[] {0.2, 0.3, 0.8, 0.9};
+        view.lookAt(0.5, 0.5, 0.4);
+        view.following(true);
+        view.follow(0.75);
+        ViewPath.Box seen = null;
+        for (int t = 0; t <= 1_000; t += 50) {
+            seen = view.path.at(t);
+        }
+        view.following(false);
+        view.follow(0.25);
+        ViewPath.Box later = null;
+        for (int t = 1_050; t <= 20_000; t += 50) {
+            later = view.path.at(t);
+        }
+        check(same(seen, later), "following switched off on the way: the view stays exactly as it was");
+        ViewPath again = new ViewPath(7680, 2160, 1920, 1080);
+        view.path = again;
+        view.apply();
+        again.jump();
+        check(same(seen, again.at(0)) && same(seen, again.at(5_000)), "a new connection to the camera shows the same view at once");
+        double across = view.goal();
+        double zoom = view.zoom();
+        view.following(true);
+        view.following(false);
+        check(view.goal() == across && Math.abs(view.zoom() - zoom) < 1e-9, "on and off again without a picture changes nothing");
+    }
+
+    private static boolean same(ViewPath.Box a, ViewPath.Box b) {
+        return Math.abs(a.left - b.left) + Math.abs(a.top - b.top) + Math.abs(a.right - b.right) + Math.abs(a.bottom - b.bottom) < 1e-9;
     }
 
     /** Straightening: the same points as the repo's own model, and nothing from outside the picture. */
@@ -1211,6 +1446,110 @@ final class Checks {
         check(box.left < 0.01, "free again without a field");
     }
 
+    /** Making and ending a broadcast, against a made-up YouTube. */
+    private static void youtube() throws Exception {
+        List<String> asked = Collections.synchronizedList(new ArrayList<>());
+        String[] privacy = {"unlisted"};
+        String[] stage = {"live"};
+        String[] fault = {""};
+        int[] unnamed = {0};
+        com.sun.net.httpserver.HttpServer server = com.sun.net.httpserver.HttpServer.create(
+                new InetSocketAddress(InetAddress.getLoopbackAddress(), 0), 0);
+        server.createContext("/", exchange -> {
+            String path = exchange.getRequestURI().toString().substring(1);
+            String body = new String(exchange.getRequestBody().readAllBytes(), java.nio.charset.StandardCharsets.UTF_8);
+            String token = exchange.getRequestHeaders().getFirst("Authorization");
+            if (!"made-up-project".equals(exchange.getRequestHeaders().getFirst("x-goog-user-project"))) {
+                unnamed[0]++;
+            }
+            asked.add(exchange.getRequestMethod() + " " + path.split("[?]")[0] + " " + body);
+            int code = 200;
+            String answer = "{}";
+            if (!token.equals("Bearer good")) {
+                code = 401;
+            } else if (!fault[0].isEmpty() && path.startsWith(fault[0])) {
+                code = 403;
+                answer = "{\"error\":{\"errors\":[{\"reason\":\"liveStreamingNotEnabled\"}]}}";
+            } else if (path.startsWith("liveBroadcasts/transition") && !stage[0].equals("live")) {
+                code = 403;
+                answer = "{\"error\":{\"errors\":[{\"reason\":\"invalidTransition\"}]}}";
+            } else if (exchange.getRequestMethod().equals("GET")) {
+                answer = "{\"items\":[{\"status\":{\"lifeCycleStatus\":\"" + stage[0] + "\"},"
+                        + "\"snippet\":{\"actualStartTime\":\"2027-01-03T15:00:05Z\"}}]}";
+            } else if (path.startsWith("liveBroadcasts?part")) {
+                answer = "{\"id\":\"vid1\",\"status\":{\"privacyStatus\":\"" + privacy[0] + "\"}}";
+            } else if (path.startsWith("liveStreams")) {
+                answer = "{\"id\":\"str1\",\"cdn\":{\"ingestionInfo\":{\"streamName\":\"made-up-key\","
+                        + "\"rtmpsIngestionAddress\":\"rtmps://in.example/live2\"}}}";
+            }
+            byte[] out = answer.getBytes(java.nio.charset.StandardCharsets.UTF_8);
+            exchange.sendResponseHeaders(code, out.length);
+            exchange.getResponseBody().write(out);
+            exchange.close();
+        });
+        server.start();
+        try {
+            String at = "http://127.0.0.1:" + server.getAddress().getPort() + "/";
+            for (String none : new String[] {null, "", " ", "Not An Id"}) {
+                boolean stopped = false;
+                try {
+                    new YouTube(old -> "good", none, at, Ttt.DEFAULT_WAY).create("Game");
+                } catch (YouTube.Refused e) {
+                    stopped = true;
+                }
+                check(stopped && asked.isEmpty(), "without a project id nothing is asked of YouTube");
+            }
+            List<String> refused = new ArrayList<>();
+            YouTube youtube = new YouTube(old -> {
+                if (old != null) {
+                    refused.add(old);
+                }
+                return old == null && refused.isEmpty() ? "stale" : "good";
+            }, "made-up-project", at, Ttt.DEFAULT_WAY);
+            YouTube.Broadcast made = youtube.create("Game");
+            check(asked.get(1).contains("Follow this team on Team Tech Tools: https:"), "the description");
+            check(made.video.equals("vid1") && made.destination.equals("rtmps://in.example/live2/made-up-key"), "a stream to send to");
+            check(refused.equals(List.of("stale")), "an old token is given back and a new one used");
+            check(asked.get(1).contains("\"privacyStatus\":\"unlisted\"") && asked.get(1).contains("\"selfDeclaredMadeForKids\":false")
+                    && asked.get(1).contains("\"enableAutoStart\":true") && asked.get(1).contains("\"enableAutoStop\":false"),
+                    "unlisted, not for kids, starts by itself, doesn't stop by itself: " + asked.get(1));
+            check(asked.stream().anyMatch(a -> a.startsWith("POST liveBroadcasts/bind")), "bound");
+            asked.clear();
+            check(made.stream.equals("str1") && "2027-01-03T15:00:05Z".equals(youtube.startedAt("vid1")), "shown by YouTube");
+            asked.clear();
+            youtube.end("vid1");
+            check(asked.size() == 1 && asked.get(0).startsWith("POST liveBroadcasts/transition"), "ended");
+            stage[0] = "ready";
+            asked.clear();
+            youtube.end("vid1");
+            check(asked.stream().anyMatch(a -> a.startsWith("DELETE liveBroadcasts")), "one that never went live is removed");
+            fault[0] = "liveStreams";
+            asked.clear();
+            String what = "";
+            try {
+                youtube.create("Game");
+            } catch (IOException e) {
+                what = e.getMessage();
+            }
+            check(what.contains("isn't set up for live streaming")
+                    && asked.stream().anyMatch(a -> a.startsWith("DELETE liveBroadcasts")), "a half made one is removed: " + what);
+            fault[0] = "";
+            privacy[0] = "public";
+            asked.clear();
+            what = "";
+            try {
+                youtube.create("Game");
+            } catch (IOException e) {
+                what = e.getMessage();
+            }
+            check(what.contains("unlisted") && asked.stream().anyMatch(a -> a.startsWith("DELETE"))
+                    && asked.stream().noneMatch(a -> a.startsWith("POST liveStreams")), "never anything but unlisted");
+            check(unnamed[0] == 0, "every request names the project");
+        } finally {
+            server.stop(0);
+        }
+    }
+
     /** A server that takes the stream and then stops reading, like a mobile connection that has died without a word. */
     private static void dead(Path file) throws Exception {
         List<byte[]> units = StartCodes.split(Files.readAllBytes(file));
@@ -1285,6 +1624,8 @@ final class Checks {
     private static final class Taker implements AutoCloseable {
         final ServerSocket server = new ServerSocket(0);
         final List<Integer> pictures = Collections.synchronizedList(new ArrayList<>());
+        /** The sound blocks, as hex. */
+        final List<String> sounds = Collections.synchronizedList(new ArrayList<>());
         final List<String> said = Collections.synchronizedList(new ArrayList<>());
         volatile boolean deaf;
 
@@ -1325,6 +1666,8 @@ final class Checks {
                     chunk = java.nio.ByteBuffer.wrap(body).getInt();
                 } else if (head[6] == 9 && body[1] == 1) {
                     pictures.add((head[0] & 255) << 16 | (head[1] & 255) << 8 | head[2] & 255);
+                } else if (head[6] == 8 && body[1] == 1) {
+                    sounds.add(java.util.HexFormat.of().formatHex(body, 2, body.length));
                 } else if (head[6] == 20) {
                     said.add(new String(body, java.nio.charset.StandardCharsets.ISO_8859_1));
                     if (said.get(said.size() - 1).contains("deleteStream")) {
@@ -1489,22 +1832,33 @@ final class Checks {
     }
 
     private static void play(Socket socket, byte[][] sets, List<byte[]> pictures, Lost lost) throws Exception {
+        play(socket, sets, pictures, lost, false);
+    }
+
+    /** With `sound`, also an AAC track of one channel, a block of "abcd" beside each picture. */
+    private static void play(Socket socket, byte[][] sets, List<byte[]> pictures, Lost lost, boolean sound) throws Exception {
         BufferedReader in = new BufferedReader(new InputStreamReader(socket.getInputStream()));
         OutputStream out = socket.getOutputStream();
         String sdp = "v=0\r\nm=video 0 RTP/AVP 96\r\na=rtpmap:96 H265/90000\r\na=fmtp:96 sprop-vps=" + b64(sets[0]) + "; sprop-sps="
-                + b64(sets[1]) + "; sprop-pps=" + b64(sets[2]) + "\r\na=control:track1\r\n";
-        for (int step = 0; step < 3; step++) {
+                + b64(sets[1]) + "; sprop-pps=" + b64(sets[2]) + "\r\na=control:track1\r\n"
+                + (sound ? "m=audio 0 RTP/AVP 97\r\na=rtpmap:97 MPEG4-GENERIC/16000/1\r\na=fmtp:97 config=1408\r\na=control:track2\r\n" : "");
+        for (int step = 0; step < (sound ? 4 : 3); step++) {
             String cseq = "";
             for (String line = in.readLine(); !line.isEmpty(); line = in.readLine()) {
                 cseq = line.startsWith("CSeq") ? line : cseq;
             }
             String more = step == 0 ? "Content-Length: " + sdp.length() + "\r\n\r\n" + sdp
-                    : "Session: 1\r\nTransport: RTP/AVP/TCP;interleaved=0-1\r\n\r\n";
+                    : "Session: 1\r\nTransport: RTP/AVP/TCP;interleaved=" + (sound && step == 2 ? "2-3" : "0-1") + "\r\n\r\n";
             out.write(("RTSP/1.0 200 OK\r\n" + cseq + "\r\n" + more).getBytes());
         }
         int seq = 0;
         for (int i = 0; i < pictures.size(); i++) {
             byte[] unit = pictures.get(i);
+            if (sound) {
+                int time = i * 800;
+                out.write(new byte[] {'$', 2, 0, 20, (byte) 0x80, (byte) 0xe1, (byte) (i >> 8), (byte) i, (byte) (time >> 24),
+                        (byte) (time >> 16), (byte) (time >> 8), (byte) time, 0, 0, 0, 8, 0, 16, 0, 4 << 3, 'a', 'b', 'c', 'd'});
+            }
             if (type(unit, true) >= 16) {
                 ByteArrayOutputStream joined = new ByteArrayOutputStream();
                 joined.write(new byte[] {48 << 1, 1});
@@ -1538,6 +1892,50 @@ final class Checks {
         while (in.read() >= 0) {
             // Wait until the reader has everything and closes.
         }
+    }
+
+    /** "Stream without sound": silence goes out, never the camera's sound, also after the camera was lost. */
+    private static void withoutSound(Path file) throws Exception {
+        check(Relay.silence(new byte[] {0x14, 0x08}).length == 6 && Relay.silence(new byte[] {0x11, (byte) 0x90}).length == 9
+                && Relay.silence(new byte[] {0x2b, (byte) 0x92}) == null && Relay.silence(null) == null, "silence for one or two channels");
+        byte[][] sets = new byte[3][];
+        List<byte[]> pictures = new ArrayList<>();
+        for (byte[] unit : StartCodes.split(Files.readAllBytes(file))) {
+            int type = type(unit, true);
+            if (type >= 32 && type <= 34) {
+                sets[type - 32] = unit;
+            } else if (type < 32) {
+                pictures.add(unit);
+            }
+        }
+        String quiet = java.util.HexFormat.of().formatHex(Relay.silence(new byte[] {0x14, 0x08}));
+        // The cut-out, as far as a computer can: pictures go through as they are.
+        Relay.StageMaker same = (headers, out) -> new Relay.VideoStage() {
+            @Override
+            public void accept(Frame frame) {
+                out.setup(headers.sps, headers.pps);
+                out.video(frame);
+            }
+
+            @Override
+            public void close() {}
+        };
+        for (boolean silent : new boolean[] {true, false}) {
+            Relay.silent = silent;
+            try (ServerSocket camera = new ServerSocket(0); Taker taker = new Taker()) {
+                // Each connection plays once; the camera is lost and found again during the wait.
+                accept(camera, new ArrayList<>(), socket -> play(socket, sets, pictures, (picture, first) -> false, true));
+                Relay relay = new Relay("rtsp://127.0.0.1:" + camera.getLocalPort() + "/x", taker.url(), null, same, Route.ANY,
+                        Route.ANY);
+                relay.start();
+                until(() -> taker.sounds.size() >= 5, 5_000);
+                relay.stop();
+                List<String> got = new ArrayList<>(taker.sounds);
+                check(got.size() >= 5 && got.stream().allMatch((silent ? quiet : "61626364")::equals),
+                        silent ? "only silence goes out: " + got : "the camera's sound goes out: " + got);
+            }
+        }
+        Relay.silent = false;
     }
 
     private static void packet(OutputStream out, int seq, int picture, boolean last, byte[] body) throws Exception {

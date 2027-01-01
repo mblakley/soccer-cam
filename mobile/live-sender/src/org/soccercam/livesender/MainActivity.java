@@ -22,6 +22,7 @@ import android.widget.ScrollView;
 import android.widget.SeekBar;
 import android.widget.Switch;
 import android.widget.TextView;
+import java.io.IOException;
 
 /**
  * The main screen, in two shapes: before the game a card for each thing to set up and "Go live" at the bottom; while a stream
@@ -41,6 +42,8 @@ public final class MainActivity extends Activity {
     /** Whether the stream goes over mobile data while the camera is on the Wi-Fi. */
     private boolean split = true;
     private Switch follow;
+    /** "Stream without sound": by itself, not in a card, so that it is found before going live and during a stream. */
+    private Switch mute;
     private Switch straight;
     private SeekBar tilt;
     private Button show;
@@ -49,6 +52,18 @@ public final class MainActivity extends Activity {
     static boolean overLock;
     /** Never saved: typed once each time the app runs. */
     private static String cameraPassword = "";
+    /** The name, address and password that the camera last took, and those it last refused. Only in memory. */
+    private static String takenLogin = "";
+    private static String refusedLogin = "";
+    /** What is being tried on the camera now, or null, and what was last tried without being asked to. */
+    private String checking;
+    private String tried = "";
+    /** The person is choosing another camera than the one in hand. */
+    private boolean switching;
+    private Button switchCamera;
+    private Button keepCamera;
+    private LinearLayout passwordPart;
+    private LinearLayout typingPart;
     /** For this long the marks of the field are taken to be of the same game: later the camera stands somewhere else. */
     private static final long FIELD_KEPT_MS = 12 * 60 * 60 * 1000L;
     private FieldView field;
@@ -77,7 +92,6 @@ public final class MainActivity extends Activity {
     private TextView resultName;
     private Card cameraCard;
     private Card internetCard;
-    private Card youtubeCard;
     private Card pictureCard;
     private Card toolsCard;
     private Card moreCard;
@@ -99,11 +113,38 @@ public final class MainActivity extends Activity {
     private LinearLayout locked;
     private TextView lockedStatus;
     private FindCamera finder;
+    /** Shown only while signed in to Team Tech Tools. */
+    private TextView poweredBy;
+    private TttPanel ttt;
+    /** The pasted stream key and watch link, out of the way while a Team Tech Tools stream is in hand. */
+    private LinearLayout pasted;
     /** The address and user name, closed until asked for. */
     private LinearLayout typing;
     private Button typingButton;
     /** While a found camera's address is put in the field, so that it does not count as typed. */
     private boolean filling;
+    /** The part above the cards: sign in, the game, the watch link's buttons. */
+    private LinearLayout top;
+    private Button useKey;
+    private LinearLayout settings;
+    private Button settingsButton;
+    private Button signOutTtt;
+    private Button signOutGoogle;
+    private Button dropKey;
+    private TextView keyHead;
+    private LinearLayout footer;
+    private boolean inSettings;
+    private boolean resumed;
+    /** Whether the camera answers, asked every few seconds while the setup is on the screen. */
+    private String probed = "";
+    private long probedAt;
+    private boolean probing;
+    private int misses;
+    /** The person tapped to try the camera again: the button says that it is looking. */
+    private boolean looking;
+    /** A password could not be tried: once the camera answers it is tried again. */
+    private boolean unanswered;
+    private static final long PROBE_MS = 5_000;
     /** The failed job whose card has been opened already. */
     private Job told;
 
@@ -117,18 +158,22 @@ public final class MainActivity extends Activity {
         look = new Look(this);
         setup = page();
         live = page();
+        settings = page();
         setUp();
         liveScreen();
         LinearLayout both = look.column();
         both.addView(setup);
         both.addView(live);
+        both.addView(settings);
         live.setVisibility(View.GONE);
+        settings.setVisibility(View.GONE);
         scroll = new ScrollView(this);
         scroll.addView(both);
 
         LinearLayout middle = look.column();
         middle.addView(scroll, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1));
-        middle.addView(foot());
+        footer = foot();
+        middle.addView(footer);
         FrameLayout layers = new FrameLayout(this);
         layers.addView(middle);
         layers.addView(lockScreen(), new FrameLayout.LayoutParams(
@@ -137,18 +182,17 @@ public final class MainActivity extends Activity {
         LinearLayout screen = look.column();
         screen.addView(sign());
         title = look.title(getString(R.string.title));
-        title.addView(themeButton());
+        settingsButton = look.button(getString(R.string.settings), Look.Kind.PLAIN, v -> showSettings(!inSettings));
+        settingsButton.setTextSize(15);
+        title.addView(settingsButton);
         screen.addView(title);
         screen.addView(layers, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1));
         setContentView(screen);
         // On the whole screen, so that the sign stays clear of the status bar.
         Look.clearOfBars(findViewById(android.R.id.content));
         arrange(false);
+        poweredBy = look.add(setup, poweredBy(), 8);
         restore();
-        Setup.Need need = missing();
-        if (need != null) {
-            cardFor(need).open(true);
-        }
         render();
         // A screen made anew, as after changing the look, must not start over what it was told when it opened.
         if (saved == null) {
@@ -166,12 +210,17 @@ public final class MainActivity extends Activity {
     private void setUp() {
         result = look.column();
         result.setPadding(look.dp(14), look.dp(12), look.dp(14), look.dp(12));
+        top = look.add(setup, look.column(), 0);
         resultName = look.add(result, look.head(getString(R.string.last_stream), 18, look.text), 0);
         status = look.text("", 15, look.text);
         status.setTextIsSelectable(true);
         look.add(setup, result, 0);
 
         cameraCard = card(R.string.card_camera);
+        keepCamera = look.add(cameraCard.body, look.button(getString(R.string.keep_camera), Look.Kind.PLAIN, v -> {
+            switching = false;
+            render();
+        }), 2);
         finder = new FindCamera(this, look, cameraCard.body, new FindCamera.Chosen() {
             @Override
             public void camera(String address, String typed) {
@@ -181,6 +230,7 @@ public final class MainActivity extends Activity {
                 if (typed != null) {
                     password.setText(typed);
                 }
+                switching = false;
                 keep();
             }
 
@@ -200,6 +250,34 @@ public final class MainActivity extends Activity {
             }
 
             @Override
+            public void accepted() {
+                takenLogin = loginNow();
+                refusedLogin = "";
+                finder.taken(true);
+                render();
+            }
+
+            @Override
+            public boolean taken() {
+                return loginNow().equals(takenLogin);
+            }
+
+            @Override
+            public void reveal() {
+                switching = true;
+                render();
+            }
+
+            @Override
+            public void showCamera() {
+                showSettings(false);
+                switching = true;
+                cameraCard.open(true);
+                render();
+                scroll.post(() -> scroll.smoothScrollTo(0, cameraCard.getTop()));
+            }
+
+            @Override
             public void offerTyping() {
                 openTyping(true);
             }
@@ -212,10 +290,23 @@ public final class MainActivity extends Activity {
                 render();
             }
         });
-        password = look.secretField(cameraCard.body, R.string.password, R.string.secret_camera);
-        typingButton = look.add(cameraCard.body,
+        passwordPart = look.add(cameraCard.body, look.column(), 0);
+        password = look.secretField(passwordPart, R.string.password, R.string.secret_camera);
+        password.setImeOptions(android.view.inputmethod.EditorInfo.IME_ACTION_DONE);
+        password.setOnEditorActionListener((view, action, event) -> {
+            // Done typing: it is tried at once.
+            view.clearFocus();
+            render();
+            return false;
+        });
+        switchCamera = look.add(cameraCard.body, look.button(getString(R.string.switch_camera), Look.Kind.PLAIN, v -> {
+            switching = true;
+            render();
+        }), 6);
+        typingPart = look.add(cameraCard.body, look.column(), 0);
+        typingButton = look.add(typingPart,
                 look.button("", Look.Kind.PLAIN, v -> openTyping(typing.getVisibility() != View.VISIBLE)), 10);
-        typing = look.add(cameraCard.body, look.column(), 0);
+        typing = look.add(typingPart, look.column(), 0);
         look.add(typing, finder.where, 6);
         openTyping(false);
         camera = look.field(typing, R.string.camera, InputType.TYPE_TEXT_VARIATION_URI);
@@ -231,6 +322,8 @@ public final class MainActivity extends Activity {
                 // Only a person's typing has the focus here: what the app fills in on opening does not.
                 if (!filling && camera.hasFocus()) {
                     finder.typed();
+                    // Still being typed: the card must not fold away under the person's hands.
+                    switching = true;
                 }
             }
         });
@@ -250,10 +343,29 @@ public final class MainActivity extends Activity {
         look.add(internetCard.body, look.button(getString(R.string.router), Look.Kind.PLAIN,
                 v -> startActivityForResult(new Intent(this, RouterActivity.class), 1)), 10);
 
-        youtubeCard = card(R.string.card_youtube);
-        destination = look.secretField(youtubeCard.body, R.string.destination, R.string.secret_stream);
-        look.add(youtubeCard.body, look.text(getString(R.string.key_hint), 14, look.quiet), 4);
-        watchPage = look.field(youtubeCard.body, R.string.watch_page, InputType.TYPE_TEXT_VARIATION_URI);
+        ttt = new TttPanel(this, look, top, new TttPanel.Screen() {
+            @Override
+            public void changed() {
+                render();
+            }
+
+            @Override
+            public boolean keyed() {
+                return MainActivity.this.keyed();
+            }
+        });
+        useKey = look.add(top, look.button(getString(R.string.use_key), Look.Kind.PLAIN, v -> showKey()), 2);
+
+        // Settings: what is set once and seldom looked at.
+        look.add(settings, look.button(getString(R.string.done), Look.Kind.OUTLINE, v -> showSettings(false)), 4);
+        signOutTtt = look.add(settings, look.button(getString(R.string.ttt_sign_out), Look.Kind.PLAIN, v -> ttt.askSignOut()), 8);
+        signOutGoogle = look.add(settings, look.button(getString(R.string.youtube_sign_out), Look.Kind.PLAIN,
+                v -> ttt.signOutGoogle()), 8);
+        keyHead = look.add(settings, look.head(getString(R.string.use_key), 18, look.text), 14);
+        pasted = look.add(settings, look.column(), 0);
+        destination = look.secretField(pasted, R.string.destination, R.string.secret_stream);
+        look.add(pasted, look.text(getString(R.string.key_hint), 14, look.quiet), 4);
+        watchPage = look.field(pasted, R.string.watch_page, InputType.TYPE_TEXT_VARIATION_URI);
         watchPage.addTextChangedListener(new android.text.TextWatcher() {
             @Override
             public void beforeTextChanged(CharSequence s, int start, int count, int after) {}
@@ -266,9 +378,28 @@ public final class MainActivity extends Activity {
                 render();
             }
         });
+        dropKey = look.add(settings, look.button(getString(R.string.drop_key), Look.Kind.PLAIN, v -> {
+            destination.setText("");
+            watchPage.setText("");
+            keep();
+            render();
+        }), 8);
+        // Made on the Camera card by `FindCamera`; it is shown here.
+        cameraCard.body.removeView(finder.mine);
+        look.add(settings, finder.mine, 12);
+        look.add(settings, themeButton(), 16);
         watching = watching();
 
         pictureCard = card(R.string.card_picture);
+        mute = toggle(R.string.mute);
+        mute.setChecked(getSharedPreferences("settings", MODE_PRIVATE).getBoolean("silent", false));
+        Relay.silent = mute.isChecked();
+        mute.setOnCheckedChangeListener((box, on) -> {
+            // Kept at once: it must hold whatever happens to the screen.
+            getSharedPreferences("settings", MODE_PRIVATE).edit().putBoolean("silent", on).apply();
+            Relay.silent = on;
+            render();
+        });
         cut = toggle(R.string.cut);
         cut.setChecked(true);
         cut.setOnCheckedChangeListener((box, on) -> render());
@@ -276,11 +407,14 @@ public final class MainActivity extends Activity {
         followRow = look.column();
         followRow.addView(follow);
         followRow.addView(look.text(getString(R.string.follow_how), 14, look.quiet));
-        show = look.button(getString(R.string.show_field), Look.Kind.OUTLINE, v -> withPassword(this::fetchField));
+        show = look.button(getString(R.string.show_field), Look.Kind.OUTLINE, v -> checkPassword(this::fetchField));
         hint = look.text("", 15, look.text);
         field = new FieldView(this, this::tellPoints);
         follow.setOnCheckedChangeListener((box, on) -> {
             SendService.VIEW.following(on);
+            if (!on) {
+                showLook();
+            }
             tellPoints();
             render();
         });
@@ -344,6 +478,20 @@ public final class MainActivity extends Activity {
         look.add(live, theme, 10);
     }
 
+    private TextView poweredBy() {
+        TextView line = look.text(getString(R.string.powered_by), 14, look.quiet);
+        line.setGravity(Gravity.CENTER);
+        line.setMinHeight(look.dp(48));
+        line.setOnClickListener(v -> {
+            try {
+                startActivity(new Intent(Intent.ACTION_VIEW, android.net.Uri.parse("https://www.teamtechtools.com")));
+            } catch (android.content.ActivityNotFoundException e) {
+                // No browser: there is nothing to open it with.
+            }
+        });
+        return line;
+    }
+
     private LinearLayout watching() {
         LinearLayout part = look.column();
         LinearLayout row = look.row();
@@ -357,9 +505,62 @@ public final class MainActivity extends Activity {
         return part;
     }
 
+    /** The watch page of the stream in hand, else the pasted one; null when there is none. */
+    private String watchLink() {
+        TttPhone.Chosen made = made();
+        return Setup.watchLink(made != null ? made.watchUrl : watchPage.getText().toString());
+    }
+
+    /** The Team Tech Tools stream in hand, once the service has made it. */
+    private TttPhone.Chosen made() {
+        TttPhone.Chosen chosen = TttPhone.chosen(this);
+        return chosen == null || chosen.id.isEmpty() ? null : chosen;
+    }
+
+    /** A pasted stream key or address is there. */
+    private boolean keyed() {
+        return !destination.getText().toString().trim().isEmpty();
+    }
+
+    private void showSettings(boolean open) {
+        if (inSettings == open) {
+            return;
+        }
+        inSettings = open;
+        if (!open) {
+            keep();
+            TttPhone.Chosen made = made();
+            // A key was put in: it takes the place of a stream that was made and never used.
+            if (keyed() && made != null && !made.wentLive && SendService.job == null) {
+                TttPhone.end(this);
+            }
+        }
+        settings.setVisibility(open ? View.VISIBLE : View.GONE);
+        setup.setVisibility(open || onAir ? View.GONE : View.VISIBLE);
+        footer.setVisibility(open ? View.GONE : View.VISIBLE);
+        settingsButton.setText(getString(open ? R.string.done : R.string.settings));
+        scroll.scrollTo(0, 0);
+        render();
+    }
+
+    private void showKey() {
+        showSettings(true);
+        scroll.post(() -> scroll.smoothScrollTo(0, keyHead.getTop()));
+    }
+
+    @Override
+    @SuppressWarnings("deprecation")
+    public void onBackPressed() {
+        if (inSettings) {
+            showSettings(false);
+            return;
+        }
+        super.onBackPressed();
+    }
+
     /** Opens the watch page in the YouTube app or the browser. The stream goes on: its service does not need this screen. */
     private void watch() {
-        String link = Setup.watchLink(watchPage.getText().toString());
+        String link = watchLink();
         if (link == null) {
             return;
         }
@@ -371,7 +572,7 @@ public final class MainActivity extends Activity {
     }
 
     private void share() {
-        String link = Setup.watchLink(watchPage.getText().toString());
+        String link = watchLink();
         if (link != null) {
             startActivity(Intent.createChooser(
                     new Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, link), null));
@@ -386,6 +587,10 @@ public final class MainActivity extends Activity {
             }
             // Right under the tiles and the note, above the view's controls.
             live.addView(watching, live.indexOfChild(viewCard), below(10));
+            if (mute.getParent() != null) {
+                ((ViewGroup) mute.getParent()).removeView(mute);
+            }
+            live.addView(mute, live.indexOfChild(viewCard), below(10));
             into(viewCard, followRow, panPart, zoomPart);
             into(moreCard.body, tunePart, seam, status);
         } else {
@@ -394,8 +599,12 @@ public final class MainActivity extends Activity {
             if (watching.getParent() != null) {
                 ((ViewGroup) watching.getParent()).removeView(watching);
             }
-            // On the YouTube card, under the watch link's field.
-            youtubeCard.body.addView(watching, below(8));
+            if (mute.getParent() != null) {
+                ((ViewGroup) mute.getParent()).removeView(mute);
+            }
+            setup.addView(mute, setup.indexOfChild(pictureCard) + 1, below(10));
+            // At the top, under the game or the stream in hand.
+            top.addView(watching, below(8));
             into(result, status);
         }
     }
@@ -477,7 +686,10 @@ public final class MainActivity extends Activity {
 
     @Override
     protected void onActivityResult(int request, int result, Intent data) {
-        if (result == RESULT_OK && data != null) {
+        if (request == GoogleAccess.PICK) {
+            GoogleAccess.answered(this, data);
+            render();
+        } else if (result == RESULT_OK && data != null) {
             split(data.getBooleanExtra(RouterActivity.SPLIT, true));
         }
     }
@@ -498,8 +710,9 @@ public final class MainActivity extends Activity {
         password.setText(cameraPassword);
         destination.setText(new Vault(this).get(Vault.STREAM));
         watchPage.setText(saved.getString("watch", ""));
-        // An earlier test build could sign in with Google. What it noted down about that is dropped.
-        deleteSharedPreferences("youtube");
+        // An earlier test build could sign in with Google. What it noted down is dropped, key by key: the file also holds
+        // what `GoogleAccess` keeps now.
+        getSharedPreferences("youtube", MODE_PRIVATE).edit().remove("account").remove("video").remove("for").apply();
         cut.setChecked(saved.getBoolean("cut", true));
         split(saved.getBoolean("split", true));
         if (FieldView.POINTS.isEmpty() && System.currentTimeMillis() - saved.getLong("marked", 0) < FIELD_KEPT_MS) {
@@ -514,9 +727,9 @@ public final class MainActivity extends Activity {
         } else {
             straight.setChecked(saved.getBoolean("straighten", straight.isChecked()));
             tilt.setProgress(saved.getInt("tilt", tilt.getProgress()));
-            pan.setProgress(saved.getInt("pan", pan.getProgress()));
-            zoom.setProgress(saved.getInt("zoom", zoom.getProgress()));
             follow.setChecked(saved.getBoolean("follow", false));
+            SendService.VIEW.lookAt(saved.getFloat("lookX", 0.5f), saved.getFloat("lookY", 0.5f), saved.getFloat("lookZoom", 0));
+            showLook();
         }
         tellPoints();
     }
@@ -530,8 +743,9 @@ public final class MainActivity extends Activity {
                 .putBoolean("cut", cut.isChecked())
                 .putBoolean("split", split)
                 .putBoolean("follow", follow.isChecked())
-                .putInt("pan", pan.getProgress())
-                .putInt("zoom", zoom.getProgress())
+                .putFloat("lookX", (float) SendService.VIEW.goal())
+                .putFloat("lookY", (float) SendService.VIEW.down())
+                .putFloat("lookZoom", (float) SendService.VIEW.zoom())
                 .putBoolean("straighten", straight.isChecked())
                 .putInt("tilt", tilt.getProgress());
         StringBuilder marks = new StringBuilder();
@@ -546,22 +760,87 @@ public final class MainActivity extends Activity {
         cameraPassword = password.getText().toString();
     }
 
-    /** Asks for the camera password when it hasn't been typed yet, then goes on. */
-    private void withPassword(Runnable then) {
-        if (password.length() > 0 || !Addresses.needsPassword(camera.getText().toString())) {
+    private String loginNow() {
+        return user.getText().toString().trim() + "\n" + camera.getText().toString().trim() + "\n" + password.getText().toString();
+    }
+
+    /** Whether the camera asks for a password and has not taken the one that is there. */
+    private boolean passwordDue() {
+        String address = camera.getText().toString().trim();
+        return !address.isEmpty() && Addresses.needsPassword(address) && !loginNow().equals(takenLogin);
+    }
+
+    /** Goes on once the camera has taken the password: asks for one when there is none to try, else tries it. */
+    private void checkPassword(Runnable then) {
+        if (!passwordDue()) {
             then.run();
             return;
         }
-        EditText typed = new EditText(this);
-        typed.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD);
-        new AlertDialog.Builder(this).setTitle(R.string.password).setView(look.hidden(typed, R.string.secret_camera)).setNegativeButton(R.string.seam_not_now, null)
+        if (password.length() > 0 && !loginNow().equals(refusedLogin)) {
+            tryPassword(then);
+            return;
+        }
+        EditText typed = look.input(InputType.TYPE_TEXT_VARIATION_PASSWORD);
+        look.askSecret(new AlertDialog.Builder(this).setTitle(R.string.password)
+                .setNegativeButton(R.string.seam_not_now, null)
                 .setPositiveButton(android.R.string.ok, (dialog, which) -> {
                     if (typed.length() > 0) {
                         password.setText(typed.getText());
                         cameraPassword = typed.getText().toString();
-                        then.run();
+                        tryPassword(then);
                     }
-                }).show();
+                }), typed, R.string.secret_camera);
+    }
+
+    /**
+     * Logs in to the camera's video with the password that is there. `then` runs when it is taken; it is null when nobody
+     * asked, and then nothing is said.
+     */
+    private void tryPassword(Runnable then) {
+        if (checking != null) {
+            return;
+        }
+        String login = loginNow();
+        String full = Addresses.camera(camera.getText().toString().trim(), true);
+        String from = Addresses.small(full) != null ? Addresses.small(full) : full;
+        RtspSource.Login with = login();
+        boolean overWifi = split;
+        checking = login;
+        render();
+        new Thread(() -> {
+            Route route = SendService.toCamera(this, overWifi);
+            String wrong = null;
+            try (RtspSource video = new RtspSource(from, with, route)) {
+                video.open();
+            } catch (IOException | RuntimeException e) {
+                wrong = String.valueOf(e.getMessage());
+            }
+            route.close();
+            String failed = wrong;
+            runOnUiThread(() -> {
+                checking = null;
+                if (isDestroyed() || !login.equals(loginNow())) {
+                    return;
+                }
+                if (failed == null) {
+                    takenLogin = login;
+                    refusedLogin = "";
+                    finder.taken(true);
+                } else if (failed.equals(RtspSource.REFUSED)) {
+                    refusedLogin = login;
+                    finder.refused();
+                } else {
+                    unanswered = true;
+                }
+                render();
+                if (failed == null && then != null) {
+                    then.run();
+                } else if (failed != null && then != null) {
+                    new AlertDialog.Builder(this).setMessage(getString(R.string.password_unchecked, Setup.plain(failed)))
+                            .setPositiveButton(android.R.string.ok, null).show();
+                }
+            });
+        }, "camera password").start();
     }
 
     /**
@@ -587,6 +866,18 @@ public final class MainActivity extends Activity {
         if (intent.hasExtra("lookX")) {
             SendService.VIEW.lookAt(intent.getFloatExtra("lookX", 0.5f), intent.getFloatExtra("lookY", 0.5f),
                     intent.getFloatExtra("zoom", 0));
+        }
+        if (intent.hasExtra("ttt")) {
+            // Such as a test site; empty for the usual one.
+            TttPhone.setBase(this, String.valueOf(intent.getStringExtra("ttt")));
+            ttt.refresh();
+        }
+        if (intent.getBooleanExtra("google", false)) {
+            // Google's permission sheet by itself, to try it without a Team Tech Tools account.
+            GoogleAccess.ask(this, () -> {
+                android.util.Log.i("SoccerCamLive", "Google: allowed=" + GoogleAccess.allowed(this) + " " + GoogleAccess.failed());
+                render();
+            });
         }
         webPort = intent.getIntExtra("webPort", webPort);
         String from = intent.getStringExtra("camera");
@@ -656,8 +947,12 @@ public final class MainActivity extends Activity {
             @Override
             public void onProgressChanged(SeekBar b, int now, boolean byHand) {
                 if (byHand) {
+                    // First the view is taken over as it is; then only what this slider is for changes.
                     follow.setChecked(false);
-                    byHand();
+                    b.setProgress(now);
+                    Relay.CutSettings view = SendService.VIEW;
+                    view.following(false);
+                    view.lookAt(b == pan ? now / 100.0 : view.goal(), view.down(), b == zoom ? now / 100.0 : view.zoom());
                 }
             }
 
@@ -699,10 +994,13 @@ public final class MainActivity extends Activity {
         return part;
     }
 
-    /** The view goes where the two sliders say. */
-    private void byHand() {
-        SendService.VIEW.following(false);
-        SendService.VIEW.lookAt(pan.getProgress() / 100.0, 0.5, zoom.getProgress() / 100.0);
+    /** Sets the two sliders to where the view is. */
+    private void showLook() {
+        // Null while the screen is still being built.
+        if (zoom != null) {
+            pan.setProgress((int) Math.round(SendService.VIEW.goal() * 100));
+            zoom.setProgress((int) Math.round(SendService.VIEW.zoom() * 100));
+        }
     }
 
     private void askForNotifications() {
@@ -718,12 +1016,11 @@ public final class MainActivity extends Activity {
             return;
         }
         String from = Addresses.camera(camera.getText().toString().trim(), cut.isChecked());
-        String to = Addresses.destination(destination.getText().toString().trim());
-        if (from.isEmpty() || to.isEmpty()) {
+        boolean following = follow.isChecked() && cut.isChecked();
+        if (from.isEmpty()) {
             say(R.string.missing);
             return;
         }
-        boolean following = follow.isChecked() && cut.isChecked();
         if (following && Addresses.small(from) == null) {
             say(R.string.no_small);
             return;
@@ -732,13 +1029,33 @@ public final class MainActivity extends Activity {
             say(R.string.points_first);
             return;
         }
+        TttPhone.expire(this);
+        String to = Addresses.destination(destination.getText().toString().trim());
+        TttPhone.Chosen made = made();
+        // Back from the network: only a screen that is in front may start the stream.
+        Runnable goOn = () -> {
+            if (resumed && SendService.job == null && missing() == null) {
+                startOrStop();
+            }
+        };
+        if (made != null) {
+            to = TttPhone.ingest(made);
+            if (to == null) {
+                ttt.fetchAddress(goOn);
+                return;
+            }
+        } else if (to.isEmpty()) {
+            ttt.create(goOn);
+            return;
+        }
         askForNotifications();
         if (!following) {
-            byHand();
+            // The view stays as the person left it.
+            SendService.VIEW.following(false);
         }
         Relay relay = SendService.relay(this, from, to, login(), cut.isChecked(), split);
         SendService.start(this, following ? SendService.following(this, relay, Addresses.small(from), login(), split,
-                Outline.field(FieldView.points())) : relay);
+                Outline.field(FieldView.points())) : relay, made == null ? null : made.id);
         render();
     }
 
@@ -753,12 +1070,10 @@ public final class MainActivity extends Activity {
         if (job == null) {
             Setup.Need need = missing();
             if (need == null) {
-                withPassword(this::startOrStop);
-                return;
+                goLive();
+            } else {
+                take(need);
             }
-            Card card = cardFor(need);
-            card.open(true);
-            scroll.post(() -> scroll.smoothScrollTo(0, card.getTop()));
             return;
         }
         // With viewers watching, one stray tap must not end it. A second tap while finishing ends at once, as before.
@@ -776,28 +1091,179 @@ public final class MainActivity extends Activity {
                 }).show();
     }
 
-    private Setup.Need missing() {
-        return Setup.missing(camera.getText().toString(), destination.getText().toString(), follow.isChecked() && cut.isChecked(),
-                Outline.possible(FieldView.points()));
+    /** Starts the stream; a new one for a game that was already streamed only when the person says so. */
+    private void goLive() {
+        Ttt.Game game = made() == null && !keyed() ? TttPanel.shownGame() : null;
+        if (game == null || !TttPhone.streamed(this, game.gameId)) {
+            startOrStop();
+            return;
+        }
+        new AlertDialog.Builder(this).setMessage(R.string.again_ask)
+                .setNegativeButton(R.string.again_other, (dialog, which) -> ttt.pickGame())
+                .setPositiveButton(R.string.again_yes, (dialog, which) -> {
+                    if (SendService.job == null && missing() == null) {
+                        startOrStop();
+                    }
+                }).show();
     }
 
-    private Card cardFor(Setup.Need need) {
-        return need == Setup.Need.CAMERA ? cameraCard : need == Setup.Need.STREAM ? youtubeCard : pictureCard;
+    /** Does what the bottom button says. */
+    private void take(Setup.Need need) {
+        switch (need) {
+            case SIGN_IN:
+                ttt.signIn();
+                break;
+            case CAMERA:
+                showCard(cameraCard);
+                finder.find();
+                break;
+            case SILENT:
+                showCard(cameraCard);
+                looking = true;
+                probedAt = 0;
+                tried = "";
+                finder.check();
+                render();
+                break;
+            case PASSWORD:
+                showCard(cameraCard);
+                checkPassword(this::render);
+                break;
+            case STREAM:
+                showKey();
+                break;
+            case AGAIN:
+                ttt.again();
+                break;
+            case SET_UP:
+                ttt.openSetUp();
+                break;
+            case GOOGLE:
+                ttt.allowGoogle();
+                break;
+            case FIELD:
+                showCard(pictureCard);
+                // Marks that can't be a field are started over, on a new picture.
+                if (FieldView.picture == null || FieldView.POINTS.size() >= Outline.POINTS) {
+                    checkPassword(this::fetchField);
+                }
+                break;
+            default:
+                break;
+        }
+    }
+
+    private void showCard(Card card) {
+        card.open(true);
+        scroll.post(() -> scroll.smoothScrollTo(0, card.getTop()));
+    }
+
+    /** Nobody is signed in and there is no stream key: that comes before everything. */
+    private boolean signInDue() {
+        return !TttPhone.signedIn(this) && !keyed() && made() == null;
+    }
+
+    /** What the YouTube side still asks for. A pasted key asks for nothing. */
+    private Setup.Need streamDue() {
+        if (keyed() && made() == null) {
+            return null;
+        }
+        return TttPhone.signedIn(this) ? ttt.need() : null;
+    }
+
+    private boolean silent() {
+        return misses >= 2 && probed.equals(camera.getText().toString().trim());
+    }
+
+    private Setup.Need missing() {
+        return Setup.missing(signInDue(), camera.getText().toString(), silent(), passwordDue(), streamDue(),
+                follow.isChecked() && cut.isChecked(), Outline.possible(FieldView.points()));
+    }
+
+    /** Opens a connection to the camera's video, only to see whether it answers. */
+    private void probe(String address) {
+        if (!address.equals(probed)) {
+            probed = address;
+            misses = 0;
+            probedAt = 0;
+        }
+        if (address.isEmpty() || probing || fetching || checking != null
+                || android.os.SystemClock.elapsedRealtime() - probedAt < PROBE_MS) {
+            return;
+        }
+        java.net.URI at;
+        try {
+            at = java.net.URI.create(Addresses.camera(address, true));
+        } catch (IllegalArgumentException e) {
+            return;
+        }
+        String host = at.getHost();
+        int port = at.getPort() < 0 ? 554 : at.getPort();
+        if (host == null) {
+            return;
+        }
+        probing = true;
+        boolean overWifi = split;
+        new Thread(() -> {
+            boolean there = false;
+            Route route = null;
+            try {
+                route = SendService.toCamera(this, overWifi);
+                route.connect(host, port, 3_000).close();
+                there = true;
+            } catch (IOException | RuntimeException e) {
+                // Counted below.
+            }
+            if (route != null) {
+                route.close();
+            }
+            boolean answered = there;
+            runOnUiThread(() -> {
+                probing = false;
+                probedAt = android.os.SystemClock.elapsedRealtime();
+                looking = false;
+                if (isDestroyed() || !address.equals(probed)) {
+                    return;
+                }
+                if (answered && (misses >= 2 || unanswered)) {
+                    tried = "";
+                    unanswered = false;
+                }
+                misses = answered ? 0 : misses + 1;
+                render();
+            });
+        }, "camera answers").start();
+    }
+
+    /** Whether the phone has a way to the internet, over any of its networks. */
+    @SuppressWarnings("deprecation")
+    private boolean online() {
+        android.net.ConnectivityManager networks = getSystemService(android.net.ConnectivityManager.class);
+        for (android.net.Network one : networks.getAllNetworks()) {
+            android.net.NetworkCapabilities can = networks.getNetworkCapabilities(one);
+            if (can != null && can.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_INTERNET)
+                    && can.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_VALIDATED)) {
+                return true;
+            }
+        }
+        return false;
     }
 
     private void lineUp() {
         String host = Addresses.host(camera.getText().toString().trim());
-        if (!host.isEmpty() && password.length() == 0) {
-            withPassword(this::lineUp);
-            return;
-        }
-        if (host.isEmpty() || password.length() == 0) {
+        if (host.isEmpty()) {
             say(R.string.seam_missing);
             return;
         }
-        SeamActivity.target = new SeamActivity.Target(host, webPort, user.getText().toString().trim(), password.getText().toString(),
-                split);
-        startActivity(new Intent(this, SeamActivity.class));
+        checkPassword(() -> {
+            if (password.length() == 0) {
+                say(R.string.seam_missing);
+                return;
+            }
+            SeamActivity.target = new SeamActivity.Target(host, webPort, user.getText().toString().trim(),
+                    password.getText().toString(), split);
+            startActivity(new Intent(this, SeamActivity.class));
+        });
     }
 
     private RtspSource.Login login() {
@@ -847,7 +1313,10 @@ public final class MainActivity extends Activity {
             route.close();
             fetching = false;
             runOnUiThread(() -> {
-                FieldView.POINTS.clear();
+                // Only a new picture makes the old marks wrong.
+                if (wrong[0] == null) {
+                    FieldView.POINTS.clear();
+                }
                 field.requestLayout();
                 field.invalidate();
                 tellPoints();
@@ -874,23 +1343,33 @@ public final class MainActivity extends Activity {
     @Override
     protected void onResume() {
         super.onResume();
-        handler.post(this::tick);
+        handler.post(ticker);
+        // The camera may have been switched on meanwhile.
+        tried = "";
+        probedAt = 0;
+        resumed = true;
         if (SendService.job == null) {
+            TttPhone.expire(this);
             finder.check();
+            ttt.refresh();
         }
     }
 
     @Override
     protected void onPause() {
         super.onPause();
+        resumed = false;
         handler.removeCallbacksAndMessages(null);
         keep();
     }
 
+    private final Runnable ticker = this::tick;
+
     private void tick() {
+        // Only the tick itself: what `render` posts, such as a password check, must still run.
+        handler.removeCallbacks(ticker);
         render();
-        handler.removeCallbacksAndMessages(null);
-        handler.postDelayed(this::tick, 1_000);
+        handler.postDelayed(ticker, 1_000);
     }
 
     /** Everything on the screen that follows from what is typed and from what the running job says. */
@@ -922,7 +1401,9 @@ public final class MainActivity extends Activity {
         if (streaming != onAir) {
             onAir = streaming;
             arrange(streaming);
+            showSettings(false);
             setup.setVisibility(streaming ? View.GONE : View.VISIBLE);
+            footer.setVisibility(View.VISIBLE);
             live.setVisibility(streaming ? View.VISIBLE : View.GONE);
             title.setVisibility(streaming ? View.GONE : View.VISIBLE);
             locked.setVisibility(View.GONE);
@@ -949,8 +1430,9 @@ public final class MainActivity extends Activity {
                 : getString(now == Job.Air.STARTING ? R.string.head_starting
                         : failed ? R.string.head_failed : R.string.head_reconnecting));
         air.setTextSize(on ? 44 : 32);
-        under.setText(job.finishing() ? R.string.under_finishing : on ? R.string.under_live
-                : now == Job.Air.STARTING ? R.string.under_starting : failed ? R.string.under_failed : R.string.under_reconnecting);
+        int says = job.finishing() ? R.string.under_finishing : on ? R.string.under_live
+                : now == Job.Air.STARTING ? R.string.under_starting : failed ? R.string.under_failed : R.string.under_reconnecting;
+        under.setText(Relay.silent && !failed ? getString(R.string.and_mute, getString(says)) : getString(says));
         int ink = on || failed ? 0xffffffff : 0xff000000;
         air.setTextColor(ink);
         under.setTextColor(ink);
@@ -1002,7 +1484,25 @@ public final class MainActivity extends Activity {
 
     private void showSetup() {
         String from = camera.getText().toString().trim();
-        String to = destination.getText().toString().trim();
+        TttPhone.Chosen made = made();
+        SharedPreferences settled = getSharedPreferences("settings", MODE_PRIVATE);
+        if (SendService.job == null && settled.getBoolean("watchDone", false)) {
+            settled.edit().remove("watchDone").remove("watch").apply();
+            watchPage.setText("");
+        }
+        ttt.render();
+        boolean signedIn = TttPhone.signedIn(this);
+        poweredBy.setVisibility(signedIn ? View.VISIBLE : View.GONE);
+        useKey.setVisibility(!signedIn && !keyed() && made == null ? View.VISIBLE : View.GONE);
+        signOutTtt.setVisibility(signedIn ? View.VISIBLE : View.GONE);
+        signOutGoogle.setVisibility(GoogleAccess.allowed(this) ? View.VISIBLE : View.GONE);
+        dropKey.setVisibility(keyed() ? View.VISIBLE : View.GONE);
+        if (SendService.job == null) {
+            probe(from);
+        }
+        // The Internet card is on the setup only when there is something to do about it; else it is in Settings.
+        boolean noInternet = !online();
+        finder.saved(ttt.options() == null ? java.util.Collections.emptyList() : ttt.options().cameras);
         Job.Reading failed = shown != null && shown.air() == Job.Air.FAILED ? shown.reading() : null;
         boolean badCamera = failed != null && Setup.link(failed.camera) == Setup.Link.LOST;
         boolean badInternet = failed != null && Setup.link(failed.internet) == Setup.Link.LOST;
@@ -1010,6 +1510,7 @@ public final class MainActivity extends Activity {
             told = shown;
             cameraCard.open(badCamera);
             internetCard.open(badInternet);
+            probedAt = 0;
             if (badCamera) {
                 finder.check();
             }
@@ -1017,17 +1518,49 @@ public final class MainActivity extends Activity {
 
         // By name, never by address.
         String name = finder.name(from).isEmpty() ? getString(R.string.camera_typed) : finder.name(from);
-        cameraCard.show(badCamera ? Card.Mark.WRONG : from.isEmpty() ? Card.Mark.TO_DO : Card.Mark.DONE,
-                from.isEmpty() ? getString(R.string.camera_none)
-                        : password.length() == 0 && Addresses.needsPassword(from) ? getString(R.string.camera_asks, name) : name);
-        internetCard.show(badInternet ? Card.Mark.WRONG : Card.Mark.DONE,
-                getString(split ? R.string.internet_mobile : R.string.internet_wifi));
-        youtubeCard.show(to.isEmpty() ? Card.Mark.TO_DO : Card.Mark.DONE, getString(to.isEmpty() ? R.string.youtube_none
-                : to.contains("://") ? R.string.youtube_address : R.string.youtube_key));
+        boolean due = passwordDue();
+        // A password that was filled in, or typed and left, is tried without a tap; each one once.
+        if (due && password.length() > 0 && SendService.job == null && checking == null && !password.hasFocus()
+                && !camera.hasFocus() && !loginNow().equals(tried)) {
+            tried = loginNow();
+            // Not from in here: it redraws the screen itself.
+            handler.post(() -> {
+                if (passwordDue()) {
+                    tryPassword(null);
+                }
+            });
+        }
+        boolean no = due && loginNow().equals(refusedLogin);
+        boolean silent = silent();
+        cameraCard.show(badCamera || no ? Card.Mark.WRONG : from.isEmpty() || due || silent ? Card.Mark.TO_DO : Card.Mark.DONE,
+                from.isEmpty() ? getString(R.string.camera_none) : silent ? getString(R.string.camera_silent, name) : !due ? name
+                        : getString(loginNow().equals(checking) ? R.string.camera_checking : no ? R.string.camera_refused
+                                : password.length() == 0 ? R.string.camera_asks : R.string.camera_unchecked, name));
+        // With a camera in hand the card is about that one; the ways to another are behind "Switch camera".
+        boolean others = from.isEmpty() || switching;
+        finder.offer(others, from.isEmpty());
+        typingPart.setVisibility(others ? View.VISIBLE : View.GONE);
+        switchCamera.setVisibility(others ? View.GONE : View.VISIBLE);
+        keepCamera.setVisibility(others && !from.isEmpty() ? View.VISIBLE : View.GONE);
+        passwordPart.setVisibility(others || due ? View.VISIBLE : View.GONE);
+        cameraCard.need(from.isEmpty() || due || silent || badCamera, !switching);
+        LinearLayout place = noInternet || badInternet ? setup : settings;
+        if (internetCard.getParent() != place) {
+            ((ViewGroup) internetCard.getParent()).removeView(internetCard);
+            if (place == setup) {
+                setup.addView(internetCard, setup.indexOfChild(cameraCard) + 1, below(10));
+            } else {
+                look.add(settings, internetCard, 14);
+            }
+        }
+        internetCard.need(noInternet, false);
+        internetCard.show(badInternet || noInternet ? Card.Mark.WRONG : Card.Mark.DONE,
+                getString(noInternet ? R.string.internet_none : split ? R.string.internet_mobile : R.string.internet_wifi));
         boolean marked = Outline.possible(FieldView.points());
         boolean following = follow.isChecked() && cut.isChecked();
         pictureCard.show(following && !marked ? Card.Mark.TO_DO : Card.Mark.DONE, getString(!cut.isChecked() ? R.string.picture_full
                 : !follow.isChecked() ? R.string.picture_hand : marked ? R.string.picture_follow : R.string.picture_mark));
+        pictureCard.need(following && !marked, false);
         String verdict = Setup.verdict(testResult.getText().toString());
         toolsCard.show(Card.Mark.NONE, verdict.isEmpty() ? getString(R.string.tools_what) : getString(R.string.tools_tested, verdict));
         testResult.setVisibility(testResult.length() == 0 ? View.GONE : View.VISIBLE);
@@ -1042,7 +1575,7 @@ public final class MainActivity extends Activity {
     }
 
     private void showButton(Job job) {
-        watching.setVisibility(Setup.watchLink(watchPage.getText().toString()) == null ? View.GONE : View.VISIBLE);
+        watching.setVisibility(watchLink() == null ? View.GONE : View.VISIBLE);
         test.setEnabled(job == null);
         lock.setVisibility(onAir ? View.VISIBLE : View.GONE);
         still.setVisibility(job == null ? View.VISIBLE : View.GONE);
@@ -1056,21 +1589,36 @@ public final class MainActivity extends Activity {
             label = job.finishing() ? R.string.finishing : R.string.stop;
             kind = Look.Kind.STOP;
         } else if (need != null) {
-            label = need == Setup.Need.CAMERA ? R.string.go_camera : need == Setup.Need.STREAM ? R.string.go_stream : R.string.go_field;
+            label = need == Setup.Need.SIGN_IN ? R.string.ttt_sign_in
+                    : need == Setup.Need.CAMERA ? R.string.go_camera
+                    : need == Setup.Need.SILENT ? looking ? R.string.go_looking : R.string.go_silent
+                    : need == Setup.Need.PASSWORD ? checking != null ? R.string.go_checking : R.string.go_password
+                    : need == Setup.Need.STREAM ? R.string.go_stream
+                    : need == Setup.Need.ASKING ? R.string.ttt_asking
+                    : need == Setup.Need.AGAIN ? R.string.go_ask_again
+                    : need == Setup.Need.SET_UP ? R.string.ttt_set_up
+                    : need == Setup.Need.GOOGLE ? R.string.youtube_sign_in : R.string.go_field;
+            kind = Look.Kind.OUTLINE;
+        } else if (ttt.making()) {
+            label = R.string.go_making;
             kind = Look.Kind.OUTLINE;
         } else {
             label = shown != null && shown.air() == Job.Air.FAILED ? R.string.go_again : R.string.start;
             kind = Look.Kind.MAIN;
         }
+        // Only while there is nothing a tap could do, and the words say what is going on.
+        button.setEnabled(job != null || need != Setup.Need.ASKING && !ttt.making());
         if (job == null) {
-            int count = Setup.missingCount(camera.getText().toString(), destination.getText().toString(),
+            int count = Setup.missingCount(signInDue(), camera.getText().toString(), silent(), passwordDue(), streamDue(),
                     follow.isChecked() && cut.isChecked(), Outline.possible(FieldView.points()));
-            still.setText(count == 0 ? getString(R.string.ready) : getString(R.string.still, count));
+            String left = count > 0 ? getString(R.string.still, count) : need == null ? getString(R.string.ready) : "";
+            still.setText(!Relay.silent ? left : left.isEmpty() ? getString(R.string.sound_off) : getString(R.string.and_mute, left));
+            still.setTextColor(Relay.silent ? look.warn : look.quiet);
         }
         // Only when it changes, so that a press is not lost to the once-a-second redraw.
         if (!getString(label).contentEquals(button.getText())) {
             button.setText(label);
-            button.setTextSize(job != null && job.finishing() ? 17 : 21);
+            button.setTextSize(job != null && job.finishing() || getString(label).length() > 24 ? 17 : 21);
             look.kind(button, kind);
         }
     }

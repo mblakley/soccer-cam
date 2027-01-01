@@ -122,6 +122,8 @@ final class CutOut implements Relay.VideoStage {
         pictureAngles[1] = (float) (Math.PI * size.height / size.width);
         settings.path = path;
         settings.apply();
+        // After the camera was lost, or for a new stream: viewers see the view as it was, not one that travels there.
+        path.jump();
         thread.start();
         handler = new Handler(thread.getLooper());
         IOException[] problem = new IOException[1];

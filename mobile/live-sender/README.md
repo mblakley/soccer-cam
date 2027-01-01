@@ -6,8 +6,13 @@ part of a Soccer-Cam release.
 
 ## The screens
 
-- Before the game there is one card for each thing to set up (Camera, Internet, YouTube, Picture) with a mark and one line, and
-  Tools (line up the two pictures, test this phone). The button at the bottom is "Go live", or names what is still missing.
+- Before the game, signed in, the game to stream is at the top, picked by its kick-off time; one already streamed from this
+  phone is marked. Below it are the Camera and Picture cards, one line each, which open by themselves when something needs
+  doing, and Tools (line up the two pictures, test this phone). An Internet card shows only when there is no internet.
+- The one button at the bottom names the next step and does it: sign in, find the camera, try a camera that does not answer,
+  its password, the Google permission, mark the field. It says "Go live" only when a tap goes live, and then makes the YouTube
+  stream for the game if there is none.
+- "Settings" holds signing out, the stream key and watch link, the account's saved cameras, the Internet card and the look.
 - While a stream runs the screen shows the time on air, whether the camera and the internet are all right, the data used, the
   view's controls, and "Stop streaming", which asks first. "Lock" covers the controls against pocket taps; hold to unlock.
 - With a watch link pasted, "Watch" opens it in the YouTube app or the browser and "Share link" sends it. Watching on the
@@ -53,7 +58,7 @@ part of a Soccer-Cam release.
   unchanged, a stream can only leave pictures out.
 - The camera's recording is not touched: the app only reads a stream and changes no camera setting.
 - What is typed and ticked is kept on the phone: the camera's address and user name, the switches, choices and sliders, and, encrypted
-  with a key in the Android Keystore, the stream key or address (`Vault`). The app takes no part in backups. The camera password
+  with a key in the Android Keystore, the stream key or address and the Team Tech Tools session (`Vault`). The app takes no part in backups. The camera password
   and the router's admin password are not saved: they are asked for once each time the app runs. The field's six marks are kept for
   12 hours, for the same game.
 - Each password and the stream key are hidden, with an eye beside the field that shows what is in it.
@@ -78,6 +83,32 @@ part of a Soccer-Cam release.
   real camera, not with 7680x2160, and not for a whole game. It follows movement, not the ball: a long pass or a keeper alone with the
   ball can be outside the view.
 
+While signed in to Team Tech Tools, "Powered by Team Tech Tools" at the bottom of the setup screen opens https://www.teamtechtools.com.
+
+## Sound
+
+"Stream without sound" (on the setup screen and during a stream; off at first, then remembered) sends silence in place of the
+camera's sound, for a field where music plays. The camera's own recording keeps its sound.
+
+## Pointing the view
+
+With Follow the play off, the view stays exactly where it was put, also through a lost camera connection, a new stream and
+closing the app. Switching it off during a stream holds the picture as it is at that moment and sets the sliders to it.
+
+## Camera passwords
+
+Signed out, the camera password is not saved anywhere: it is asked for once each time the app runs. Signed in to Team Tech
+Tools, the password of one of the account's cameras is saved there (encrypted) once the camera has taken it, and filled in from
+there; the app says so where it is typed, and "Remove saved password" under the camera takes it away. On the phone it is in
+memory only.
+
+It does not matter where the password was typed: in the card's field, in a dialog or at the bottom button. The camera's tick
+appears only once the camera has taken it (a login to its video); until then it counts as something to set up. Which of the
+account's cameras it is comes from the saved camera that was tapped or the serial number, and for one the account has no serial
+number of, its address or name.
+
+With a camera in hand the card shows only that camera; "Switch camera" shows the other ways to one.
+
 ## Finding the camera
 
 "Find camera" on the Camera card looks on the Wi-Fi the phone is on, also one without internet (`Finder`, after
@@ -94,9 +125,37 @@ A camera with HTTP switched off is not found: type its address. Tried against ma
 
 ## The YouTube stream
 
-Paste the stream key from YouTube Studio (studio.youtube.com: Create, Go live). A key does not tell where to watch, so the
-game's watch link can be pasted too; "Watch" and "Share link" then appear. The app does not sign in to Google and does not
-call YouTube's API.
+Two ways.
+
+**A pasted stream key** (no account needed, "Use a stream key instead"): paste the key from YouTube Studio (studio.youtube.com: Create, Go live). A key does
+not tell where to watch, so the game's watch link can be pasted too; "Watch" and "Share link" then appear.
+
+**Team Tech Tools** (for accounts it is switched on for, and a camera manager of a team):
+
+1. "Sign in to Team Tech Tools" opens the browser: Soccer-Cam's own device sign-in.
+2. "Sign in with Google" shows Google's own permission sheet (Play services, `AuthorizationClient`, YouTube only). The
+   permission stays on the phone; Team Tech Tools never gets a Google token or a stream key.
+3. Pick a game or team and tap "Go live". The app itself makes an unlisted broadcast on your channel, not made for
+   kids, with "Follow this team on Team Tech Tools: https://www.teamtechtools.com" as its description, that goes live when pictures arrive, and fills in its address without showing it. "Watch" and "Share link" use its link.
+4. Once YouTube says it is live, the app tells Team Tech Tools the watch link, the game and when the broadcast began (later, if it can't be reached).
+   With a pasted stream key it does the same with the pasted watch link.
+
+Stopping a stream that went live ends it at YouTube (later, if YouTube can't be reached then); one that never got a picture out
+is kept for another try until "End this stream", or until the next day. The account's saved cameras are listed in Settings:
+tap one to connect to it.
+
+Every YouTube request names your own Google project (`x-goog-user-project`), whose id Team Tech Tools holds for the account
+(Soccer-Cam sends it after "Set up my allowance", or it is set on the web), so that it uses your own daily allowance. Without
+that id the app makes no YouTube call. The Google account chosen on the phone must be allowed to use the project, and the
+project needs the YouTube Data API. Google knows the app by its package name and signing key (an Android OAuth client).
+
+- `Ttt` and `YouTube` hold the calls (plain Java), `Callback` takes the browser back on this phone only, `GoogleAccess` asks for
+  the permission, `TttPhone` keeps things, `TttPanel` is the part at the top of the screen. The Team Tech Tools session is encrypted with a key in
+  the Android Keystore. The stream's address, which holds the key, is kept in memory only and asked from YouTube again after a
+  restart.
+- The service's address is `https://api.teamtechtools.com`. A debuggable build takes another one over adb (`--es ttt <https
+  address of the API>`, empty for the usual one). It has to be the API's own address: a web front that asks for a passphrase
+  answers the app with its passphrase page. `--ez google true` shows Google's permission sheet by itself.
 
 ## Using the place's Wi-Fi
 
@@ -150,7 +209,8 @@ when it is switched off. "Back to before" restores what it had when the first ch
 ## Build
 
 `ANDROID_HOME=<sdk> ./build.sh` makes `build/live-sender-debug.apk` (needs platform 35, build-tools 35.0.0, a JDK 17 or later, and
-ffmpeg for the test clip). `CLIP=4096x1152 ./build.sh` makes a build for trying the phone test on phones that stop at 4096,
+ffmpeg for the test clip). The libraries for Google's permission sheet, and R8, are fetched once into `libs/` as `libraries.txt`
+names and checksums them. `CLIP=4096x1152 ./build.sh` makes a build for trying the phone test on phones that stop at 4096,
 and `RATE=35` a clip of about that many Mbps instead of 20.
 
 `./test.sh` checks the parts that need no phone.

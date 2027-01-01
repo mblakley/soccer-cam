@@ -23,10 +23,23 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
+        <activity android:name=".ReturnActivity" android:exported="true" android:theme="@android:style/Theme.NoDisplay">
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="soccercamlive" android:host="signed-in" />
+            </intent-filter>
+        </activity>
         <activity android:name=".SeamActivity" android:exported="false" android:label="@string/seam"
             android:screenOrientation="portrait" />
         <activity android:name=".RouterActivity" android:exported="false" android:label="@string/router"
             android:screenOrientation="portrait" />
+        <!-- What Play services' libraries need for Google's permission sheet, from their own manifests. -->
+        <meta-data android:name="com.google.android.gms.version" android:value="@integer/google_play_services_version" />
+        <activity android:name="com.google.android.gms.common.api.GoogleApiActivity" android:exported="false"
+            android:theme="@android:style/Theme.Translucent.NoTitleBar" />
         <service android:name=".SendService" android:exported="false" android:foregroundServiceType="dataSync" />
+        <service android:name=".SignInService" android:exported="false" android:foregroundServiceType="dataSync" />
     </application>
 </manifest>

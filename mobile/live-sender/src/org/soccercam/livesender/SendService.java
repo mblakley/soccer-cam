@@ -19,6 +19,22 @@ public final class SendService extends Service {
     private static final String CHANNEL = "live";
     /** Handed over in memory, so that no address with a key or password is written down by Android. */
     static volatile Job job;
+    /** The Team Tech Tools stream the running job sends to, or null for a pasted key. */
+    private static volatile String stream;
+    /** The person asked to stop: then, and only then, a stream that went live is over. */
+    private static volatile boolean asked;
+    /** YouTube is asked about a new stream this long after pictures first go out, then this often, this many times. */
+    private static final long FIRST_ASK_MS = 15_000;
+    private static final long NEXT_ASK_MS = 10_000;
+    private static final long LATE_ASK_MS = 60_000;
+    private static final int QUICK_ASKS = 6;
+    private int asks;
+    private volatile boolean confirmed;
+    /** The pasted watch link that Team Tech Tools has been told about, and the number it knows this stream by. */
+    private String told;
+    private String pasted;
+    /** When the phone first saw this stream's pictures going out. */
+    private String sendingSince;
     /** What viewers get when the cut-out is on: 1080p at 5 Mbps. */
     static final Relay.CutSettings VIEW = new Relay.CutSettings(1920, 1080, Relay.CutSettings.BITS_PER_SECOND);
 
@@ -34,6 +50,7 @@ public final class SendService extends Service {
      * camera is still reached over that Wi-Fi, and the stream goes over it too, or over mobile data when the Wi-Fi fails.
      */
     static Relay relay(Context context, String camera, String destination, RtspSource.Login login, boolean cut, boolean split) {
+        Relay.silent = context.getSharedPreferences("settings", Context.MODE_PRIVATE).getBoolean("silent", false);
         Route out = split ? new PhoneRoute(context, true)
                 : PhoneRoute.onWifi(context) ? new Fallback(new PhoneRoute(context, false), new PhoneRoute(context, true)) : Route.ANY;
         return new Relay(camera, destination, login, cut ? (from, to) -> new CutOut(from, VIEW, to) : null,
@@ -53,6 +70,12 @@ public final class SendService extends Service {
     }
 
     static void start(Context context, Job next) {
+        start(context, next, null);
+    }
+
+    static void start(Context context, Job next, String tttStream) {
+        stream = tttStream;
+        asked = false;
         job = next;
         context.startForegroundService(new Intent(context, SendService.class));
     }
@@ -64,6 +87,7 @@ public final class SendService extends Service {
     /** What the Stop button does: the last seconds still go out; asked again, it ends at once. */
     static void end(Context context) {
         Job now = job;
+        asked = true;
         if (now == null || !now.finish()) {
             stop(context);
         }
@@ -112,6 +136,19 @@ public final class SendService extends Service {
 
     private void log() {
         Job.Air air = running.air();
+        String id = stream;
+        if (id != null && air == Job.Air.LIVE && asks == 0) {
+            TttPhone.wentLive(this, id);
+            TttPanel.wentLive();
+            asks = 1;
+            handler.postDelayed(() -> ask(id), FIRST_ASK_MS);
+        }
+        if (id == null && air == Job.Air.LIVE && !(running instanceof PhoneTest)) {
+            if (sendingSince == null) {
+                sendingSince = java.time.Instant.now().toString();
+            }
+            tellPasted();
+        }
         if (air != shownAir) {
             shownAir = air;
             getSystemService(NotificationManager.class).notify(1, notification(air, running.airMs()));
@@ -127,17 +164,63 @@ public final class SendService extends Service {
         handler.postDelayed(this::log, 1_000);
     }
 
+    /** Tells Team Tech Tools once YouTube says the stream is live: it starts by itself when pictures arrive. */
+    private void ask(String id) {
+        if (confirmed || !id.equals(stream)) {
+            return;
+        }
+        asks++;
+        android.content.Context app = getApplicationContext();
+        TttPhone.WORK.execute(() -> {
+            try {
+                confirmed = TttPhone.tellWhenLive(app, id);
+            } catch (java.io.IOException | RuntimeException e) {
+                // Asked again below.
+            }
+        });
+        handler.postDelayed(() -> ask(id), asks <= QUICK_ASKS ? NEXT_ASK_MS : LATE_ASK_MS);
+    }
+
+    /** With a pasted stream key: the watch link, if the person pasted one, once pictures are going out. */
+    private void tellPasted() {
+        String link = Setup.videoLink(getSharedPreferences("settings", MODE_PRIVATE).getString("watch", ""));
+        if (link == null || link.equals(told) || !TttPhone.signedIn(this)) {
+            return;
+        }
+        told = link;
+        if (pasted == null) {
+            pasted = java.util.UUID.randomUUID().toString();
+        }
+        Ttt.Game game = TttPanel.shownGame();
+        TttPhone.report(this, pasted, game == null ? null : game.teamId, game == null ? null : game.gameId, link, sendingSince);
+    }
+
     @Override
     public void onDestroy() {
         handler.removeCallbacksAndMessages(null);
         if (running != null) {
+            // A pasted watch link was for this game, which is over; after a failure the same game may go on.
+            if (stream == null && sendingSince != null && running.air() != Job.Air.FAILED) {
+                getSharedPreferences("settings", MODE_PRIVATE).edit().putBoolean("watchDone", true).apply();
+            }
             Log.i("SoccerCamLive", "stopping " + running.summary());
             running.stop();
             wifi.release();
             if (awake.isHeld()) {
                 awake.release();
             }
+            // Only now, with the last seconds sent. One that never went live is kept for another try.
+            TttPhone.Chosen chosen = TttPhone.chosen(this);
+            if (asked && chosen != null && chosen.id.equals(stream) && chosen.wentLive) {
+                TttPhone.end(this);
+            }
+            stream = null;
         }
+        asks = 0;
+        confirmed = false;
+        told = null;
+        pasted = null;
+        sendingSince = null;
         job = null;
     }
 

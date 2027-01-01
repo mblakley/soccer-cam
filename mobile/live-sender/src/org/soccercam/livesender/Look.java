@@ -234,6 +234,17 @@ final class Look {
         return edit;
     }
 
+    /** Shows a dialog that asks for a password: with room around the field, and the keyboard already up. */
+    void askSecret(android.app.AlertDialog.Builder dialog, EditText edit, int what) {
+        LinearLayout room = column();
+        room.setPadding(dp(20), dp(12), dp(20), dp(4));
+        room.addView(hidden(edit, what));
+        android.app.AlertDialog built = dialog.setView(room).create();
+        built.getWindow().setSoftInputMode(android.view.WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_VISIBLE);
+        built.show();
+        edit.requestFocus();
+    }
+
     /** The app's or the screen's name, with room on the right. */
     LinearLayout title(CharSequence name) {
         LinearLayout row = row();

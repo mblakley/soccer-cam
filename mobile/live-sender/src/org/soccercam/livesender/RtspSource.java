@@ -27,6 +27,8 @@ final class RtspSource implements AutoCloseable {
 
     private static final int READ_TIMEOUT_MS = 10_000;
     private static final long KEEP_ALIVE_MS = 20_000;
+    /** What is said when the camera does not take the name and password. */
+    static final String REFUSED = "The camera refused the login";
 
     private final String url;
     private final Login login;
@@ -194,7 +196,7 @@ final class RtspSource implements AutoCloseable {
                 continue;
             }
             if (reply.status == 401) {
-                throw new IOException("The camera refused the login");
+                throw new IOException(REFUSED);
             }
             if (reply.status != 200) {
                 throw new IOException("The camera answered " + reply.status + " to " + method);
