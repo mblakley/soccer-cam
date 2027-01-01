@@ -180,6 +180,9 @@ Check with `python -m video_grouper.web.preview` and a narrow window —
 8. **Respect `prefers-reduced-motion`**, and keep the tally legible without it.
 9. **Field pages skip the CDN.** `webfonts=False, inline_css=True` — no
    follow-up request on a phone at a pitch.
+10. **Every password or key field can be shown.** Use `type="password"` on a
+    page built with `chrome.head()`; it gets the eye button by itself. Never put
+    a saved value in the field: leave it blank.
 
 ## Writing
 

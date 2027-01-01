@@ -271,6 +271,7 @@ section.cfg {
   font-family: var(--font-mono);
   font-size: 13px;
 }
+.cfg-field-control .secret { max-width: 510px; }
 .cfg-field-control input::placeholder {
   color: var(--color-text-muted);
   font-style: italic;

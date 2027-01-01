@@ -106,6 +106,7 @@ def head(
         f"{sheet}"
         f"{style}"
         f"{away(refresh or 0)}"
+        f"<script>{_EYE_JS}</script>"
     )
 
 
@@ -202,6 +203,58 @@ def away(every: int = 0) -> str:
     return f"<script>{script}</script>" + (
         f"<noscript>{plain}</noscript>" if plain else ""
     )
+
+
+#: Gives every password field a button that shows what is typed in it. Here, so
+#: that no page has to ask for it. Saved passwords and keys are never sent to a
+#: page, so there is only ever the typing to show.
+_EYE_JS = """
+(function () {
+  const svg = (more) => '<svg viewBox="0 0 24 24" width="20" height="20" fill="none" '
+    + 'stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true">'
+    + '<path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12z"/>'
+    + '<circle cx="12" cy="12" r="3"/>' + more + '</svg>';
+  const open = svg(""), struck = svg('<path d="M4 4l16 16"/>');
+  function add(input) {
+    const label = input.labels && input.labels[0];
+    const name = label ? Array.from(label.childNodes)
+      .filter((n) => n.nodeType === Node.TEXT_NODE)
+      .map((n) => n.textContent).join(" ").trim() : "";
+    // A label around the field would otherwise read the button as part of its name.
+    if (name && label.contains(input)) {
+      input.setAttribute("aria-label", name);
+      const hint = label.querySelector(".hint");
+      if (hint) {
+        hint.id = hint.id || input.id + "-hint";
+        input.setAttribute("aria-describedby", hint.id);
+      }
+    }
+    input.setAttribute("spellcheck", "false");
+    input.setAttribute("autocapitalize", "none");
+    const wrap = document.createElement("span");
+    wrap.className = "secret";
+    input.before(wrap);
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className = "secret-eye";
+    wrap.append(input, button);
+    const set = (shown) => {
+      input.type = shown ? "text" : "password";
+      const what = (shown ? "Hide " : "Show ")
+        + (!name || name === "Password" ? "password" : name);
+      button.setAttribute("aria-label", what);
+      button.title = what;
+      button.innerHTML = shown ? struck : open;
+    };
+    button.addEventListener("click", () => set(input.type === "password"));
+    // Sent as a password, so the browser doesn't keep it as ordinary form text.
+    if (input.form) input.form.addEventListener("submit", () => set(false), true);
+    set(false);
+  }
+  addEventListener("DOMContentLoaded", () =>
+    document.querySelectorAll('input[type="password"]').forEach(add));
+})();
+"""
 
 
 def tally(state: str = "idle") -> str:
