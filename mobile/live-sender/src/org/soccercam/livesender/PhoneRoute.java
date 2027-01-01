@@ -7,7 +7,9 @@ import android.net.LinkProperties;
 import android.net.Network;
 import android.net.NetworkCapabilities;
 import android.net.NetworkRequest;
+import android.net.RouteInfo;
 import java.io.IOException;
+import java.net.Inet4Address;
 import java.net.InetAddress;
 import java.net.InetSocketAddress;
 import java.net.Socket;
@@ -68,6 +70,38 @@ final class PhoneRoute extends ConnectivityManager.NetworkCallback implements Ro
             throw new IOException("Stopped");
         }
         return network;
+    }
+
+    /**
+     * True when connections can be tied to a Wi-Fi: the phone is on one, and no VPN is in the way. Then the camera is reached over
+     * it even when Android prefers mobile data.
+     */
+    @SuppressWarnings("deprecation")
+    static boolean onWifi(Context context) {
+        ConnectivityManager manager = context.getSystemService(ConnectivityManager.class);
+        boolean wifi = false;
+        for (Network network : manager.getAllNetworks()) {
+            NetworkCapabilities can = manager.getNetworkCapabilities(network);
+            if (can != null && can.hasTransport(NetworkCapabilities.TRANSPORT_VPN)) {
+                return false;
+            }
+            wifi |= can != null && can.hasTransport(NetworkCapabilities.TRANSPORT_WIFI);
+        }
+        return wifi;
+    }
+
+    /** The address of the router of the network this way goes over: on a travel router's Wi-Fi, the travel router. */
+    String gateway() throws IOException {
+        LinkProperties link = manager.getLinkProperties(network());
+        if (link != null) {
+            for (RouteInfo route : link.getRoutes()) {
+                InetAddress gateway = route.getGateway();
+                if (route.isDefaultRoute() && gateway instanceof Inet4Address && !gateway.isAnyLocalAddress()) {
+                    return gateway.getHostAddress();
+                }
+            }
+        }
+        throw new IOException("This Wi-Fi names no router");
     }
 
     @Override

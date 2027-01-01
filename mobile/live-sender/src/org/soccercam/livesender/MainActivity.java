@@ -1,7 +1,9 @@
 package org.soccercam.livesender;
 
 import android.app.Activity;
+import android.app.AlertDialog;
 import android.content.Intent;
+import android.content.SharedPreferences;
 import android.content.pm.ApplicationInfo;
 import android.os.Build;
 import android.os.Bundle;
@@ -34,6 +36,10 @@ public final class MainActivity extends Activity {
     private int webPort = 80;
     /** Test builds only: show the app over the lock screen. */
     static boolean overLock;
+    /** Never saved: typed once each time the app runs. */
+    private static String cameraPassword = "";
+    /** For this long the marks of the field are taken to be of the same game: later the camera stands somewhere else. */
+    private static final long FIELD_KEPT_MS = 12 * 60 * 60 * 1000L;
     private FieldView field;
     private TextView hint;
     private volatile boolean fetching;
@@ -42,6 +48,8 @@ public final class MainActivity extends Activity {
     private Button button;
     private Button test;
     private TextView status;
+    /** At the top, outside the scrolling part: whether viewers get pictures. */
+    private TextView air;
 
     @Override
     protected void onCreate(Bundle saved) {
@@ -59,6 +67,10 @@ public final class MainActivity extends Activity {
         seam.setText(R.string.seam);
         seam.setOnClickListener(v -> lineUp());
         list.addView(seam);
+        Button router = new Button(this);
+        router.setText(R.string.router);
+        router.setOnClickListener(v -> startActivityForResult(new Intent(this, RouterActivity.class), 1));
+        list.addView(router);
         cut = new CheckBox(this);
         cut.setText(R.string.cut);
         cut.setChecked(true);
@@ -69,8 +81,6 @@ public final class MainActivity extends Activity {
         list.addView(split);
         follow = new CheckBox(this);
         follow.setText(R.string.follow);
-        // A stream may be running already, for example when the phone was turned.
-        follow.setChecked(SendService.VIEW.following());
         follow.setOnCheckedChangeListener((box, on) -> {
             SendService.VIEW.following(on);
             tellPoints();
@@ -78,7 +88,7 @@ public final class MainActivity extends Activity {
         list.addView(follow);
         show = new Button(this);
         show.setText(R.string.show_field);
-        show.setOnClickListener(v -> fetchField());
+        show.setOnClickListener(v -> withPassword(this::fetchField));
         list.addView(show);
         hint = new TextView(this);
         list.addView(hint);
@@ -88,7 +98,13 @@ public final class MainActivity extends Activity {
         pan = slider(list, R.string.pan, (int) Math.round(SendService.VIEW.goal() * 100));
         zoom = slider(list, R.string.zoom, (int) Math.round(SendService.VIEW.zoom() * 100));
         button = new Button(this);
-        button.setOnClickListener(v -> startOrStop());
+        button.setOnClickListener(v -> {
+            if (SendService.job != null) {
+                startOrStop();
+            } else {
+                withPassword(this::startOrStop);
+            }
+        });
         list.addView(button);
         test = new Button(this);
         test.setText(R.string.test);
@@ -105,20 +121,107 @@ public final class MainActivity extends Activity {
         ScrollView scroll = new ScrollView(this);
         scroll.addView(list);
         if (Build.VERSION.SDK_INT >= 30) {
-            scroll.setOnApplyWindowInsetsListener((v, insets) -> {
+            // On the whole screen, so that the sign stays clear of the status bar.
+            getWindow().getDecorView().findViewById(android.R.id.content).setOnApplyWindowInsetsListener((v, insets) -> {
                 android.graphics.Insets bars = insets.getInsets(WindowInsets.Type.systemBars() | WindowInsets.Type.ime());
                 v.setPadding(bars.left, bars.top, bars.right, bars.bottom);
                 return insets;
             });
         }
-        setContentView(scroll);
+        air = new TextView(this);
+        air.setTextSize(26);
+        air.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
+        air.setGravity(android.view.Gravity.CENTER);
+        air.setPadding(gap, gap, gap, gap);
+        air.setVisibility(View.GONE);
+        LinearLayout screen = new LinearLayout(this);
+        screen.setOrientation(LinearLayout.VERTICAL);
+        screen.addView(air);
+        screen.addView(scroll, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1));
+        setContentView(screen);
+        restore();
         fromDeveloper(getIntent());
+    }
+
+    @Override
+    protected void onActivityResult(int request, int result, Intent data) {
+        if (result == RESULT_OK && data != null) {
+            split.setChecked(data.getBooleanExtra(RouterActivity.SPLIT, true));
+        }
     }
 
     @Override
     protected void onNewIntent(Intent intent) {
         super.onNewIntent(intent);
         fromDeveloper(intent);
+    }
+
+    /**
+     * What was typed and ticked last time. The stream key is kept encrypted, see `Vault`; the camera password is not kept.
+     */
+    private void restore() {
+        SharedPreferences saved = getSharedPreferences("settings", MODE_PRIVATE);
+        camera.setText(saved.getString("camera", ""));
+        user.setText(saved.getString("user", "admin"));
+        password.setText(cameraPassword);
+        destination.setText(new Vault(this).get(Vault.STREAM));
+        cut.setChecked(saved.getBoolean("cut", true));
+        split.setChecked(saved.getBoolean("split", true));
+        if (FieldView.POINTS.isEmpty() && System.currentTimeMillis() - saved.getLong("marked", 0) < FIELD_KEPT_MS) {
+            String[] marks = saved.getString("field", "").split(" ");
+            for (int i = 0; marks.length == 2 * Outline.POINTS && i < marks.length; i += 2) {
+                FieldView.POINTS.add(new double[] {Double.parseDouble(marks[i]), Double.parseDouble(marks[i + 1])});
+            }
+        }
+        // A running stream knows better than what was saved.
+        if (SendService.job != null) {
+            follow.setChecked(SendService.VIEW.following());
+        } else {
+            pan.setProgress(saved.getInt("pan", pan.getProgress()));
+            zoom.setProgress(saved.getInt("zoom", zoom.getProgress()));
+            follow.setChecked(saved.getBoolean("follow", false));
+        }
+        tellPoints();
+    }
+
+    private void keep() {
+        SharedPreferences.Editor editor = getSharedPreferences("settings", MODE_PRIVATE).edit()
+                // A name and password written into the address are not kept either.
+                .putString("camera", camera.getText().toString().replaceFirst("//[^/@]*@", "//"))
+                .putString("user", user.getText().toString())
+                .putBoolean("cut", cut.isChecked())
+                .putBoolean("split", split.isChecked())
+                .putBoolean("follow", follow.isChecked())
+                .putInt("pan", pan.getProgress())
+                .putInt("zoom", zoom.getProgress());
+        StringBuilder marks = new StringBuilder();
+        for (double[] at : FieldView.points()) {
+            marks.append(at[0]).append(' ').append(at[1]).append(' ');
+        }
+        if (!marks.toString().trim().equals(getSharedPreferences("settings", MODE_PRIVATE).getString("field", ""))) {
+            editor.putString("field", marks.toString().trim()).putLong("marked", System.currentTimeMillis());
+        }
+        editor.apply();
+        new Vault(this).put(Vault.STREAM, destination.getText().toString());
+        cameraPassword = password.getText().toString();
+    }
+
+    /** Asks for the camera password when it hasn't been typed yet, then goes on. */
+    private void withPassword(Runnable then) {
+        if (password.length() > 0 || camera.getText().toString().contains("://")) {
+            then.run();
+            return;
+        }
+        EditText typed = new EditText(this);
+        typed.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD);
+        new AlertDialog.Builder(this).setTitle(R.string.password).setView(typed).setNegativeButton(R.string.seam_not_now, null)
+                .setPositiveButton(android.R.string.ok, (dialog, which) -> {
+                    if (typed.length() > 0) {
+                        password.setText(typed.getText());
+                        cameraPassword = typed.getText().toString();
+                        then.run();
+                    }
+                }).show();
     }
 
     /**
@@ -258,6 +361,10 @@ public final class MainActivity extends Activity {
 
     private void lineUp() {
         String host = Addresses.host(camera.getText().toString().trim());
+        if (!host.isEmpty() && password.length() == 0) {
+            withPassword(this::lineUp);
+            return;
+        }
         if (host.isEmpty() || password.length() == 0) {
             status.setText(R.string.seam_missing);
             return;
@@ -332,7 +439,8 @@ public final class MainActivity extends Activity {
             part.setVisibility(shown);
         }
         int next = FieldView.POINTS.size();
-        hint.setText(FieldView.picture == null ? getString(R.string.point_the_camera)
+        hint.setText(FieldView.picture == null
+                ? getString(Outline.possible(FieldView.points()) ? R.string.field_kept : R.string.point_the_camera)
                 : next < Outline.POINTS ? getString(R.string.tap_next, next + 1, getResources().getStringArray(R.array.field_points)[next])
                 : getString(Outline.possible(FieldView.points()) ? R.string.field_ready : R.string.field_wrong));
     }
@@ -347,6 +455,7 @@ public final class MainActivity extends Activity {
     protected void onPause() {
         super.onPause();
         handler.removeCallbacksAndMessages(null);
+        keep();
     }
 
     private void show() {
@@ -367,6 +476,21 @@ public final class MainActivity extends Activity {
                 status.setText(R.string.unreadable);
             }
         }
+        onAir(job != null ? job : shown);
         handler.postDelayed(this::show, 1_000);
+    }
+
+    private void onAir(Job job) {
+        Job.Air now = job == null ? Job.Air.NONE : job.air();
+        air.setVisibility(now == Job.Air.NONE ? View.GONE : View.VISIBLE);
+        if (now == Job.Air.NONE) {
+            return;
+        }
+        long seconds = job.airMs() / 1_000;
+        air.setText(now == Job.Air.LIVE ? getString(R.string.air_live, android.text.format.DateUtils.formatElapsedTime(seconds))
+                : getString(now == Job.Air.STARTING ? R.string.air_starting
+                        : now == Job.Air.RECONNECTING ? R.string.air_reconnecting : R.string.air_failed));
+        air.setBackgroundColor(now == Job.Air.LIVE ? 0xffc00000 : now == Job.Air.FAILED ? 0xff303030 : 0xffffb300);
+        air.setTextColor(now == Job.Air.LIVE || now == Job.Air.FAILED ? 0xffffffff : 0xff000000);
     }
 }

@@ -45,6 +45,10 @@ final class Checks {
         rate();
         routes(samples.resolve("4096x1152.h265"));
         dead(samples.resolve("4096x1152.h265"));
+        crypt();
+        router();
+        routerJoins();
+        fallback();
         finishing(samples.resolve("4096x1152.h265"));
         System.out.println(passed + " checks passed");
     }
@@ -788,7 +792,12 @@ final class Checks {
             for (int i = 0; i < 100 && (toInternet.size() < 3 || toCamera.size() < 2); i++) {
                 Thread.sleep(100);
             }
+            for (int i = 0; i < 50 && relay.air() != Job.Air.LIVE; i++) {
+                Thread.sleep(100);
+            }
+            check(relay.air() == Job.Air.LIVE && relay.airMs() >= 0, "pictures going out: live, " + relay.air());
             relay.stop();
+            check(relay.air() == Job.Air.NONE, "stopped: not live");
             check(toCamera.size() >= 2 && Set.copyOf(toCamera).equals(Set.of("127.0.0.2")), "camera reached from " + toCamera);
             check(toInternet.size() >= 3 && Set.copyOf(toInternet).equals(Set.of("127.0.0.3")), "internet reached from " + toInternet);
             check(!relay.finished(), "both sides answered");
@@ -806,7 +815,194 @@ final class Checks {
             check(alone.finished() && alone.text().startsWith("NOT STREAMING") && alone.text().contains("Internet: No mobile data")
                     && !alone.text().contains("Camera:"), "says what is missing: " + alone.text());
             check(toInternet.isEmpty() && toCamera.size() == 1, "nothing goes another way");
+            check(alone.air() == Job.Air.FAILED, "says that it is not streaming");
         }
+    }
+
+    /** Hashes made by `openssl passwd`, which the router's own are the same as. */
+    private static void crypt() throws Exception {
+        check(Crypt.of(1, "pass-1", "saltSalt12345678").equals("$1$saltSalt$8uTr5J93iYIyHucc0Lcqw/"), "MD5 password hash");
+        check(Crypt.of(5, "pass-1", "saltSalt12345678").equals("$5$saltSalt12345678$nADPYoI6tjgzULy2XXBmsX6cj0fnDRxhRLkFxKj5dNA"),
+                "SHA-256 password hash");
+        check(Crypt.of(6, "pass-1", "saltSalt12345678").equals("$6$saltSalt12345678$tjpU7MnHsKiYc4414bblZakU9XQNoR7tkugSe.QlvG."
+                + "MkB6JBViSp7c973Wx0KIDA.EpPlyeXQdJ.tgcdk9p7/"), "SHA-512 password hash");
+        String what = "";
+        try {
+            Crypt.of(7, "x", "y");
+        } catch (IOException e) {
+            what = e.getMessage();
+        }
+        check(what.contains("doesn't know"), "an unknown kind of hash is said");
+    }
+
+    private static Router to(FakeRouter fake, String password) {
+        Router router = new Router(Route.ANY, () -> "127.0.0.1", password);
+        router.webPort = fake.port();
+        router.probeHost = "127.0.0.1";
+        router.probePort = fake.port();
+        router.pollMs = 10;
+        router.joinMs = 2_000;
+        router.internetMs = 100;
+        router.answerMs = 2_000;
+        return router;
+    }
+
+    private static String refusal(Router router) {
+        try {
+            router.login();
+            return "";
+        } catch (IOException e) {
+            return e.getMessage();
+        }
+    }
+
+    /** Logging in to a made-up router and looking for networks. */
+    private static void router() throws Exception {
+        try (FakeRouter fake = new FakeRouter()) {
+            for (int alg : new int[] {1, 5, 6}) {
+                for (String method : new String[] {"sha256", ""}) {
+                    fake.alg = alg;
+                    fake.hashMethod = method;
+                    check(refusal(to(fake, FakeRouter.PASSWORD)).isEmpty(), "login, hash " + alg + " " + method);
+                }
+            }
+            long tries = fake.count("login");
+            check(refusal(to(fake, "wrong-one")).equals("The router says the password is wrong."), "a wrong router password");
+            check(fake.count("login") == tries + 1, "tried once: too many lock the router");
+            fake.kind = "locked";
+            check(refusal(to(fake, FakeRouter.PASSWORD)).contains("9 more minutes"), "a locked router says how long");
+            fake.kind = "other";
+            check(refusal(to(fake, FakeRouter.PASSWORD)).startsWith("This is not a GL.iNet router"), "some other router");
+            fake.kind = "https";
+            check(refusal(to(fake, FakeRouter.PASSWORD)).contains("https"), "a router that only does https");
+            fake.kind = "";
+
+            Router router = to(fake, FakeRouter.PASSWORD);
+            List<Router.Seen> seen = router.scan();
+            check(seen.size() == 2 && seen.get(0).name.equals("Venue") && seen.get(0).signal == -50 && seen.get(0).locked
+                    && seen.get(1).name.equals("Caf\u00e9 guest") && !seen.get(1).locked,
+                    "each network once, strongest first, without hidden ones and those that want a user name");
+            fake.expire = true;
+            check(router.scan().size() == 2, "a login that ran out is renewed");
+            fake.salt = "another1";
+            fake.expire = true;
+            long hashes = fake.count("login");
+            String what = "";
+            try {
+                router.scan();
+            } catch (IOException e) {
+                what = e.getMessage();
+            }
+            check(what.contains("another router") && fake.count("login") == hashes, "nothing is sent to another router");
+            check(fake.bodies.stream().noneMatch(b -> b.contains(FakeRouter.PASSWORD)), "the password itself is never sent");
+        }
+    }
+
+    /** Joining a Wi-Fi with a made-up router. */
+    private static void routerJoins() throws Exception {
+        try (FakeRouter fake = new FakeRouter()) {
+            Router router = to(fake, FakeRouter.PASSWORD);
+            fake.drops = 3;
+            check(router.join("Venue", FakeRouter.KEY) == Router.End.ONLINE, "joined, although the router's Wi-Fi dropped");
+            check(fake.count("repeater.connect") == 1, "asked once");
+            Router.Joined now = router.joined();
+            check(now.state == 2 && now.name.equals("Venue") && now.address.equals("10.20.30.40"), "what it is joined to");
+            router.disconnect();
+            check(router.joined().state == 0, "disconnected");
+            fake.drops = 0;
+            check(router.join("Caf\u00e9 guest", "") == Router.End.ONLINE, "an open network with a name of more than ASCII");
+            check(router.join("Venue", "not-it") == Router.End.WRONG_PASSWORD, "a wrong Wi-Fi password");
+            check(fake.state == 0 && fake.count("repeater.remove_saved_ap") == 1, "and it is not tried again and again");
+            check(router.join("Gone", FakeRouter.KEY) == Router.End.NOT_FOUND, "a network that is gone");
+            fake.address = "none";
+            check(router.join("Venue", FakeRouter.KEY) == Router.End.NO_ADDRESS, "no address given");
+            fake.address = "192.168.8.77/24";
+            check(router.join("Venue", FakeRouter.KEY) == Router.End.SAME_ADDRESSES && fake.state == 0,
+                    "the router's own addresses: left again");
+            fake.address = "";
+            router.joinMs = 200;
+            check(router.join("Venue", FakeRouter.KEY) == Router.End.SILENT, "never an address: not claimed to be joined");
+            fake.address = "10.20.30.40/24";
+            router.joinMs = 2_000;
+            fake.portal = true;
+            check(router.join("Venue", FakeRouter.KEY) == Router.End.SIGN_IN, "the router sees a sign-in page");
+            fake.portal = false;
+            fake.internet = "302 Found";
+            check(router.join("Venue", FakeRouter.KEY) == Router.End.SIGN_IN, "the phone sees a sign-in page");
+            fake.internet = "";
+            check(router.join("Venue", FakeRouter.KEY) == Router.End.NO_INTERNET, "no internet behind the Wi-Fi");
+            long connects = fake.count("repeater.connect");
+            fake.mode = 2;
+            String what = "";
+            try {
+                router.join("Venue", FakeRouter.KEY);
+            } catch (IOException e) {
+                what = e.getMessage();
+            }
+            check(what.contains("router mode") && fake.count("repeater.connect") == connects, "only in router mode");
+            java.util.Set<String> allowed = java.util.Set.of("challenge", "login", "system.get_status", "repeater.scan",
+                    "repeater.connect", "repeater.get_status", "repeater.disconnect", "repeater.remove_saved_ap");
+            check(allowed.containsAll(fake.methods), "nothing else of the router is touched: " + fake.methods);
+        }
+        check(Router.overlaps("192.168.8.9", "192.168.8.254", "192.168.8.1", "255.255.255.0")
+                && Router.overlaps("10.1.2.3", "192.168.8.1", "192.168.8.1", "255.255.255.0")
+                && !Router.overlaps("192.168.1.23", "192.168.1.1", "192.168.8.1", "255.255.255.0")
+                && !Router.overlaps("", "", "192.168.8.1", "255.255.255.0") && !Router.overlaps("10.0.0.1", "", "", ""),
+                "which addresses are the router's own");
+    }
+
+    /** The stream's way out when there is a Wi-Fi and mobile data. */
+    private static void fallback() throws Exception {
+        long[] clock = {0};
+        boolean[] works = {true, true};
+        List<String> taken = new ArrayList<>();
+        Route[] ways = new Route[2];
+        for (int i = 0; i < 2; i++) {
+            int n = i;
+            ways[i] = new Route() {
+                @Override
+                public Socket connect(String host, int port, int timeoutMs) throws IOException {
+                    if (!works[n]) {
+                        throw new IOException("way " + n + " is down.");
+                    }
+                    taken.add("way " + n);
+                    return new Socket();
+                }
+
+                @Override
+                public boolean mobile() {
+                    return n == 1;
+                }
+            };
+        }
+        Fallback out = new Fallback(ways[0], ways[1], () -> clock[0]);
+        out.connect("x", 1, 1).close();
+        check(!out.mobile(), "the Wi-Fi first");
+        works[0] = false;
+        out.connect("x", 1, 1).close();
+        check(out.mobile(), "mobile data when the Wi-Fi can't connect");
+        works[0] = true;
+        clock[0] += Fallback.SHORT_MS * 2;
+        out.lost();
+        out.connect("x", 1, 1).close();
+        check(!out.mobile(), "the Wi-Fi again after mobile data is lost");
+        clock[0] += Fallback.SHORT_MS * 2;
+        out.lost();
+        out.connect("x", 1, 1).close();
+        check(!out.mobile(), "a connection lost after a long time: the Wi-Fi once more");
+        clock[0] += 5_000;
+        out.lost();
+        out.connect("x", 1, 1).close();
+        check(out.mobile(), "lost soon after it began: mobile data");
+        works[0] = false;
+        works[1] = false;
+        String what = "";
+        try {
+            out.connect("x", 1, 1);
+        } catch (IOException e) {
+            what = e.getMessage();
+        }
+        check(what.contains("way 0 is down.") && what.contains("way 1 is down."), "says why neither works: " + what);
     }
 
     /** A server that takes the stream and then stops reading, like a mobile connection that has died without a word. */

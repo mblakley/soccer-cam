@@ -148,6 +148,9 @@ final class Relay implements Job {
     /** Why the stream was not started; null when both sides answered. */
     private volatile String problem;
     private volatile long firstSentMs;
+    private volatile long lastPictureMs;
+    /** Without a picture going out for this long, the stream is not live. */
+    private static final long LIVE_MS = 3_000;
     /** After this long without getting one picture out, the connection is dead, whatever Android says. */
     long stuckMs = 6_000;
     /** Ending in order may take this much longer than the video is held back; then it ends anyway. */
@@ -518,6 +521,7 @@ final class Relay implements Job {
                         writingSince = now();
                         to.send(frame, lastVideo);
                         framesSent++;
+                        lastPictureMs = now();
                     } else if (time >= 0) {
                         // The camera's own sound times jitter and sometimes repeat: space the blocks evenly,
                         // and go back to the camera's time only after a gap or real drift.
@@ -539,6 +543,7 @@ final class Relay implements Job {
                 }
             } catch (IOException | RuntimeException e) {
                 internetState = "Lost: " + (stuck ? "nothing got through for " + stuckMs / 1000 + " seconds" : reason(e));
+                internetRoute.lost();
             } finally {
                 writingSince = 0;
                 stuck = false;
@@ -587,6 +592,25 @@ final class Relay implements Job {
                 return;
             }
         }
+    }
+
+    @Override
+    public Air air() {
+        if (problem != null) {
+            return Air.FAILED;
+        }
+        if (stopped || ended) {
+            return Air.NONE;
+        }
+        if (firstSentMs == 0) {
+            return Air.STARTING;
+        }
+        return internetState.equals("Sending") && now() - lastPictureMs < LIVE_MS ? Air.LIVE : Air.RECONNECTING;
+    }
+
+    @Override
+    public long airMs() {
+        return firstSentMs == 0 ? 0 : now() - firstSentMs;
     }
 
     @Override
