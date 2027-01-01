@@ -6,6 +6,8 @@ Each experiment has: hypothesis, method, result, conclusion. Failures are as val
 
 ## 2027-01-01 — Amendment 1 to the rule for the random moments of play: counted on the shipped path first, and only after it has been run
 
+*Note of 2027-01-01, later the same day, no answer opened:* the new run of the development games uses the pipeline's steps on the whole joined recordings, without the service's start trim. So it is not the whole procedure named below, and is called "the shipped pipeline on the whole recording, without the start trim". Recording and run frames map one to one. The number of moments left out by trimming is zero by construction, not a finding; what the trim would cost is not measured here. The trim could also change the result in a second way: the product finds the outline from frames spread over the length of the file it is given.
+
 **Amended on 2027-01-01, before any answer was opened or existed: at 07:43:34 server time none of the four sets had an answer file. The choice of the primary run was made then, before any answer and before any result of the new run was seen by me.** Everything not named here stays as in the rule (sha256 `a15f8774bf25fbf7fb8ce90c88037541a6292d12283878ffb5765a629486a61d`, commit ee35d280).
 
 Kept privately as the same text, sha256 `6dceed66b9c8f5d1f8e214cabef9fb18fd83de98e08559697f47abc478e0ba3a`. The private rule on stopped play that uses the same answers is changed in the same way, sha256 `08532c64630e705a2d407d2a8558e50404227a1551c5fac315ca0cb3f5e4d348`.
