@@ -4,6 +4,16 @@ Each experiment has: hypothesis, method, result, conclusion. Failures are as val
 
 *Shortened on 2026-12-31:* the per-game details of the eight entries of this date were taken out after the results were written. No rule, total or verdict changed.
 
+## 2026-12-31 — Planned: the ball's place between looks from the small model, counted a second time
+
+The tracker looks at every 8th frame and draws straight lines between its places. Another count found that running the small model once on a 256 px crop around the line's place, at the frame itself, and taking its best peak, brings more marks within 3 ball widths. This is a second implementation from the written definition alone. The totals of the first count are known to the writer, its code and tables are not. The full rule is kept privately, sha256 `ad2f6e5600d062a0cfb60c32d1ea528044141aa49b231eef235053559cea7092`.
+
+- *Counted once*, on the marks in play of five development games: within 3 widths for the release and refined, gained and lost, and by the distance to the nearest look (0 to 4 frames).
+- *Also told:* marks whose place moves by more than 3 widths (to right, to wrong, wrong to wrong, right to right), and the net gain midway between looks against the rest.
+- *Decided where the definition is open:* the finds meant are the slow detector's (the place then equals the release's path at every frame between looks); without a place or a peak the release's place stays; peaks at the map's edge count.
+- *Before the count:* switched off, the release's figure at every mark; at 40 looks a game the crops find the small model's stored finds again within 3 px in at least 36, and not better one frame early or late; the crop run alone gives the same as in a batch of 8.
+- *Not a pass line,* and picked marks, so no share of playing time. Agreement shows that the count is right, not that the gain holds on a new game.
+
 ## 2026-12-31 — Planned: the release on random moments of play, counted once
 
 Every mark set used so far was picked at hard or disputed moments, so no figure from them is a share of playing time. A click set that is about to be answered holds 110 moments drawn at random over all the time inside the halves of the four development games. This rule fixes a second use of those answers, written while there were none. The full rule is kept privately, sha256 `a15f8774bf25fbf7fb8ce90c88037541a6292d12283878ffb5765a629486a61d`.
