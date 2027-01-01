@@ -44,12 +44,14 @@ jobs:
           # max_mb: the build fails when an image grows past this, uncompressed.
           - { variant: cpu, arch: amd64, runner: ubuntu-latest, max_mb: 800 }
           - { variant: cpu, arch: arm64, runner: ubuntu-24.04-arm, max_mb: 800 }
-          - { variant: cuda, arch: amd64, runner: ubuntu-latest, max_mb: 4500 }
+          - { variant: cuda, arch: amd64, runner: ubuntu-latest, max_mb: 3400 }
           - { variant: openvino, arch: amd64, runner: ubuntu-latest, max_mb: 1600 }
-          - { variant: rocm, arch: amd64, runner: ubuntu-latest, max_mb: 15000 }
+          - { variant: rocm, arch: amd64, runner: ubuntu-latest, max_mb: 13500 }
     env:
       IMAGE: soccer-cam:ci
       VARIANT: ${{ matrix.variant }}
+      # Pull requests from forks get no secrets, so no registry to read from.
+      HAS_REGISTRY: ${{ secrets.DOCKERHUB_USERNAME != '' }}
 
     steps:
     - uses: actions/checkout@v7
@@ -103,7 +105,7 @@ jobs:
         file: ./video_grouper/Dockerfile
         load: true
         tags: ${{ env.IMAGE }}
-        cache-from: ${{ github.event_name != 'pull_request' && matrix.variant != 'rocm' && format('type=registry,ref={0}/soccer-cam:buildcache-{1}-{2}', secrets.DOCKERHUB_USERNAME, matrix.variant, matrix.arch) || '' }}
+        cache-from: ${{ env.HAS_REGISTRY == 'true' && matrix.variant != 'rocm' && format('type=registry,ref={0}/soccer-cam:buildcache-{1}-{2}', secrets.DOCKERHUB_USERNAME, matrix.variant, matrix.arch) || '' }}
         cache-to: ${{ github.event_name != 'pull_request' && matrix.variant != 'rocm' && format('type=registry,ref={0}/soccer-cam:buildcache-{1}-{2},mode=max', secrets.DOCKERHUB_USERNAME, matrix.variant, matrix.arch) || '' }}
         build-args: |
           VARIANT=${{ matrix.variant }}

@@ -152,6 +152,21 @@ def test_the_cpu_image_offers_no_gpu(monkeypatch):
     assert ort_cuda.gpu_providers(fake) == []
 
 
+@pytest.mark.parametrize("smi", ["/usr/bin/nvidia-smi", None], ids=["gpu", "no gpu"])
+def test_the_cpu_image_says_when_it_was_handed_an_nvidia_gpu(monkeypatch, smi):
+    fake = SimpleNamespace(get_available_providers=lambda: [CPU])
+    monkeypatch.setattr(ball_detector, "ort", fake)
+    monkeypatch.setattr(ball_detector, "sys", SimpleNamespace(platform="linux"))
+    monkeypatch.setattr(ball_detector.shutil, "which", lambda _name: smi)
+    session = SimpleNamespace(get_providers=lambda: [CPU])
+
+    status = ball_detector.execution_status(session, True)
+
+    assert status["gpu_fallback"] is (smi is not None)
+    assert ("latest-cuda" in status.get("warning", "")) is (smi is not None)
+    assert ball_detector.execution_status(session, False)["gpu_fallback"] is False
+
+
 @pytest.mark.parametrize(
     "builds", [[], ["onnxruntime", "onnxruntime-openvino"]], ids=["none", "two"]
 )

@@ -72,10 +72,10 @@ Sizes are the download (compressed).
 
 | Your computer | Image (`mblakley/soccer-cam:`) | Architectures | Download | Pass the GPU in with |
 |---|---|---|---|---|
-| No GPU, including 64-bit Arm machines and Macs | `latest` | amd64, arm64 | 245 MB (amd64), 210 MB (arm64) | nothing |
-| NVIDIA GPU | `latest-cuda` | amd64 | @CUDA@ | `--gpus all` |
-| Intel GPU (11th-gen Core or newer, or Arc), Linux | `latest-openvino` | amd64 | 470 MB | `--device /dev/dri` |
-| AMD GPU that ROCm supports, Linux | `latest-rocm` | amd64 | @ROCM@ | `--device /dev/kfd --device /dev/dri` |
+| No GPU, including 64-bit Arm machines and Macs | `latest` | amd64, arm64 | 246 MB (amd64), 209 MB (arm64) | nothing |
+| NVIDIA GPU | `latest-cuda` | amd64 | 1.8 GB | `--gpus all` |
+| Intel GPU (11th-gen Core or newer, or Arc), Linux | `latest-openvino` | amd64 | 475 MB | `--device /dev/dri` |
+| AMD GPU that ROCm supports, Linux | `latest-rocm` | amd64 | 3.5 GB | `--device /dev/kfd --device /dev/dri` |
 
 A release is also tagged `<version>`, `<version>-cuda`, and so on. The GPU images
 have not yet been run on their GPUs: CI checks that their libraries load and that
@@ -85,6 +85,11 @@ on the dashboard.
 To build one yourself, set `SOCCER_CAM_VARIANT` (`cpu`, `cuda`, `openvino` or
 `rocm`) for `docker compose build`, or pass `--build-arg VARIANT=...` to
 `docker build`.
+
+**Upgrading with an NVIDIA GPU.** `latest` used to be the only image. It is now
+the CPU image: switch to `latest-cuda` (or build with `SOCCER_CAM_VARIANT=cuda`)
+and keep `--gpus all`. The dashboard warns if the CPU image is handed an NVIDIA
+GPU.
 
 **What the GPU does.** It runs the models (ball, field and player detection).
 Video is decoded and encoded on the CPU in every Linux image, so no VA-API or
@@ -164,7 +169,7 @@ type = stitch_correct
 type = detect
 # Triggers the licensed/encrypted path (vs. local plaintext model_path for testing)
 model_key = premium.video.ball_detection
-device = cuda:0           # cuda:0 means the image's GPU (any vendor), else the CPU. 'cpu' forces the CPU.
+device = cuda:0           # cuda:0 means the image's GPU (any vendor), else the CPU.
 
 [PIPELINE.track]
 type = track
@@ -291,14 +296,14 @@ docker run -d --device /dev/kfd --device /dev/dri -v "$(pwd)/shared_data:/app/sh
 ```
 
 With compose, build the variant (`SOCCER_CAM_VARIANT=openvino docker compose
-build`) and add the matching lines to a `docker-compose.override.yaml`. The
-default compose file requests no device, because compose fails on a host that
-does not have it.
+build`) and put **one** of these in a `docker-compose.override.yaml`. The default
+compose file requests no device, because compose fails on a host that does not
+have it.
 
 ```yaml
+# NVIDIA
 services:
   soccer-cam:
-    # NVIDIA
     deploy:
       resources:
         reservations:
@@ -306,11 +311,24 @@ services:
             - driver: nvidia
               count: all
               capabilities: [gpu]
-    # Intel
-    # devices: ["/dev/dri:/dev/dri"]
-    # AMD
-    # devices: ["/dev/kfd:/dev/kfd", "/dev/dri:/dev/dri"]
 ```
+
+```yaml
+# Intel
+services:
+  soccer-cam:
+    devices: ["/dev/dri:/dev/dri"]
+```
+
+```yaml
+# AMD
+services:
+  soccer-cam:
+    devices: ["/dev/kfd:/dev/kfd", "/dev/dri:/dev/dri"]
+```
+
+Set `SOCCER_CAM_VARIANT` in a `.env` file beside the compose file so that a later
+`docker compose build` keeps the same image.
 
 NVIDIA also needs, on the host:
 
@@ -323,8 +341,9 @@ Check that the host can hand its GPU to a container:
 docker run --rm --gpus all --entrypoint nvidia-smi mblakley/soccer-cam:latest-cuda
 ```
 
-To force the CPU on a GPU host, leave the device out, or set `device = cpu` in
-`[PIPELINE.detect]`.
+To force the CPU on a GPU host, leave the device out. `device = cpu` in
+`[PIPELINE.detect]` does the same for a model from `model_path` or the public
+download, but a licensed model (`model_key`) still uses the image's GPU.
 
 ---
 

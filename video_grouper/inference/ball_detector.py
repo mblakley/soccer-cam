@@ -357,10 +357,18 @@ def execution_status(
             or placement["cpu_compute_share"] > MAX_CPU_COMPUTE_SHARE
         )
     )
+    # The container toolkit brings nvidia-smi in with the card, so a CPU image
+    # that has it was handed a GPU it cannot use.
+    unused = (
+        use_gpu
+        and not requested
+        and sys.platform.startswith("linux")
+        and shutil.which("nvidia-smi") is not None
+    )
     status: dict = {
         "providers": active,
         "requested_gpu": requested,
-        "gpu_fallback": dropped or on_cpu,
+        "gpu_fallback": dropped or on_cpu or unused,
         "runtime": runtime_identity(active),
     }
     if placement is not None:
@@ -385,6 +393,12 @@ def execution_status(
             f"{f' on {gpu}' if gpu else ''} but is running on {', '.join(active)}. "
             f"The GPU provider could not run: {cause}. Detection still works but is "
             "many times slower on the CPU."
+        )
+    elif unused:
+        status["warning"] = (
+            "Ball detection is running on the CPU: there is an NVIDIA GPU here, but "
+            "this installation of ONNX Runtime has no GPU support. In Docker, use "
+            "the -cuda image (latest-cuda)."
         )
     elif on_cpu:
         assert placement is not None
