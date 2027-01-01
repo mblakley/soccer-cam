@@ -128,6 +128,9 @@ final class Ttt {
         String address;
     }
 
+    /** How long after its kick-off a game is still taken to be the one being filmed. */
+    private static final int GAME_MINUTES = 75;
+
     static final class Options {
         /** Where the allowance is set up, on the web. */
         String setupUrl;
@@ -136,14 +139,45 @@ final class Ttt {
         final List<Game> games = new ArrayList<>();
         final List<Camera> cameras = new ArrayList<>();
 
-        /** The game to offer: today's, else the first, which may be none. */
-        int likely(String today) {
+        /**
+         * The game to offer. Of today's: the first by kick-off that is not long over (`now` is the minute of the day), else the
+         * last; without times, the first. No game today: the first of all, which may be none.
+         */
+        int likely(String today, int now) {
+            int next = -1;
+            int last = -1;
+            int untimed = -1;
             for (int i = 0; i < games.size(); i++) {
-                if (today.equals(games.get(i).date)) {
-                    return i;
+                if (!today.equals(games.get(i).date)) {
+                    continue;
+                }
+                int at = minute(games.get(i).time);
+                if (at < 0) {
+                    untimed = untimed < 0 ? i : untimed;
+                    continue;
+                }
+                if (at + GAME_MINUTES >= now && (next < 0 || at < minute(games.get(next).time))) {
+                    next = i;
+                }
+                if (last < 0 || at > minute(games.get(last).time)) {
+                    last = i;
                 }
             }
-            return 0;
+            return next >= 0 ? next : last >= 0 ? last : Math.max(untimed, 0);
+        }
+
+        /** "10:00" or "1:30 PM" as the minute of the day, or -1. */
+        private static int minute(String time) {
+            java.util.regex.Matcher at = java.util.regex.Pattern.compile("(?i)^\\s*(\\d{1,2}):(\\d{2})(:\\d{2})?\\s*([ap])?")
+                    .matcher(time == null ? "" : time);
+            if (!at.find()) {
+                return -1;
+            }
+            int hour = Integer.parseInt(at.group(1));
+            if (at.group(4) != null) {
+                hour = hour % 12 + (at.group(4).equalsIgnoreCase("p") ? 12 : 0);
+            }
+            return hour * 60 + Integer.parseInt(at.group(2));
         }
     }
 

@@ -43,6 +43,9 @@ final class FindCamera {
         /** The camera in hand is not where it was: the ways to another one must be in sight. */
         void reveal();
 
+        /** A saved camera was tapped: the Camera card must be in sight. */
+        void showCamera();
+
         /** Nothing was found: typing the address is the other way. */
         void offerTyping();
 
@@ -61,7 +64,7 @@ final class FindCamera {
     private final Button wifi;
     private final LinearLayout list;
     /** The cameras saved with the person's account, by name. */
-    private final LinearLayout mine;
+    final LinearLayout mine;
     private String shownMine = "";
     private List<Ttt.Camera> account = new ArrayList<>();
     /** Cameras whose saved password did not work, and those already asked for one by itself. */
@@ -255,7 +258,11 @@ final class FindCamera {
         }
         find.setVisibility(visibility);
         list.setVisibility(visibility);
-        mine.setVisibility(visibility);
+    }
+
+    /** Looks for cameras, as "Find camera" does. */
+    void find() {
+        search(null);
     }
 
     /**
@@ -319,11 +326,13 @@ final class FindCamera {
         for (int i = 0; i < cameras.size(); i++) {
             Ttt.Camera one = cameras.get(i);
             String title = titles.get(i);
-            look.add(mine, look.button(title, Look.Kind.OUTLINE, v -> pickSaved(one, title)), 8);
+            LinearLayout row = look.add(mine, look.row(), 8);
+            row.addView(look.button(title, Look.Kind.OUTLINE, v -> pickSaved(one, title)),
+                    new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1));
             if (one.hasPassword) {
-                look.add(mine, look.text(screen.getString(R.string.password_saved), 13, look.quiet), 4);
-                look.add(mine, look.button(screen.getString(R.string.password_remove), Look.Kind.PLAIN,
-                        v -> askRemove(one, title)), 4);
+                Button more = look.button("\u22EE", Look.Kind.PLAIN, v -> askRemove(one, title));
+                more.setContentDescription(screen.getString(R.string.password_remove));
+                row.addView(more, new LinearLayout.LayoutParams(look.dp(56), LinearLayout.LayoutParams.WRAP_CONTENT));
             }
         }
     }
@@ -333,6 +342,7 @@ final class FindCamera {
         if (busy) {
             return;
         }
+        chosen.showCamera();
         String note = camera.id == null ? null : screen.getString(R.string.password_will_save);
         java.util.function.Consumer<String> typed = password -> logInSaved(camera, name, password, false);
         if (!camera.hasPassword || refused.contains(camera.id)) {
@@ -530,10 +540,10 @@ final class FindCamera {
     /** `note` says where the password goes besides the camera, or is null when it goes nowhere else. */
     private void askPassword(String name, String note, java.util.function.Consumer<String> then) {
         EditText typed = look.input(InputType.TYPE_TEXT_VARIATION_PASSWORD);
-        new AlertDialog.Builder(screen).setTitle(screen.getString(R.string.find_password, name)).setMessage(note).setView(look.hidden(typed, R.string.secret_camera))
+        look.askSecret(new AlertDialog.Builder(screen).setTitle(screen.getString(R.string.find_password, name)).setMessage(note)
                 .setNegativeButton(R.string.seam_not_now, null)
-                .setPositiveButton(android.R.string.ok, (dialog, which) -> then.accept(typed.getText().toString()))
-                .show();
+                .setPositiveButton(android.R.string.ok, (dialog, which) -> then.accept(typed.getText().toString())),
+                typed, R.string.secret_camera);
     }
 
     private void logIn(Finder.Found camera, String name, String password) {

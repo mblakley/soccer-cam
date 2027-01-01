@@ -351,16 +351,28 @@ final class Checks {
     }
 
     private static void setup() {
-        check(Setup.missing("", false, "", false, false) == Setup.Need.CAMERA && Setup.missingCount("", false, "", true, false) == 3,
-                "the camera is asked for first");
-        check(Setup.missing("192.168.8.100", true, "key", false, false) == Setup.Need.PASSWORD
-                && Setup.missingCount("192.168.8.100", true, "key", false, false) == 1
-                && Setup.missingCount("192.168.8.100", true, "", true, false) == 3,
-                "a camera that has not taken a password is still to be set up");
-        check(Setup.missing("192.168.8.100", false, " ", false, false) == Setup.Need.STREAM, "then where the stream goes");
-        check(Setup.missing("192.168.8.100", false, "key", true, false) == Setup.Need.FIELD, "following needs the field");
-        check(Setup.missing("192.168.8.100", false, "key", true, true) == null
-                && Setup.missing("192.168.8.100", false, "key", false, false) == null, "then it can go live");
+        check(Setup.missing(true, "", false, false, null, false, false) == Setup.Need.SIGN_IN
+                && Setup.missing(false, "", false, false, null, false, false) == Setup.Need.CAMERA
+                && Setup.missingCount(true, "", false, false, null, true, false) == 3, "signing in, then the camera");
+        check(Setup.missing(false, "192.168.8.100", true, true, null, false, false) == Setup.Need.SILENT
+                && Setup.missing(false, "192.168.8.100", false, true, null, false, false) == Setup.Need.PASSWORD
+                && Setup.missingCount(false, "192.168.8.100", true, true, null, false, false) == 1,
+                "a camera that does not answer comes before its password");
+        check(Setup.missing(false, "192.168.8.100", false, false, Setup.Need.GOOGLE, true, false) == Setup.Need.GOOGLE,
+                "then the YouTube side");
+        check(Setup.missing(false, "192.168.8.100", false, false, null, true, false) == Setup.Need.FIELD, "following needs the field");
+        check(Setup.missing(false, "192.168.8.100", false, false, null, true, true) == null
+                && Setup.missingCount(false, "192.168.8.100", false, false, null, false, false) == 0, "then it can go live");
+        Ttt.Options day = new Ttt.Options();
+        for (String at : new String[] {"9:00", "1:30 PM", "11:00"}) {
+            Ttt.Game game = new Ttt.Game();
+            game.date = "2027-01-03";
+            game.time = at;
+            day.games.add(game);
+        }
+        check(day.likely("2027-01-03", 8 * 60) == 0 && day.likely("2027-01-03", 10 * 60) == 0
+                && day.likely("2027-01-03", 10 * 60 + 30) == 2 && day.likely("2027-01-03", 13 * 60) == 1
+                && day.likely("2027-01-03", 23 * 60) == 1, "the game by its kick-off");
         Ttt.Camera a = account("a", "S1", "North", null, true);
         Ttt.Camera b = account("b", null, "soccer-cam", "192.168.8.100", false);
         Ttt.Camera c = account("c", "", "soccer-cam", null, false);
@@ -553,7 +565,7 @@ final class Checks {
         check(options.games.get(0).streamTitle(day).equals("BU15 vs Lakefront SC, January 3")
                 && options.games.get(2).streamTitle(day).equals("BU15, January 3")
                 && options.games.get(3).streamTitle(day).equals("Soccer-Cam live, January 3"), "the broadcast's title");
-        check(options.likely("2027-01-09") == 1 && options.likely("2027-02-01") == 0, "today's game is offered");
+        check(options.likely("2027-01-09", 600) == 1 && options.likely("2027-02-01", 600) == 0, "today's game is offered");
         check(options.cameras.size() == 1 && options.cameras.get(0).address == null, "the saved cameras");
         check(options.cameras.get(0).id.equals("c-1") && options.cameras.get(0).hasPassword, "a camera with a saved password");
         check("made-up".equals(ttt.cameraPassword("c-1")) && ttt.cameraPassword("c-2") == null, "fetched, or none");

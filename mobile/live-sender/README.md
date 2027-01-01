@@ -6,8 +6,13 @@ part of a Soccer-Cam release.
 
 ## The screens
 
-- Before the game there is one card for each thing to set up (Camera, Internet, YouTube, Picture) with a mark and one line, and
-  Tools (line up the two pictures, test this phone). The button at the bottom is "Go live", or names what is still missing.
+- Before the game, signed in, the game to stream is at the top, picked by its kick-off time; one already streamed from this
+  phone is marked. Below it are the Camera and Picture cards, one line each, which open by themselves when something needs
+  doing, and Tools (line up the two pictures, test this phone). An Internet card shows only when there is no internet.
+- The one button at the bottom names the next step and does it: sign in, find the camera, try a camera that does not answer,
+  its password, the Google permission, mark the field. It says "Go live" only when a tap goes live, and then makes the YouTube
+  stream for the game if there is none.
+- "Settings" holds signing out, the stream key and watch link, the account's saved cameras, the Internet card and the look.
 - While a stream runs the screen shows the time on air, whether the camera and the internet are all right, the data used, the
   view's controls, and "Stop streaming", which asks first. "Lock" covers the controls against pocket taps; hold to unlock.
 - With a watch link pasted, "Watch" opens it in the YouTube app or the browser and "Share link" sends it. Watching on the
@@ -115,9 +120,9 @@ A camera with HTTP switched off is not found: type its address. Tried against ma
 
 ## The YouTube stream
 
-Two ways, both on the YouTube card.
+Two ways.
 
-**A pasted stream key** (no account needed): paste the key from YouTube Studio (studio.youtube.com: Create, Go live). A key does
+**A pasted stream key** (no account needed, "Use a stream key instead"): paste the key from YouTube Studio (studio.youtube.com: Create, Go live). A key does
 not tell where to watch, so the game's watch link can be pasted too; "Watch" and "Share link" then appear.
 
 **Team Tech Tools** (for accounts it is switched on for, and a camera manager of a team):
@@ -125,14 +130,14 @@ not tell where to watch, so the game's watch link can be pasted too; "Watch" and
 1. "Sign in to Team Tech Tools" opens the browser: Soccer-Cam's own device sign-in.
 2. "Sign in with Google" shows Google's own permission sheet (Play services, `AuthorizationClient`, YouTube only). The
    permission stays on the phone; Team Tech Tools never gets a Google token or a stream key.
-3. Pick a game or team and tap "New YouTube stream". The app itself makes an unlisted broadcast on your channel, not made for
+3. Pick a game or team and tap "Go live". The app itself makes an unlisted broadcast on your channel, not made for
    kids, with "Follow this team on Team Tech Tools: https://www.teamtechtools.com" as its description, that goes live when pictures arrive, and fills in its address without showing it. "Watch" and "Share link" use its link.
 4. Once YouTube says it is live, the app tells Team Tech Tools the watch link, the game and when the broadcast began (later, if it can't be reached).
    With a pasted stream key it does the same with the pasted watch link.
 
 Stopping a stream that went live ends it at YouTube (later, if YouTube can't be reached then); one that never got a picture out
-is kept for another try until "End this stream". The account's saved cameras are listed under "Find camera": tap one and type
-its password.
+is kept for another try until "End this stream", or until the next day. The account's saved cameras are listed in Settings:
+tap one to connect to it.
 
 Every YouTube request names your own Google project (`x-goog-user-project`), whose id Team Tech Tools holds for the account
 (Soccer-Cam sends it after "Set up my allowance", or it is set on the web), so that it uses your own daily allowance. Without
@@ -140,7 +145,7 @@ that id the app makes no YouTube call. The Google account chosen on the phone mu
 project needs the YouTube Data API. Google knows the app by its package name and signing key (an Android OAuth client).
 
 - `Ttt` and `YouTube` hold the calls (plain Java), `Callback` takes the browser back on this phone only, `GoogleAccess` asks for
-  the permission, `TttPhone` keeps things, `TttPanel` is the card's part. The Team Tech Tools session is encrypted with a key in
+  the permission, `TttPhone` keeps things, `TttPanel` is the part at the top of the screen. The Team Tech Tools session is encrypted with a key in
   the Android Keystore. The stream's address, which holds the key, is kept in memory only and asked from YouTube again after a
   restart.
 - The service's address is `https://api.teamtechtools.com`. A debuggable build takes another one over adb (`--es ttt <https

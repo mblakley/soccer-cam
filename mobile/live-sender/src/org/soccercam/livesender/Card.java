@@ -59,6 +59,18 @@ final class Card extends LinearLayout {
         }
     }
 
+    private boolean needed;
+
+    /** Opens when something on it starts to need doing, and with `close` folds away when that is done. A tap still works. */
+    void need(boolean now, boolean close) {
+        if (now != needed) {
+            needed = now;
+            if (now || close) {
+                open(now);
+            }
+        }
+    }
+
     void show(Mark state, String line) {
         int color = state == Mark.DONE ? look.ok : state == Mark.TO_DO ? look.warn : state == Mark.WRONG ? look.danger : look.quiet;
         mark.setText(state == Mark.DONE ? "\u2713" : state == Mark.NONE ? "\u2022\u2022\u2022" : "!");

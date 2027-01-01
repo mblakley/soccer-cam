@@ -6,21 +6,22 @@ import android.content.Intent;
 import android.net.Uri;
 import android.view.View;
 import android.widget.Button;
-import android.widget.ImageButton;
-import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.TextView;
 import java.io.IOException;
 import java.time.LocalDate;
 
 /**
- * The Team Tech Tools part of the YouTube card: sign in, let the app use your YouTube channel, pick a game, one button for a
- * new stream. A pasted stream key works without any of it.
+ * The Team Tech Tools part at the top of the screen: signing in, and the game to stream. The bottom button takes the other
+ * steps through here. A pasted stream key works without any of it.
  */
 final class TttPanel {
     /** What the screen does when something here changed. */
     interface Screen {
         void changed();
+
+        /** A pasted stream key is what the stream goes to. */
+        boolean keyed();
     }
 
     /** Kept while the app runs, so that a screen made anew does not ask again. */
@@ -29,6 +30,12 @@ final class TttPanel {
     private static boolean notOffered;
     private static String wrong;
     private static boolean busy;
+    /** A stream is being made, or its address asked for. */
+    private static boolean making;
+    /** The person picked the game: asking the service again does not change it. */
+    private static boolean pickedByHand;
+    /** Just signed in: Google's sheet comes up once by itself when the permission is still to be given. */
+    private static boolean askGoogle;
     private static int picked = -1;
     /** Whether the game picker has been on the screen: only then is the game one the person saw. */
     private static boolean offering;
@@ -36,37 +43,25 @@ final class TttPanel {
     private final Activity screen;
     private final Screen out;
     private final TextView said;
-    private final View google;
-    private final Button googleOut;
     private final Button signIn;
-    private final Button setUp;
     private final Button game;
     private final TextView gameHead;
-    private final Button make;
     private final Button end;
-    private final Button signOut;
 
-    TttPanel(Activity screen, Look look, LinearLayout card, Screen out) {
+    TttPanel(Activity screen, Look look, LinearLayout list, Screen out) {
         this.screen = screen;
         this.out = out;
-        said = look.add(card, look.text("", 15, look.text), 2);
-        signIn = look.add(card, look.button(screen.getString(R.string.ttt_sign_in), Look.Kind.OUTLINE, v -> signIn()), 6);
-        setUp = look.add(card, look.button(screen.getString(R.string.ttt_set_up), Look.Kind.MAIN, v -> openSetUp()), 6);
-        google = googleButton(look, card);
-        gameHead = look.add(card, look.text(screen.getString(R.string.ttt_team_game), 13, look.quiet), 8);
+        signIn = look.add(list, look.button(screen.getString(R.string.ttt_sign_in), Look.Kind.OUTLINE, v -> signIn()), 4);
+        gameHead = look.add(list, look.text(screen.getString(R.string.ttt_team_game), 13, look.quiet), 4);
         // Drawn as a drop-down, not as one more button: a box like the fields, its value at the left.
-        game = look.add(card, look.button("", Look.Kind.PLAIN, v -> pickGame()), 4);
-        game.setBackground(look.box(look.background, look.line, 10));
+        game = look.add(list, look.button("", Look.Kind.PLAIN, v -> pickGame()), 4);
+        game.setBackground(look.box(look.card, look.line, 12));
         game.setGravity(android.view.Gravity.START | android.view.Gravity.CENTER_VERTICAL);
         game.setTextColor(look.text);
-        make = look.add(card, look.button(screen.getString(R.string.ttt_new), Look.Kind.MAIN, v -> newStream()), 8);
-        end = look.add(card, look.button(screen.getString(R.string.ttt_end), Look.Kind.PLAIN, v -> askEnd()), 8);
-        googleOut = look.add(card, look.button(screen.getString(R.string.youtube_sign_out), Look.Kind.PLAIN, v -> {
-            GoogleAccess.forget(screen);
-            wrong = null;
-            out.changed();
-        }), 8);
-        signOut = look.add(card, look.button(screen.getString(R.string.ttt_sign_out), Look.Kind.PLAIN, v -> signOut()), 8);
+        game.setTextSize(20);
+        game.setMinHeight(look.dp(68));
+        said = look.add(list, look.text("", 15, look.text), 4);
+        end = look.add(list, look.button(screen.getString(R.string.ttt_end), Look.Kind.PLAIN, v -> askEnd()), 4);
     }
 
     /** Asks the service again what there is: on coming to the front, and after signing in. */
@@ -95,8 +90,9 @@ final class TttPanel {
                     String chosenGame = picked >= 0 && options != null && picked < options.games.size()
                             ? options.games.get(picked).title() : null;
                     options = fetched;
-                    picked = fetched.likely(LocalDate.now().toString());
-                    for (int i = 0; i < fetched.games.size(); i++) {
+                    java.time.LocalTime time = java.time.LocalTime.now();
+                    picked = fetched.likely(LocalDate.now().toString(), time.getHour() * 60 + time.getMinute());
+                    for (int i = 0; pickedByHand && i < fetched.games.size(); i++) {
                         if (fetched.games.get(i).title().equals(chosenGame)) {
                             picked = i;
                         }
@@ -133,6 +129,39 @@ final class TttPanel {
         return TttPhone.signedIn(screen) && !notOffered ? options : null;
     }
 
+    /** What the YouTube side still asks for before Go live, or null. Signed out is not asked about here. */
+    Setup.Need need() {
+        TttPhone.Chosen chosen = TttPhone.chosen(screen);
+        if (chosen != null && !chosen.id.isEmpty()) {
+            // Its address has to be asked for again after a restart.
+            return TttPhone.ingest(chosen) == null && !GoogleAccess.allowed(screen) ? Setup.Need.GOOGLE : null;
+        }
+        if (notOffered) {
+            return Setup.Need.STREAM;
+        }
+        if (options == null) {
+            return wrong != null && !busy ? Setup.Need.AGAIN : Setup.Need.ASKING;
+        }
+        if (!YouTube.allowance(options.project)) {
+            return options.setupUrl != null ? Setup.Need.SET_UP : Setup.Need.STREAM;
+        }
+        return !GoogleAccess.allowed(screen) ? Setup.Need.GOOGLE : pickedGame() == null ? Setup.Need.STREAM : null;
+    }
+
+    boolean making() {
+        return making;
+    }
+
+    void again() {
+        wrong = null;
+        refresh();
+    }
+
+    void allowGoogle() {
+        wrong = null;
+        GoogleAccess.ask(screen, out::changed);
+    }
+
     void render() {
         boolean in = TttPhone.signedIn(screen);
         // A sign-in that ended after the app was back in front: nothing else would ask.
@@ -142,26 +171,26 @@ final class TttPanel {
         }
         TttPhone.Chosen chosen = TttPhone.chosen(screen);
         boolean made = chosen != null && !chosen.id.isEmpty();
+        boolean keyed = out.keyed() && !made;
         boolean offered = in && !notOffered && options != null;
         boolean allowance = offered && YouTube.allowance(options.project);
         boolean allowed = GoogleAccess.allowed(screen);
-        boolean ready = allowance && allowed;
         String text;
         if (SignInService.waiting()) {
             text = screen.getString(R.string.ttt_waiting);
         } else if (made) {
             text = screen.getString(TttPhone.ingest(chosen) != null ? R.string.ttt_filled : R.string.ttt_again, chosen.title);
+        } else if (keyed) {
+            text = screen.getString(R.string.key_used);
         } else if (!in) {
-            text = SignInService.failed() != null ? SignInService.failed() : screen.getString(R.string.ttt_why);
-        } else if (busy) {
-            text = screen.getString(R.string.ttt_asking);
+            text = SignInService.failed() != null ? SignInService.failed() : "";
         } else if (wrong != null) {
             text = wrong;
-        } else if (ready) {
-            text = "";
-        } else if (allowance) {
+        } else if (busy && options == null) {
+            text = screen.getString(R.string.ttt_asking);
+        } else if (allowance && !allowed) {
             text = GoogleAccess.failed() != null ? GoogleAccess.failed() : screen.getString(R.string.youtube_why);
-        } else if (offered) {
+        } else if (offered && !allowance) {
             text = screen.getString(R.string.ttt_no_allowance);
         } else {
             text = "";
@@ -170,73 +199,77 @@ final class TttPanel {
             said.setText(text);
         }
         show(said, !text.isEmpty());
-        show(signIn, !in);
-        show(setUp, !made && offered && !allowance && options.setupUrl != null);
-        show(google, !made && allowance && !allowed);
-        show(googleOut, in && allowed);
-        offering |= !made && ready;
-        show(gameHead, !made && ready);
-        show(game, !made && ready);
-        show(make, !made && ready);
-        if (ready && picked >= 0 && picked < options.games.size()) {
-            String title = screen.getString(R.string.ttt_for, options.games.get(picked).title());
+        show(signIn, !in && !keyed);
+        boolean picking = offered && !made && !keyed;
+        offering = picking;
+        show(gameHead, picking);
+        show(game, picking);
+        if (picking && pickedGame() != null) {
+            String title = screen.getString(R.string.ttt_for, label(pickedGame()));
             if (!title.contentEquals(game.getText())) {
                 game.setText(title);
             }
         }
-        make.setEnabled(!busy);
-        game.setEnabled(!busy);
+        game.setEnabled(!making);
         show(end, made && SendService.job == null);
-        show(signOut, in);
+        if (askGoogle && allowance && screen.hasWindowFocus()) {
+            askGoogle = false;
+            if (!allowed) {
+                allowGoogle();
+            }
+        }
+    }
+
+    private String label(Ttt.Game one) {
+        return TttPhone.streamed(screen, one.gameId) ? screen.getString(R.string.ttt_streamed, one.title()) : one.title();
     }
 
     private static void show(View view, boolean shown) {
         view.setVisibility(shown ? View.VISIBLE : View.GONE);
     }
 
-    /** Google's own "Sign in with Google" button, from its branding download, light or dark with the app. */
-    private View googleButton(Look look, LinearLayout list) {
-        ImageButton b = new ImageButton(screen);
-        b.setImageResource(look.sun ? R.drawable.google_light : R.drawable.google_dark);
-        b.setContentDescription(screen.getString(R.string.youtube_sign_in));
-        b.setBackground(null);
-        b.setAdjustViewBounds(true);
-        b.setScaleType(ImageView.ScaleType.FIT_CENTER);
-        // A 40 dp button in a 48 dp high touch area.
-        float dp = screen.getResources().getDisplayMetrics().density;
-        b.setPadding(0, (int) (4 * dp), 0, (int) (4 * dp));
-        b.setMaxHeight((int) (48 * dp));
-        b.setOnClickListener(v -> {
-            wrong = null;
-            GoogleAccess.ask(screen, out::changed);
-        });
-        return look.add(list, b, 6);
-    }
-
-    private void signIn() {
+    void signIn() {
         wrong = null;
         notOffered = false;
         options = null;
+        askGoogle = true;
         SignInService.start(screen);
         out.changed();
     }
 
-    private void signOut() {
-        offering = false;
-        TttPhone.forget(screen);
-        options = null;
-        notOffered = false;
+    void askSignOut() {
+        new AlertDialog.Builder(screen).setTitle(R.string.ttt_sign_out_ask).setMessage(R.string.ttt_sign_out_what)
+                .setNegativeButton(R.string.seam_not_now, null)
+                .setPositiveButton(R.string.ttt_sign_out_yes, (dialog, which) -> {
+                    // The stream in hand is ended at YouTube first: signed out, nothing would remember it.
+                    TttPhone.end(screen);
+                    offering = false;
+                    askGoogle = false;
+                    TttPhone.forget(screen);
+                    options = null;
+                    notOffered = false;
+                    wrong = null;
+                    out.changed();
+                }).show();
+    }
+
+    void signOutGoogle() {
+        GoogleAccess.forget(screen);
         wrong = null;
         out.changed();
     }
 
-    private void openSetUp() {
+    void openSetUp() {
         if (options != null && options.setupUrl != null && options.setupUrl.startsWith("https://")) {
             try {
                 screen.startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(options.setupUrl)));
             } catch (android.content.ActivityNotFoundException e) {
-                said.setText(options.setupUrl);
+                wrong = options.setupUrl;
+                out.changed();
             }
+        } else {
+            wrong = screen.getString(R.string.ttt_no_allowance);
+            out.changed();
         }
     }
 
@@ -246,20 +279,22 @@ final class TttPanel {
         }
         String[] titles = new String[options.games.size()];
         for (int i = 0; i < titles.length; i++) {
-            titles[i] = options.games.get(i).title();
+            titles[i] = label(options.games.get(i));
         }
         new AlertDialog.Builder(screen).setTitle(R.string.ttt_pick).setSingleChoiceItems(titles, picked, (dialog, which) -> {
             picked = which;
+            pickedByHand = true;
             dialog.dismiss();
             render();
         }).setNegativeButton(R.string.seam_not_now, null).show();
     }
 
-    private void newStream() {
+    /** Makes the stream for the game on the screen, then goes on. */
+    void create(Runnable then) {
         Ttt.Game chosen = pickedGame();
-        if (chosen != null) {
+        if (chosen != null && options != null) {
             String project = options.project;
-            work(() -> TttPhone.make(screen.getApplicationContext(), project, chosen), null);
+            work(() -> TttPhone.make(screen.getApplicationContext(), project, chosen), then);
         }
     }
 
@@ -273,10 +308,10 @@ final class TttPanel {
     }
 
     private void work(Work what, Runnable then) {
-        if (busy) {
+        if (making) {
             return;
         }
-        busy = true;
+        making = true;
         wrong = null;
         out.changed();
         TttPhone.WORK.execute(() -> {
@@ -287,19 +322,19 @@ final class TttPanel {
                 failed = e;
             }
             Exception problem = failed;
-            done(() -> {
+            screen.runOnUiThread(() -> {
+                making = false;
+                if (screen.isDestroyed()) {
+                    return;
+                }
+                out.changed();
                 if (problem == null) {
-                    if (then != null && !screen.isDestroyed()) {
-                        then.run();
-                    }
+                    then.run();
                     return;
                 }
                 wrong = TttPhone.why(problem);
-                // With a stream in hand this card shows its name, so the reason goes in front of the person.
-                if (then != null && !screen.isDestroyed()) {
-                    new AlertDialog.Builder(screen).setMessage(TttPhone.why(problem))
-                            .setPositiveButton(android.R.string.ok, null).show();
-                }
+                // The reason goes in front of the person.
+                new AlertDialog.Builder(screen).setMessage(wrong).setPositiveButton(android.R.string.ok, null).show();
             });
         });
     }

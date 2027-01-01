@@ -197,6 +197,10 @@ public final class SendService extends Service {
     public void onDestroy() {
         handler.removeCallbacksAndMessages(null);
         if (running != null) {
+            // A pasted watch link was for this game, which is over; after a failure the same game may go on.
+            if (stream == null && sendingSince != null && running.air() != Job.Air.FAILED) {
+                getSharedPreferences("settings", MODE_PRIVATE).edit().putBoolean("watchDone", true).apply();
+            }
             Log.i("SoccerCamLive", "stopping " + running.summary());
             running.stop();
             wifi.release();

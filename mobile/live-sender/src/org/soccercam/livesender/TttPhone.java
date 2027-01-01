@@ -38,6 +38,8 @@ final class TttPhone {
         String watchUrl = "";
         /** Pictures have gone out on it, so stopping the stream ends it. */
         boolean wentLive;
+        /** The day it was made. */
+        String day = "";
     }
 
     interface Call<T> {
@@ -213,6 +215,7 @@ final class TttPhone {
         chosen.title = saved.getString("title", "");
         chosen.watchUrl = saved.getString("watch", "");
         chosen.wentLive = saved.getBoolean("live", false);
+        chosen.day = saved.getString("day", "");
         return chosen;
     }
 
@@ -220,12 +223,12 @@ final class TttPhone {
         prefs(context).edit().putString("request", chosen.request).putString("team", chosen.teamId).putString("stream", chosen.stream)
                 .putString("project", chosen.project)
                 .putString("game", chosen.gameId).putString("id", chosen.id).putString("title", chosen.title)
-                .putString("watch", chosen.watchUrl).putBoolean("live", chosen.wentLive).apply();
+                .putString("watch", chosen.watchUrl).putBoolean("live", chosen.wentLive).putString("day", chosen.day).apply();
     }
 
     static synchronized void drop(Context context) {
         prefs(context).edit().remove("request").remove("stream").remove("project").remove("team").remove("game").remove("id").remove("title")
-                .remove("watch").remove("live").apply();
+                .remove("watch").remove("live").remove("day").apply();
         ingest = null;
         ingestOf = null;
     }
@@ -257,6 +260,7 @@ final class TttPhone {
         chosen.project = project;
         chosen.title = title;
         chosen.watchUrl = YouTube.watch(made.video);
+        chosen.day = java.time.LocalDate.now().toString();
         keep(context, chosen);
         ingest = made.destination;
         ingestOf = made.video;
@@ -278,6 +282,24 @@ final class TttPhone {
         if (chosen != null && chosen.id.equals(id) && !chosen.wentLive) {
             chosen.wentLive = true;
             keep(context, chosen);
+            if (chosen.gameId != null) {
+                Set<String> streamed = set(context, "streamed");
+                streamed.add(chosen.gameId);
+                prefs(context).edit().putStringSet("streamed", streamed).apply();
+            }
+        }
+    }
+
+    /** Whether pictures have gone out for this game from this phone. */
+    static boolean streamed(Context context, String gameId) {
+        return gameId != null && set(context, "streamed").contains(gameId);
+    }
+
+    /** A stream of an earlier day that never went live is over: its title and game are not today's. */
+    static void expire(Context context) {
+        Chosen chosen = chosen(context);
+        if (chosen != null && !chosen.wentLive && !chosen.day.equals(java.time.LocalDate.now().toString())) {
+            end(context);
         }
     }
 

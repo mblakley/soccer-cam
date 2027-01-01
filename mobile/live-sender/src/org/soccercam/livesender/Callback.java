@@ -82,6 +82,8 @@ final class Callback implements Closeable {
         boolean ok = said != null;
         String page = ok ? "<!doctype html><meta name=viewport content=\"width=device-width\"><body style=\"font:20px sans-serif;"
                 + "text-align:center;padding:40px 20px\"><p>" + said + "</p><p><a href=\"" + back + "\">Back to Soccer-Cam Live</a></p>"
+                // Tried by itself; a browser that holds that back leaves the link.
+                + "<script>location.href=\"" + back + "\"</script>"
                 : "Not found";
         byte[] body = page.getBytes(StandardCharsets.UTF_8);
         out.write(("HTTP/1.1 " + (ok ? "200 OK" : "404 Not Found") + "\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: "
