@@ -50,6 +50,7 @@ final class Checks {
         router();
         routerJoins();
         fallback();
+        onTheField();
         finishing(samples.resolve("4096x1152.h265"));
         System.out.println(passed + " checks passed");
     }
@@ -1050,6 +1051,46 @@ final class Checks {
             what = e.getMessage();
         }
         check(what.contains("way 0 is down.") && what.contains("way 1 is down."), "says why neither works: " + what);
+    }
+
+    /** While following, the view shows nothing beside the marked field, however far the follower leans. */
+    private static void onTheField() {
+        // A narrow field in the middle, as a screen in a room.
+        double[][] marks = {{0.31, 0.62}, {0.5, 0.66}, {0.68, 0.62}, {0.68, 0.38}, {0.5, 0.35}, {0.31, 0.38}};
+        double[] on = Outline.bounds(Outline.field(marks));
+        check(Math.abs(on[0] - 0.31) < 0.005 && Math.abs(on[2] - 0.68) < 0.005, "the field's ends: " + on[0] + " " + on[2]);
+        ViewPath path = new ViewPath(7680, 2160, 1920, 1080);
+        Dewarp dewarp = new Dewarp(7680, 2160, 1920, 1080);
+        path.within(on);
+        for (double goal : new double[] {0.25, 0.75, 0, 1, 0.5}) {
+            path.lookAt(goal, 0.5, 0);
+            ViewPath.Box box = null;
+            for (int t = 0; t < 200; t++) {
+                box = path.at((long) (goal * 1_000_000) + t * 100L + 10_000_000);
+                check(box.left > on[0] - 1e-6 && box.right < on[2] + 1e-6, "on the field: " + box.left + " " + box.right);
+            }
+            for (int tilt : new int[] {0, 20, 35}) {
+                double[] seen = dewarp.seen(dewarp.view(box, tilt, on));
+                check(seen[0] > on[0] - 0.006 && seen[2] < on[2] + 0.006,
+                        "straightened, on the field: " + seen[0] + " " + seen[2] + " at tilt " + tilt);
+            }
+        }
+        // Narrower than the closest view: centred on it.
+        double[] tiny = {0.55, 0.4, 0.65, 0.6};
+        ViewPath close = new ViewPath(7680, 2160, 1920, 1080);
+        close.within(tiny);
+        close.lookAt(0, 0.5, 0);
+        ViewPath.Box box = close.at(0);
+        check(Math.abs((box.left + box.right) / 2 - 0.6) < 1e-6 && Math.abs(box.right - box.left - close.narrowest) < 1e-6,
+                "centred on a tiny field");
+        double[] seen = dewarp.seen(dewarp.view(box, 20, tiny));
+        check(Math.abs((seen[0] + seen[2]) / 2 - 0.6) < 0.01, "straightened too: " + seen[0] + " " + seen[2]);
+        close.within(null);
+        close.lookAt(0, 0.5, 0);
+        for (int t = 1; t < 200; t++) {
+            box = close.at(t * 100L);
+        }
+        check(box.left < 0.01, "free again without a field");
     }
 
     /** A server that takes the stream and then stops reading, like a mobile connection that has died without a word. */

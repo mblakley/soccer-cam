@@ -68,6 +68,8 @@ final class Relay implements Job {
         private volatile double y = 0.5;
         private volatile double zoom;
         private volatile boolean following;
+        /** Where the marked field is; while following, the view stays on it. */
+        volatile double[] field;
 
         CutSettings(int width, int height, int bitsPerSecond) {
             this.width = width;
@@ -120,6 +122,7 @@ final class Relay implements Job {
             ViewPath to = path;
             if (to != null) {
                 to.settle(following ? ViewPath.FOLLOW_SETTLE_MS : ViewPath.SETTLE_MS);
+                to.within(following ? field : null);
                 to.lookAt(x, y, zoom);
             }
         }

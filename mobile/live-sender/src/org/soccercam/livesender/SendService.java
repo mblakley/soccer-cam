@@ -47,6 +47,7 @@ public final class SendService extends Service {
     /** Lets the relay follow the play by itself: `small` is the camera's small stream, `field` where the field is in it. */
     static Relay following(Context context, Relay relay, String small, RtspSource.Login login, boolean split, boolean[] field) {
         relay.follower = new Scout(small, login, toCamera(context, split), SmallStream::read, field, VIEW);
+        VIEW.field = Outline.bounds(field);
         VIEW.following(true);
         return relay;
     }

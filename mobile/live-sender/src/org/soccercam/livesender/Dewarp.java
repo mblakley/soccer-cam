@@ -108,6 +108,58 @@ final class Dewarp {
         return fit(fits, yaw, down, tilt);
     }
 
+    /**
+     * The same, but showing nothing left or right of the field, and above or below it only where the view is higher than the
+     * field. It gets narrower for that, down to the closest view; one still wider than the field is centred on it. `on` is the
+     * field's left, top, right and bottom in the picture, or null.
+     */
+    View view(ViewPath.Box box, double tiltDegrees, double[] on) {
+        View view = view(box, tiltDegrees);
+        if (on == null) {
+            return view;
+        }
+        double tilt = Math.toRadians(tiltDegrees);
+        double closest = Math.min(CLOSEST, most);
+        for (int i = 0; i < STEPS; i++) {
+            double[] seen = seen(view);
+            double across = view.across;
+            if (seen[2] - seen[0] > on[2] - on[0] + 0.001) {
+                across = Math.max(closest, across * Math.max(0.8, (on[2] - on[0]) / (seen[2] - seen[0])));
+            }
+            double yaw = view.yaw + off(seen[0], seen[2], on[0], on[2]) * PICTURE_ACROSS;
+            double down = view.down + off(seen[1], seen[3], on[1], on[3]) * pictureUpDown;
+            View next = fit(across, yaw, down, tilt);
+            if (next == null) {
+                break;
+            }
+            view = next;
+        }
+        return view;
+    }
+
+    /** How far to move what is seen from `low` to `high` so that it lies in the field, or on its middle when it is larger. */
+    private static double off(double low, double high, double from, double to) {
+        if (high - low >= to - from) {
+            return (from + to - low - high) / 2;
+        }
+        return low < from ? from - low : high > to ? to - high : 0;
+    }
+
+    /** Left, top, right and bottom of what the view takes from the picture. */
+    double[] seen(View view) {
+        double[] all = {1, 1, 0, 0};
+        for (int i = 0; i < SIDE; i++) {
+            double s = 2.0 * i / (SIDE - 1) - 1;
+            for (double[] at : new double[][] {source(view, s, -1), source(view, s, 1), source(view, -1, s), source(view, 1, s)}) {
+                all[0] = Math.min(all[0], at[0]);
+                all[1] = Math.min(all[1], at[1]);
+                all[2] = Math.max(all[2], at[0]);
+                all[3] = Math.max(all[3], at[1]);
+            }
+        }
+        return all;
+    }
+
     /** The view of this width nearest to the asked place, or null if it is too wide to fit there. */
     private View fit(double across, double yaw, double down, double tilt) {
         double halfX = Math.tan(across / 2);

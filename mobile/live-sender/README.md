@@ -22,7 +22,8 @@ part of a Soccer-Cam release.
   four times a second and without a model. Meanwhile `HoldBack` keeps the full picture for 5 seconds, still encoded, so the view is
   there when the play arrives. Viewers see everything 5 seconds later. Stop lets
   those last 5 seconds out before it ends; a second tap ends at once, and without internet it ends by itself after 15 seconds. A person marks the field once with six taps (`Outline`);
-  moving a slider takes the view over. If the small stream fails, the view stays where it is and the live stream goes on.
+  moving a slider takes the view over. While it follows, the view shows nothing left or right of the marked field
+  and zooms in for that; a field narrower than the closest view is held in the middle. If the small stream fails, the view stays where it is and the live stream goes on.
 - `PhoneTest` ("Test this phone") runs a generated 7680x2160 clip through the cut-out for 100 minutes and notes speed, delay,
   battery and heat every minute. It needs no camera and sends nothing, so it says nothing about Wi-Fi or mobile internet.
 - "Camera over Wi-Fi, stream over mobile data" is for a field: the phone is on a Wi-Fi that has the camera but no internet.

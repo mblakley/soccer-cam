@@ -340,7 +340,7 @@ final class CutOut implements Relay.VideoStage {
                 return false;
             }
         }
-        Dewarp.View view = dewarp.view(box, settings.tilt);
+        Dewarp.View view = dewarp.view(box, settings.tilt, path.within());
         GLES20.glUseProgram(straight);
         GLES20.glUniformMatrix4fv(GLES20.glGetUniformLocation(straight, "m"), 1, false, matrix, 0);
         GLES20.glUniformMatrix3fv(GLES20.glGetUniformLocation(straight, "turn"), 1, false, view.turn, 0);
