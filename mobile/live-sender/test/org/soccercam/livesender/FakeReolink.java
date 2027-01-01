@@ -118,6 +118,8 @@ final class FakeReolink implements AutoCloseable {
             socket.getOutputStream().write("HTTP/1.1 200 OK\r\nContent-Type: image/jpeg\r\n\r\n".getBytes(StandardCharsets.UTF_8));
             socket.getOutputStream().write(jpeg);
             return;
+        } else if (command.equals("GetDevInfo")) {
+            more = "\"value\":{\"DevInfo\":{\"name\":\"Pole camera\",\"model\":\"Reolink Duo 3 PoE\",\"serial\":\"S-1\"}}";
         } else if (command.equals("Logout")) {
             logins.remove(token);
         } else if (command.equals("SetStitch")) {

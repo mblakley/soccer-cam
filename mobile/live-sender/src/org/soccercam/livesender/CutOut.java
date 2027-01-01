@@ -336,7 +336,7 @@ final class CutOut implements Relay.VideoStage {
             try {
                 straight = program(STRAIGHT_VERTEX, STRAIGHT_FRAGMENT);
             } catch (IllegalStateException e) {
-                fail("The phone can't straighten the picture: untick Straighten the picture");
+                fail("The phone can't straighten the picture: switch off Straighten the picture");
                 return false;
             }
         }

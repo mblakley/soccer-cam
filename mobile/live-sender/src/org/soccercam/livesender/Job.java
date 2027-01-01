@@ -36,6 +36,20 @@ interface Job {
         return 0;
     }
 
+    /** The numbers behind {@link #text}, for the tiles of the live screen; null when a job has none. */
+    final class Reading {
+        String camera = "";
+        String internet = "";
+        boolean mobile;
+        /** The connection is slow, and the picture softer for it. */
+        boolean slow;
+        long bytes;
+    }
+
+    default Reading reading() {
+        return null;
+    }
+
     /** True once nothing is left to do, so that the phone may sleep again. */
     default boolean finished() {
         return false;

@@ -7,14 +7,24 @@ final class Addresses {
     /** From a Reolink camera's number address: the full picture for the cut-out, or the small stream to pass on. */
     static String camera(String typed, boolean cut) {
         if (typed.isEmpty() || typed.contains("://")) {
-            return typed;
+            return !cut && dahua(typed) ? typed.replace("subtype=0", "subtype=1") : typed;
         }
         return "rtsp://" + typed + (typed.contains(":") ? "" : ":554") + "/h264Preview_01_" + (cut ? "main" : "sub");
     }
 
     /** The same camera's small stream, or null when the address does not tell. */
     static String small(String camera) {
-        return camera.contains("Preview_01_main") ? camera.replace("Preview_01_main", "Preview_01_sub") : null;
+        return camera.contains("Preview_01_main") ? camera.replace("Preview_01_main", "Preview_01_sub")
+                : dahua(camera) && camera.contains("subtype=0") ? camera.replace("subtype=0", "subtype=1") : null;
+    }
+
+    private static boolean dahua(String address) {
+        return address.contains("/cam/realmonitor");
+    }
+
+    /** Whether the password field is needed: not for a full address, except a Dahua's without one written into it. */
+    static boolean needsPassword(String typed) {
+        return !typed.contains("://") || dahua(typed) && !typed.contains("@");
     }
 
     /** The camera's own address in what was typed, or empty. */

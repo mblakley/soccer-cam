@@ -104,6 +104,24 @@ final class PhoneRoute extends ConnectivityManager.NetworkCallback implements Ro
         throw new IOException("This Wi-Fi names no router");
     }
 
+    /** The phone's own address on this network, with the size of the network. */
+    LinkAddress address() throws IOException {
+        LinkProperties link = manager.getLinkProperties(network());
+        if (link != null) {
+            for (LinkAddress address : link.getLinkAddresses()) {
+                if (address.getAddress() instanceof Inet4Address) {
+                    return address;
+                }
+            }
+        }
+        throw new IOException("This Wi-Fi gave the phone no address");
+    }
+
+    /** Sends a datagram socket over this network. */
+    void bind(java.net.DatagramSocket socket) throws IOException {
+        network().bindSocket(socket);
+    }
+
     @Override
     public Socket connect(String host, int port, int timeoutMs) throws IOException {
         Network over = network();

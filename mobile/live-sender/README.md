@@ -4,6 +4,16 @@ A small Android app that takes a camera's stream (RTSP) at the field and sends i
 YouTube Live. It either cuts a 1080p view out of the full picture, or passes an H.264 stream on unchanged. It is a test app, not
 part of a Soccer-Cam release.
 
+## The screens
+
+- Before the game there is one card for each thing to set up (Camera, Internet, YouTube, Picture) with a mark and one line, and
+  Tools (line up the two pictures, test this phone). The button at the bottom is "Go live", or names what is still missing.
+- While a stream runs the screen shows the time on air, whether the camera and the internet are all right, the data used, the
+  view's controls, and "Stop streaming", which asks first. "Lock" covers the controls against pocket taps; hold to unlock.
+- With a watch link pasted, "Watch" opens it in the YouTube app or the browser and "Share link" sends it. Watching on the
+  streaming phone uses extra data.
+- "Sun" switches to a bright, high-contrast look, "Dark" back. Colours are those of `docs/UI-DESIGN.md`.
+
 - `RtspSource` reads the camera, `RtmpSink` sends, `Relay` joins them. These are plain Java and also run on a computer.
 - `CutOut` opens the picture on the phone's video chip (H.264 or H.265), cuts out the view on the graphics chip and encodes it as
   H.264 at 5 Mbps. `ViewPath` moves the view smoothly and keeps it inside the picture. A person points it with two sliders, or it
@@ -12,7 +22,7 @@ part of a Soccer-Cam release.
   bending towards the ends. It is done on the graphics chip in the same step as the cut-out (`Dewarp`), with the model of
   `video_grouper/inference/cylindrical_view.py`: the panorama is 180 degrees wide with equal steps of angle both ways, and the
   view is a full perspective one. It only acts on a picture at least three times as wide as high (Duo 3); others are cut out as
-  before. Untick it if it misbehaves: the picture is then cut out exactly as before, also during a stream.
+  before. Switch it off if it misbehaves: the picture is then cut out exactly as before, also during a stream.
 - "Camera looks down" (20 degrees to start, 0 to 35) depends on how the camera is mounted. If the far touchline slopes when the
   view looks towards an end, move the slider until it is level. It also acts during a stream.
 - The straightened view shows nothing from outside the camera's picture. Its widest is about 80 degrees across (before: 90),
@@ -26,11 +36,11 @@ part of a Soccer-Cam release.
   and zooms in for that; a field narrower than the closest view is held in the middle. If the small stream fails, the view stays where it is and the live stream goes on.
 - `PhoneTest` ("Test this phone") runs a generated 7680x2160 clip through the cut-out for 100 minutes and notes speed, delay,
   battery and heat every minute. It needs no camera and sends nothing, so it says nothing about Wi-Fi or mobile internet.
-- "Camera over Wi-Fi, stream over mobile data" is for a field: the phone is on a Wi-Fi that has the camera but no internet.
-  `PhoneRoute` ties each connection to its own network. If one is missing, the connection fails and the app says why; ticked, it
+- Internet "Mobile data" is for a field: the phone is on a Wi-Fi that has the camera but no internet.
+  `PhoneRoute` ties each connection to its own network. If one is missing, the connection fails and the app says why; with "Mobile data" chosen, it
   never switches to the other one. Before a stream starts, the app tries both sides and shows "NOT STREAMING" with the reason if one
   does not answer. The screen shows about how much mobile data the stream has used. Switch a VPN off first.
-- Unticked, and with the phone on a Wi-Fi (no VPN), the camera is reached over that Wi-Fi and the stream goes over it too. Mobile
+- With "Wi-Fi" chosen, and the phone on a Wi-Fi (no VPN), the camera is reached over that Wi-Fi and the stream goes over it too. Mobile
   data is the reserve (`Fallback`): it is used when the Wi-Fi can't connect, or when a connection over it is lost within a minute of
   beginning. The status then says "(mobile data)". It goes back to trying the Wi-Fi after the next lost connection.
 - A sign at the top says "LIVE" with the time, in red, only while pictures are really going out, and "Starting", "Reconnecting"
@@ -42,10 +52,11 @@ part of a Soccer-Cam release.
   falls more than 4 seconds behind, pictures are left out up to the next complete one, so the stream stays close to live. Passed on
   unchanged, a stream can only leave pictures out.
 - The camera's recording is not touched: the app only reads a stream and changes no camera setting.
-- What is typed and ticked is kept on the phone: the camera's address and user name, the checkboxes and sliders, and, encrypted
+- What is typed and ticked is kept on the phone: the camera's address and user name, the switches, choices and sliders, and, encrypted
   with a key in the Android Keystore, the stream key or address (`Vault`). The app takes no part in backups. The camera password
   and the router's admin password are not saved: they are asked for once each time the app runs. The field's six marks are kept for
   12 hours, for the same game.
+- Each password and the stream key are hidden, with an eye beside the field that shows what is in it.
 - For a Reolink camera its number address is enough, and for YouTube the stream key; other cameras and servers need the full address.
 
 ## Limits
@@ -67,6 +78,26 @@ part of a Soccer-Cam release.
   real camera, not with 7680x2160, and not for a whole game. It follows movement, not the ball: a long pass or a keeper alone with the
   ball can be outside the view.
 
+## Finding the camera
+
+"Find camera" on the Camera card looks on the Wi-Fi the phone is on, also one without internet (`Finder`, after
+`video_grouper/cameras/discovery.py`): every address of that network (of a large one, the 256 around the phone) is knocked on
+at port 80 and asked without a password what it is, which tells a Reolink from a Dahua; ONVIF discovery runs beside it and adds
+names for cameras that have it on (a new Reolink has it off, and is listed by its make and address). Tapping one asks for its
+password, logs in, and shows and remembers the camera's own name. No network address is on the screen: two cameras that look
+alike are numbered, and the address, the user name and the list's addresses are under "Type the address", which opens when
+asked for or when nothing is found. The password is not kept. When a camera found this way no
+longer answers at its address, the app looks again: with the password at hand it knows it by its serial number and changes the
+address, otherwise it lists what it found to tap. A typed address (IP or name, with `:port` if needed) is never changed.
+
+A camera with HTTP switched off is not found: type its address. Tried against made-up cameras only, not yet a real one.
+
+## The YouTube stream
+
+Paste the stream key from YouTube Studio (studio.youtube.com: Create, Go live). A key does not tell where to watch, so the
+game's watch link can be pasted too; "Watch" and "Share link" then appear. The app does not sign in to Google and does not
+call YouTube's API.
+
 ## Using the place's Wi-Fi
 
 For a GL.iNet travel router with software 4.x (written for the GL-SFT1200), with the phone and the camera on the router. The
@@ -76,7 +107,7 @@ router joins the Wi-Fi of the place ("repeater") and shares it, so that the stre
 2. Tap "Use this place's Wi-Fi", type the router's admin password and log in.
 3. Tap the Wi-Fi of the place, type its password if it has one, and tap Join. The router's own Wi-Fi may drop while it does. If
    the phone moves to another Wi-Fi, the app says which one to join again, and carries on by itself when it is back.
-4. When it says "Done", tap "Stream over this Wi-Fi", which unticks the mobile data box. "Disconnect the router from this Wi-Fi"
+4. When it says "Done", tap "Stream over this Wi-Fi", which switches Internet to Wi-Fi. "Disconnect the router from this Wi-Fi"
    undoes it.
 
 - `Router` talks to the router at the Wi-Fi's gateway address, `http://<gateway>/rpc`, and changes nothing but which Wi-Fi the
