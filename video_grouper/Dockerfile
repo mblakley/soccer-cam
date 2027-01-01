@@ -84,6 +84,12 @@ RUN uv sync --frozen --no-dev --no-cache --no-install-project \
         --no-install-package mpmath
 COPY video_grouper/docker/ort-${VARIANT}.txt /tmp/ort.txt
 RUN uv pip install --python /app/.venv --no-cache --no-deps --require-hashes -r /tmp/ort.txt
+# The MIGraphX wheel's libraries ask for an executable stack, which Debian 13's
+# loader refuses ("cannot enable executable stack"). None of them needs one.
+RUN if [ "${VARIANT}" = rocm ]; then \
+        apt-get update && apt-get install -y --no-install-recommends patchelf && \
+        patchelf --clear-execstack /app/.venv/lib/python3.13/site-packages/onnxruntime/capi/*.so* ; \
+    fi
 # google-api-python-client describes every Google API (about 90 MB); the app
 # calls YouTube and Drive.
 RUN find /app/.venv/lib/python3.13/site-packages/googleapiclient/discovery_cache/documents \

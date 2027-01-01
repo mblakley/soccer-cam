@@ -44,8 +44,8 @@ jobs:
           # max_mb: the build fails when an image grows past this, uncompressed.
           - { variant: cpu, arch: amd64, runner: ubuntu-latest, max_mb: 800 }
           - { variant: cpu, arch: arm64, runner: ubuntu-24.04-arm, max_mb: 800 }
-          - { variant: cuda, arch: amd64, runner: ubuntu-latest, max_mb: 4000 }
-          - { variant: openvino, arch: amd64, runner: ubuntu-latest, max_mb: 1500 }
+          - { variant: cuda, arch: amd64, runner: ubuntu-latest, max_mb: 4500 }
+          - { variant: openvino, arch: amd64, runner: ubuntu-latest, max_mb: 1600 }
           - { variant: rocm, arch: amd64, runner: ubuntu-latest, max_mb: 15000 }
     env:
       IMAGE: soccer-cam:ci
@@ -114,7 +114,11 @@ jobs:
       env:
         MAX_MB: ${{ matrix.max_mb }}
       run: |
-        size=$(docker image inspect -f '{{.Size}}' "$IMAGE")
+        # Counted in the container: what `image inspect` calls the size depends
+        # on how the runner's Docker stores images.
+        kib=$(docker run --rm --network none --entrypoint sh "$IMAGE" -c "du -xsk / 2>/dev/null | cut -f1")
+        size=$((kib * 1024))
+        # The download: layers that are already compressed do not shrink again.
         packed=$(docker save "$IMAGE" | gzip -6 | wc -c)
         line="$VARIANT ${{ matrix.arch }}: $((packed / 1000000)) MB compressed, $((size / 1000000)) MB uncompressed"
         echo "$line" | tee -a "$GITHUB_STEP_SUMMARY"
