@@ -4,7 +4,38 @@ Each experiment has: hypothesis, method, result, conclusion. Failures are as val
 
 *Shortened on 2026-12-31:* the per-game details of the eight entries of this date were taken out after the results were written. No rule, total or verdict changed.
 
+## 2027-01-01 — Amendment 1 to the rule for the 800 random moments: they measure the release, they cannot pass it
+
+**Amended on 2027-01-01 after the commit (d480f0f7), after a records review, with 1 of 800 moments answered and no answer or prediction opened.** The review found that three of the four games had been used earlier in development. Details are kept privately. None of the four was used to train the released models. Everything not named here stays as committed.
+
+Kept privately as the same text, sha256 `cbd7987652766b8f5d1463425fd16c7db3af477fdd6e1c7b0b4b7d7dde11a5c1`.
+
+**Replaces the paragraph "If a game was used before":**
+
+> A game is excluded from release qualification if its results, recordings or audited errors informed the selection, rejection, design, tuning or validation of the release or an inherited component or design decision. Unrelated work with no identified path to the release does not disqualify a game. Where a credible path of influence remains unresolved after the documented records review, the game is excluded.
+>
+> Report all four game estimates, their equal-weight average, and the equal-weight average of eligible games. Apply the original completeness and markability requirements. The three lines and combined verdict require at least three eligible games. With fewer, report "not decided" irrespective of the observed results.
+
+- **The three-game minimum is an explicit amendment.** The committed paragraph foresaw one game told apart, and so three others as the smallest set that could qualify. It did not say what happens when more drop out.
+- **Who is eligible** is fixed by the lead in writing, from the records review, before any answer or prediction is opened. It is fixed now: one game is eligible, three are not. The list with its reasons is kept privately, sha256 `5504f7ee798378dba03ac1d7d2f6867d7c58ee12695cb3bcec8796d4f3830225`.
+- **The consequence, so that nobody is surprised later: with one eligible game the qualification will read "not decided" whatever the figures are, unless further eligible games are added by a separately ruled count.** These 800 moments give a measurement of the release on four games; they cannot pass it.
+
+**Replaces "The combined word". The result makes three statements and keeps them apart:**
+
+1. **Measurement.** What the release did on these four games: each game, and their equal-weight average, with intervals. By the same interval rules it is said whether the measurement met or missed each of the three lines, or neither. It is always called a measurement, and the combined word is not used for it.
+2. **Qualification.** The three lines and the combined word, on eligible games only. "Met on these games" if all three are met, "not met" if any is not met, otherwise "not decided"; "not decided" with fewer than three eligible games, whatever the figures.
+3. **Action, decided beforehand.** A measurement that misses either picture line on the four games, the 95% average or the floor of 85% in every game, is taken at face value as a reason not to approve. A measurement that meets them does not qualify the release without at least three eligible games. A measurement that does neither gives no action by itself.
+
+- "Misses" is by the rule's own intervals with unknown moments counted as in: the average's interval lies below 95%, or one game's interval (98.75%) lies below 85%. The near position line starts no action: the picture comes first.
+- The secondary reading "picture on markable moments" is split the same way: a measurement on the four games, and a reading on eligible games that is called only with three or more. It stays out of the combined word and starts no action.
+- "Complete" and "100 markable moments" apply to every game a statement rests on: all four for the measurement's average, every eligible game for the qualification. A game that falls short drops out of the eligible ones.
+- In which direction earlier use may have moved a game's figures is not known, and the result says so. The intervals do not cover it.
+
+**Section 5, added to "May not":** that the release is qualified or has passed an independent test, unless statement 2 says so.
+
 ## 2027-01-01 — Planned: the release on 800 random moments of four locked games, counted once
+
+*Amended the same day, before anything was opened: see the entry above. The text below is as first committed.*
 
 The full rule, committed before any prediction was opened and with one answer given, which was not read. Kept privately as the same text, sha256 `ae753cf9641bcb04d1d2438b9ef88217cf53e531e34dd7009a6799da4461a9dd`. Interval: `training/experiments/hare/share_interval.py`, tests in `tests/test_hare_share_interval.py`.
 
