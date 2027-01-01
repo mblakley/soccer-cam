@@ -80,6 +80,13 @@ part of a Soccer-Cam release.
 
 While signed in to Team Tech Tools, "Powered by Team Tech Tools" at the bottom of the setup screen opens https://www.teamtechtools.com.
 
+## Camera passwords
+
+Signed out, the camera password is not saved anywhere: it is asked for once each time the app runs. Signed in to Team Tech
+Tools, the password of one of the account's cameras is saved there (encrypted) once the camera has taken it, and filled in from
+there; the app says so where it is typed, and "Remove saved password" under the camera takes it away. On the phone it is in
+memory only.
+
 ## Finding the camera
 
 "Find camera" on the Camera card looks on the Wi-Fi the phone is on, also one without internet (`Finder`, after
@@ -108,7 +115,7 @@ not tell where to watch, so the game's watch link can be pasted too; "Watch" and
    permission stays on the phone; Team Tech Tools never gets a Google token or a stream key.
 3. Pick a game or team and tap "New YouTube stream". The app itself makes an unlisted broadcast on your channel, not made for
    kids, with "Follow this team on Team Tech Tools: https://www.teamtechtools.com" as its description, that goes live when pictures arrive, and fills in its address without showing it. "Watch" and "Share link" use its link.
-4. Once YouTube says it is live, the app tells Team Tech Tools the watch link and the game (later, if it can't be reached).
+4. Once YouTube says it is live, the app tells Team Tech Tools the watch link, the game and when the broadcast began (later, if it can't be reached).
    With a pasted stream key it does the same with the pasted watch link.
 
 Stopping a stream that went live ends it at YouTube (later, if YouTube can't be reached then); one that never got a picture out

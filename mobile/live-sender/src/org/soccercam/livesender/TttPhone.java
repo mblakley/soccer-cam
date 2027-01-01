@@ -50,7 +50,48 @@ final class TttPhone {
     /** The session as last read or written: the screen asks every second, and each reading decrypts it. */
     private static volatile String session;
 
+    /** Camera passwords fetched or saved in this run of the app: in memory only. */
+    private static final Map<String, String> PASSWORDS = new java.util.concurrent.ConcurrentHashMap<>();
+
     private TttPhone() {}
+
+    /** The camera's saved password if this run has it, or null. */
+    static String knownPassword(String cameraId) {
+        return PASSWORDS.get(cameraId);
+    }
+
+    /** The camera's password as saved with the account, or null. On the work thread. */
+    static String cameraPassword(Context context, String cameraId) throws IOException {
+        String known = PASSWORDS.get(cameraId);
+        if (known == null) {
+            known = call(context, ttt -> ttt.cameraPassword(cameraId));
+            if (known != null) {
+                PASSWORDS.put(cameraId, known);
+            }
+        }
+        return known;
+    }
+
+    static void saveCameraPassword(Context context, String cameraId, String password) throws IOException {
+        call(context, ttt -> {
+            ttt.saveCameraPassword(cameraId, password);
+            return null;
+        });
+        PASSWORDS.put(cameraId, password);
+    }
+
+    static void removeCameraPassword(Context context, String cameraId) throws IOException {
+        call(context, ttt -> {
+            ttt.removeCameraPassword(cameraId);
+            return null;
+        });
+        PASSWORDS.remove(cameraId);
+    }
+
+    /** A saved password the camera did not take: the next try asks for it. */
+    static void forgetPassword(String cameraId) {
+        PASSWORDS.remove(cameraId);
+    }
 
     private static SharedPreferences prefs(Context context) {
         return context.getSharedPreferences("ttt", Context.MODE_PRIVATE);
@@ -192,6 +233,7 @@ final class TttPhone {
     /** Signed out, or another service: what was in hand belongs to neither. */
     static void forget(Context context) {
         drop(context);
+        PASSWORDS.clear();
         // What is still to be ended at YouTube needs no Team Tech Tools, and stays.
         prefs(context).edit().remove("reports").apply();
         store(context).put("");
@@ -259,20 +301,23 @@ final class TttPhone {
         if (chosen == null || !chosen.id.equals(id)) {
             return true;
         }
-        if (!youtube(context, chosen.project, youtube -> youtube.live(id))) {
+        String startedAt = youtube(context, chosen.project, youtube -> youtube.startedAt(id));
+        if (startedAt == null) {
             return false;
         }
-        report(context, chosen.request, chosen.teamId, chosen.gameId, chosen.watchUrl);
+        report(context, chosen.request, chosen.teamId, chosen.gameId, chosen.watchUrl, startedAt);
         return true;
     }
 
     /** Tells Team Tech Tools about a stream, now or when it can next be reached. */
-    static synchronized void report(Context context, String request, String teamId, String gameId, String watch) {
+    static synchronized void report(Context context, String request, String teamId, String gameId, String watch,
+            String startedAt) {
         Map<String, Object> one = new LinkedHashMap<>();
         one.put("request", request);
         one.put("team", teamId);
         one.put("game", gameId);
         one.put("watch", watch);
+        one.put("started", startedAt);
         Set<String> reports = set(context, "reports");
         reports.removeIf(other -> other.contains(request));
         reports.add(Json.write(one));
@@ -319,7 +364,7 @@ final class TttPhone {
                     Map<?, ?> kept = (Map<?, ?>) Json.read(one);
                     call(app, ttt -> {
                         ttt.report((String) kept.get("request"), (String) kept.get("team"), (String) kept.get("game"),
-                                (String) kept.get("watch"));
+                                (String) kept.get("watch"), (String) kept.get("started"));
                         return null;
                     });
                 } catch (Ttt.Refused e) {

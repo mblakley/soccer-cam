@@ -116,6 +116,10 @@ final class Ttt {
     }
 
     static final class Camera {
+        /** The service's id of it, or null. */
+        String id;
+        /** The account has its password saved. */
+        boolean hasPassword;
         String name;
         /** "reolink" or "dahua". */
         String type;
@@ -336,6 +340,9 @@ final class Ttt {
             Map<?, ?> from = map(one);
             Camera camera = new Camera();
             camera.name = string(from, "name") == null ? "Camera" : string(from, "name");
+            String id = string(from, "camera_id");
+            camera.id = id != null && id.matches("[A-Za-z0-9-]+") ? id : null;
+            camera.hasPassword = camera.id != null && Boolean.TRUE.equals(from.get("has_password"));
             camera.type = string(from, "type");
             camera.serial = string(from, "serial");
             camera.address = string(from, "address");
@@ -353,15 +360,47 @@ final class Ttt {
 
     /**
      * Where a stream can be watched, and for which game, once it is live. The same `request` changes that record, so sending it
-     * again is safe. No stream address or key is ever part of it.
+     * again is safe. No stream address or key is ever part of it. `startedAt` is second 0 of the video, or null.
      */
-    void report(String request, String teamId, String gameId, String watchUrl) throws IOException {
+    void report(String request, String teamId, String gameId, String watchUrl, String startedAt) throws IOException {
         Map<String, Object> body = new LinkedHashMap<>();
         body.put("request_id", request);
         body.put("team_id", teamId);
         body.put("game_id", gameId);
         body.put("watch_url", watchUrl);
+        if (startedAt != null && !startedAt.isEmpty()) {
+            body.put("started_at", startedAt);
+        }
         call("POST", "/api/live-streams", Json.write(body));
+    }
+
+    // ------------------------------------------------------------------ camera passwords
+
+    private static String passwordOf(String cameraId) {
+        return "/api/live-streams/cameras/" + cameraId + "/password";
+    }
+
+    /** The camera's password as saved with the account, or null when there is none. Never to be logged. */
+    String cameraPassword(String cameraId) throws IOException {
+        try {
+            return string(object(call("GET", passwordOf(cameraId), null)), "password");
+        } catch (Refused e) {
+            if (e.status == 404) {
+                return null;
+            }
+            throw e;
+        }
+    }
+
+    /** Only for a password the camera has accepted. */
+    void saveCameraPassword(String cameraId, String password) throws IOException {
+        Map<String, Object> body = new LinkedHashMap<>();
+        body.put("password", password);
+        call("PUT", passwordOf(cameraId), Json.write(body));
+    }
+
+    void removeCameraPassword(String cameraId) throws IOException {
+        call("DELETE", passwordOf(cameraId), null);
     }
 
     // ------------------------------------------------------------------ the wire

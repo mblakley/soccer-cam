@@ -474,7 +474,12 @@ final class Checks {
                         + "\"teams\":[{\"team_id\":\"t1\",\"name\":\"BU15\",\"games\":["
                         + "{\"game_id\":\"g2\",\"date\":\"2027-01-09\",\"time\":null,\"opponent\":\"Rovers\"},"
                         + "{\"game_id\":\"g1\",\"date\":\"2027-01-03\",\"time\":\"10:00\",\"opponent\":\"Lakefront SC\",\"title\":\"BU15 vs Lakefront SC, January 3\"}]}],"
-                        + "\"cameras\":[{\"name\":\"Field cam\",\"type\":\"reolink\",\"serial\":\"ABC\",\"address\":null}]}";
+                        + "\"cameras\":[{\"camera_id\":\"c-1\",\"has_password\":true,\"name\":\"Field cam\",\"type\":\"reolink\",\"serial\":\"ABC\",\"address\":null}]}";
+            } else if (path.equals("/api/live-streams/cameras/c-1/password")) {
+                reply = "{\"password\":\"made-up\"}";
+            } else if (path.equals("/api/live-streams/cameras/c-2/password")) {
+                status = 404;
+                reply = "{\"detail\":\"Camera not found\"}";
             } else if (path.equals("/api/live-streams")) {
                 reply = "{\"id\":\"s-1\",\"watch_url\":\"https://www.youtube.com/watch?v=v\"}";
             }
@@ -515,10 +520,17 @@ final class Checks {
                 && options.games.get(3).streamTitle(day).equals("Soccer-Cam live, January 3"), "the broadcast's title");
         check(options.likely("2027-01-09") == 1 && options.likely("2027-02-01") == 0, "today's game is offered");
         check(options.cameras.size() == 1 && options.cameras.get(0).address == null, "the saved cameras");
-        ttt.report("req", "t1", "g2", "https://www.youtube.com/watch?v=v");
+        check(options.cameras.get(0).id.equals("c-1") && options.cameras.get(0).hasPassword, "a camera with a saved password");
+        check("made-up".equals(ttt.cameraPassword("c-1")) && ttt.cameraPassword("c-2") == null, "fetched, or none");
+        ttt.saveCameraPassword("c-1", "made-up-2");
+        check(asked.get(asked.size() - 1).startsWith("PUT ") && asked.get(asked.size() - 1).contains("\"password\":\"made-up-2\""), "saved");
+        ttt.removeCameraPassword("c-1");
+        check(asked.get(asked.size() - 1).startsWith("DELETE /api/live-streams/cameras/c-1/password"), "removed");
+        ttt.report("req", "t1", "g2", "https://www.youtube.com/watch?v=v", "2027-01-03T15:00:05Z");
         String sent = asked.get(asked.size() - 1);
         check(sent.contains("\"request_id\":\"req\"") && sent.contains("\"watch_url\"") && !sent.contains("rtmp"),
                 "where to watch is told, and no stream address");
+        check(sent.contains("\"started_at\":\"2027-01-03T15:00:05Z\""), "with second 0 of the video");
         refuse[0] = true;
         kept[0] = kept[0].replaceAll("\"expires_at\":\\d+", "\"expires_at\":0");
         try {
@@ -1373,7 +1385,8 @@ final class Checks {
                 code = 403;
                 answer = "{\"error\":{\"errors\":[{\"reason\":\"invalidTransition\"}]}}";
             } else if (exchange.getRequestMethod().equals("GET")) {
-                answer = "{\"items\":[{\"status\":{\"lifeCycleStatus\":\"" + stage[0] + "\"}}]}";
+                answer = "{\"items\":[{\"status\":{\"lifeCycleStatus\":\"" + stage[0] + "\"},"
+                        + "\"snippet\":{\"actualStartTime\":\"2027-01-03T15:00:05Z\"}}]}";
             } else if (path.startsWith("liveBroadcasts?part")) {
                 answer = "{\"id\":\"vid1\",\"status\":{\"privacyStatus\":\"" + privacy[0] + "\"}}";
             } else if (path.startsWith("liveStreams")) {
@@ -1413,7 +1426,7 @@ final class Checks {
                     "unlisted, not for kids, starts by itself, doesn't stop by itself: " + asked.get(1));
             check(asked.stream().anyMatch(a -> a.startsWith("POST liveBroadcasts/bind")), "bound");
             asked.clear();
-            check(made.stream.equals("str1") && youtube.live("vid1"), "shown by YouTube");
+            check(made.stream.equals("str1") && "2027-01-03T15:00:05Z".equals(youtube.startedAt("vid1")), "shown by YouTube");
             asked.clear();
             youtube.end("vid1");
             check(asked.size() == 1 && asked.get(0).startsWith("POST liveBroadcasts/transition"), "ended");

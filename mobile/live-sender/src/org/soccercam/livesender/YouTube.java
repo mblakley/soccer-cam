@@ -136,11 +136,18 @@ final class YouTube {
         return address.isEmpty() || key.isEmpty() ? "" : address + "/" + key;
     }
 
-    /** Whether YouTube is showing the broadcast now. */
-    boolean live(String video) throws IOException {
-        Object items = ask("GET", "liveBroadcasts?part=status&id=" + video, null).get("items");
-        return items instanceof List && !((List<?>) items).isEmpty()
-                && "live".equals(map(map(((List<?>) items).get(0)).get("status")).get("lifeCycleStatus"));
+    /**
+     * When the broadcast that YouTube is showing now began (ISO-8601, second 0 of its video), empty if YouTube does not say,
+     * or null while it is not showing it.
+     */
+    String startedAt(String video) throws IOException {
+        Object items = ask("GET", "liveBroadcasts?part=status,snippet&id=" + video, null).get("items");
+        if (!(items instanceof List) || ((List<?>) items).isEmpty()) {
+            return null;
+        }
+        Map<?, ?> broadcast = map(((List<?>) items).get(0));
+        return "live".equals(map(broadcast.get("status")).get("lifeCycleStatus"))
+                ? text(map(broadcast.get("snippet")).get("actualStartTime")) : null;
     }
 
     /** Ends a broadcast. One that never went live is removed instead. */

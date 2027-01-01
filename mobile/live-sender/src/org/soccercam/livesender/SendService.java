@@ -33,6 +33,8 @@ public final class SendService extends Service {
     /** The pasted watch link that Team Tech Tools has been told about, and the number it knows this stream by. */
     private String told;
     private String pasted;
+    /** When the phone first saw this stream's pictures going out. */
+    private String sendingSince;
     /** What viewers get when the cut-out is on: 1080p at 5 Mbps. */
     static final Relay.CutSettings VIEW = new Relay.CutSettings(1920, 1080, Relay.CutSettings.BITS_PER_SECOND);
 
@@ -140,6 +142,9 @@ public final class SendService extends Service {
             handler.postDelayed(() -> ask(id), FIRST_ASK_MS);
         }
         if (id == null && air == Job.Air.LIVE && !(running instanceof PhoneTest)) {
+            if (sendingSince == null) {
+                sendingSince = java.time.Instant.now().toString();
+            }
             tellPasted();
         }
         if (air != shownAir) {
@@ -185,7 +190,7 @@ public final class SendService extends Service {
             pasted = java.util.UUID.randomUUID().toString();
         }
         Ttt.Game game = TttPanel.shownGame();
-        TttPhone.report(this, pasted, game == null ? null : game.teamId, game == null ? null : game.gameId, link);
+        TttPhone.report(this, pasted, game == null ? null : game.teamId, game == null ? null : game.gameId, link, sendingSince);
     }
 
     @Override
@@ -209,6 +214,7 @@ public final class SendService extends Service {
         confirmed = false;
         told = null;
         pasted = null;
+        sendingSince = null;
         job = null;
     }
 

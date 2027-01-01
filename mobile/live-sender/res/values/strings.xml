@@ -220,6 +220,15 @@
     <string name="ttt_set_up">Set up YouTube</string>
     <string name="ttt_sign_out">Sign out of Team Tech Tools</string>
     <string name="ttt_no_allowance">Your own YouTube allowance is not set up yet. Set it up, or paste a stream key below.</string>
+    <string name="password_will_save">Once the camera takes it, the password is saved to Team Tech Tools, so that it can be filled in next time. You can remove it there.</string>
+    <string name="password_may_save">If this is one of your team\'s cameras, the password is saved to Team Tech Tools once the camera takes it. You can remove it there.</string>
+    <string name="password_saved">Password saved to Team Tech Tools.</string>
+    <string name="password_remove">Remove saved password</string>
+    <string name="password_remove_ask">Remove the password of %1$s from Team Tech Tools? You will type it here again.</string>
+    <string name="password_remove_yes">Remove</string>
+    <string name="password_removed">The password is no longer saved to Team Tech Tools.</string>
+    <string name="password_kept">Camera connected. Its password is saved to Team Tech Tools.</string>
+    <string name="password_not_kept">Camera connected. Its password could not be saved to Team Tech Tools.</string>
     <string name="powered_by">Powered by Team Tech Tools</string>
     <string name="youtube_sign_in">Sign in with Google</string>
     <string name="youtube_why">Let Soccer-Cam Live make streams on your YouTube channel. The permission stays on this phone.</string>

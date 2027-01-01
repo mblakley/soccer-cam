@@ -18,7 +18,9 @@ import java.util.List;
 
 /**
  * "Find camera" on the Camera card: looks for cameras on the phone's Wi-Fi, takes the one that is tapped, asks its password and
- * learns its name. The name, make, serial and address are kept to know the camera again; the password is not.
+ * learns its name. The name, make, serial and address are kept to know the camera again; the password is not kept on the phone.
+ * Signed in to Team Tech Tools, the password of one of the account's cameras is saved there once the camera has taken it, and
+ * filled in from there.
  */
 final class FindCamera {
     /** What the screen does with a camera that was chosen. */
@@ -52,6 +54,10 @@ final class FindCamera {
     /** The cameras saved with the person's account, by name. */
     private final LinearLayout mine;
     private String shownMine = "";
+    private List<Ttt.Camera> account = new ArrayList<>();
+    /** Cameras whose saved password did not work, and those already asked for one by itself. */
+    private final java.util.Set<String> refused = new java.util.HashSet<>();
+    private final java.util.Set<String> asked = new java.util.HashSet<>();
     /** The addresses of the cameras in the list. The screen puts this where addresses are typed, out of sight. */
     final TextView where;
     private boolean busy;
@@ -223,11 +229,13 @@ final class FindCamera {
 
     /** Lists the account's cameras under "Find camera". */
     void saved(List<Ttt.Camera> cameras) {
+        account = cameras;
+        fillIn();
         List<String> names = new ArrayList<>();
         StringBuilder all = new StringBuilder();
         for (Ttt.Camera one : cameras) {
             names.add(one.name);
-            all.append(one.name).append('\t').append(one.serial).append('\t').append(one.address).append('\n');
+            all.append(one.name).append('\t').append(one.hasPassword).append('\t').append(one.serial).append('\t').append(one.address).append('\n');
         }
         String now = all.toString();
         if (now.equals(shownMine)) {
@@ -243,13 +251,133 @@ final class FindCamera {
         for (int i = 0; i < cameras.size(); i++) {
             Ttt.Camera one = cameras.get(i);
             String title = titles.get(i);
-            look.add(mine, look.button(title, Look.Kind.OUTLINE,
-                    v -> askPassword(title, password -> logInSaved(one, title, password))), 8);
+            look.add(mine, look.button(title, Look.Kind.OUTLINE, v -> pickSaved(one, title)), 8);
+            if (one.hasPassword) {
+                look.add(mine, look.text(screen.getString(R.string.password_saved), 13, look.quiet), 4);
+                look.add(mine, look.button(screen.getString(R.string.password_remove), Look.Kind.PLAIN,
+                        v -> askRemove(one, title)), 4);
+            }
         }
     }
 
+    /** One of the account's cameras was tapped: with its password saved, it is filled in; else it is asked for. */
+    private void pickSaved(Ttt.Camera camera, String name) {
+        if (busy) {
+            return;
+        }
+        String note = camera.id == null ? null : screen.getString(R.string.password_will_save);
+        java.util.function.Consumer<String> typed = password -> logInSaved(camera, name, password, false);
+        if (!camera.hasPassword || refused.contains(camera.id)) {
+            askPassword(name, note, typed);
+            return;
+        }
+        say(screen.getString(R.string.find_connecting, name), false);
+        fetch(camera, password -> {
+            if (password == null) {
+                askPassword(name, note, typed);
+            } else {
+                logInSaved(camera, name, password, true);
+            }
+        });
+    }
+
+    /** Gets the saved password off the screen's thread; null when there is none or it can't be had now. */
+    private void fetch(Ttt.Camera camera, java.util.function.Consumer<String> then) {
+        TttPhone.WORK.execute(() -> {
+            String got = null;
+            try {
+                got = TttPhone.cameraPassword(screen.getApplicationContext(), camera.id);
+            } catch (IOException | RuntimeException e) {
+                // Asked for instead.
+            }
+            String password = got;
+            screen.runOnUiThread(() -> {
+                if (!screen.isDestroyed()) {
+                    then.accept(password);
+                }
+            });
+        });
+    }
+
+    /** The camera in the field is one of the account's with a saved password, and none is typed: it is filled in. */
+    private void fillIn() {
+        String address = chosen.address();
+        String serial = saved.getString("serial", "");
+        if (serial.isEmpty() || !found(address) || !chosen.password().isEmpty()) {
+            return;
+        }
+        Ttt.Camera one = mineBySerial(serial);
+        if (one == null || !one.hasPassword || !asked.add(one.id)) {
+            return;
+        }
+        fetch(one, password -> {
+            if (password != null && chosen.password().isEmpty() && address.equals(chosen.address())) {
+                chosen.camera(address, password);
+            }
+        });
+    }
+
+    private Ttt.Camera mineBySerial(String serial) {
+        for (Ttt.Camera one : account) {
+            if (one.id != null && one.serial != null && !one.serial.isEmpty() && one.serial.equalsIgnoreCase(serial)) {
+                return one;
+            }
+        }
+        return null;
+    }
+
+    /** Saves a password the camera has just taken with the account, and says so. */
+    private void keepPassword(Ttt.Camera camera, String password) {
+        if (camera == null || camera.id == null || password.length() > 128 || !TttPhone.signedIn(screen)) {
+            return;
+        }
+        refused.remove(camera.id);
+        if (camera.hasPassword && password.equals(TttPhone.knownPassword(camera.id))) {
+            return;
+        }
+        TttPhone.WORK.execute(() -> {
+            boolean kept = false;
+            try {
+                TttPhone.saveCameraPassword(screen.getApplicationContext(), camera.id, password);
+                kept = true;
+            } catch (IOException | RuntimeException e) {
+                // Said below; the camera is connected either way.
+            }
+            boolean done = kept;
+            screen.runOnUiThread(() -> {
+                if (screen.isDestroyed()) {
+                    return;
+                }
+                camera.hasPassword |= done;
+                say(screen.getString(done ? R.string.password_kept : R.string.password_not_kept), false);
+            });
+        });
+    }
+
+    private void askRemove(Ttt.Camera camera, String name) {
+        new AlertDialog.Builder(screen).setMessage(screen.getString(R.string.password_remove_ask, name))
+                .setNegativeButton(R.string.seam_not_now, null)
+                .setPositiveButton(R.string.password_remove_yes, (dialog, which) -> TttPhone.WORK.execute(() -> {
+                    String wrong = null;
+                    try {
+                        TttPhone.removeCameraPassword(screen.getApplicationContext(), camera.id);
+                    } catch (IOException | RuntimeException e) {
+                        wrong = TttPhone.why(e);
+                    }
+                    String failed = wrong;
+                    screen.runOnUiThread(() -> {
+                        if (screen.isDestroyed()) {
+                            return;
+                        }
+                        camera.hasPassword = failed != null;
+                        asked.add(camera.id);
+                        say(failed != null ? failed : screen.getString(R.string.password_removed), false);
+                    });
+                })).show();
+    }
+
     /** Where it was last, if it still answers there; else it is looked for and known by its serial number. */
-    private void logInSaved(Ttt.Camera camera, String name, String password) {
+    private void logInSaved(Ttt.Camera camera, String name, String password, boolean fromAccount) {
         if (busy || password.isEmpty()) {
             return;
         }
@@ -308,18 +436,28 @@ final class FindCamera {
             route.close();
             Finder.Found known = is;
             String failed = wrong;
-            screen.runOnUiThread(() -> loggedIn(known, name, password, failed != null ? failed
-                    : screen.getString(R.string.saved_not_found, name)));
+            screen.runOnUiThread(() -> {
+                loggedIn(known, name, password, failed != null ? failed : screen.getString(R.string.saved_not_found, name));
+                if (known != null) {
+                    keepPassword(camera, password);
+                } else if (fromAccount && camera.id != null) {
+                    // The password may have changed on the camera: the next tap asks.
+                    refused.add(camera.id);
+                    TttPhone.forgetPassword(camera.id);
+                }
+            });
         }, "saved camera").start();
     }
 
     private void askPassword(Finder.Found camera, String name) {
-        askPassword(name, password -> logIn(camera, name, password));
+        askPassword(name, account.isEmpty() ? null : screen.getString(R.string.password_may_save),
+                password -> logIn(camera, name, password));
     }
 
-    private void askPassword(String name, java.util.function.Consumer<String> then) {
+    /** `note` says where the password goes besides the camera, or is null when it goes nowhere else. */
+    private void askPassword(String name, String note, java.util.function.Consumer<String> then) {
         EditText typed = look.input(InputType.TYPE_TEXT_VARIATION_PASSWORD);
-        new AlertDialog.Builder(screen).setTitle(screen.getString(R.string.find_password, name)).setView(look.hidden(typed, R.string.secret_camera))
+        new AlertDialog.Builder(screen).setTitle(screen.getString(R.string.find_password, name)).setMessage(note).setView(look.hidden(typed, R.string.secret_camera))
                 .setNegativeButton(R.string.seam_not_now, null)
                 .setPositiveButton(android.R.string.ok, (dialog, which) -> then.accept(typed.getText().toString()))
                 .show();
@@ -345,7 +483,12 @@ final class FindCamera {
             route.close();
             Finder.Found known = is;
             String failed = wrong;
-            screen.runOnUiThread(() -> loggedIn(known, name, password, failed));
+            screen.runOnUiThread(() -> {
+                loggedIn(known, name, password, failed);
+                if (known != null) {
+                    keepPassword(mineBySerial(known.serial), password);
+                }
+            });
         }, "camera login").start();
     }
 
