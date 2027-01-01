@@ -1620,9 +1620,9 @@ def build_router(
             )
         kept = _kept_password(state, entered["camera_ip"], entered["camera_username"])
         password = camera_password_typed or fetched or kept
-        # Still to be saved to TTT when a kept, typed password is sent again.
+        # A typed password stays typed when the kept copy of it is sent again.
         typed = bool(camera_password_typed) or (
-            password == kept and bool(state.share_serial)
+            not fetched and password == kept and state.password_typed
         )
         from_ttt = bool(fetched) or (password == kept and state.password_from_ttt)
         if not password:
@@ -1635,6 +1635,7 @@ def build_router(
             setattr(state, name, value)
         state.camera_password = password
         state.password_from_ttt = from_ttt and not camera_password_typed
+        state.password_typed = typed
         state.share_serial = ""
         if not anyway:
             result = await test_connection(

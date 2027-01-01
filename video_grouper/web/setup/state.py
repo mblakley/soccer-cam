@@ -35,6 +35,8 @@ class WizardState:
     camera_password: str = ""
     # The password above was filled in from Team Tech Tools.
     password_from_ttt: bool = False
+    # The password above was typed in this setup.
+    password_typed: bool = False
     # Set when the camera accepted a typed password: its serial number, under
     # which Team Tech Tools is given the password when setup is saved.
     share_serial: str = ""

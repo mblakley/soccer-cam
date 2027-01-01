@@ -286,3 +286,16 @@ def test_setup_does_not_save_a_password_the_camera_never_took(
     )
     client.post("/setup/finish", follow_redirects=False)
     assert ttt.saved == []
+
+
+def test_a_typed_password_is_still_saved_when_the_camera_takes_it_later(
+    client, tmp_path, ttt, tried
+):
+    ttt.password = ""
+    _wizard(client, tmp_path)
+    client.post("/setup/camera", data=_camera(camera_password="wrong"))
+    client.post("/setup/camera", data=_camera(camera_password="new-one", anyway="1"))
+    # Sent again from the kept copy, and taken this time.
+    client.post("/setup/camera", data=_camera(), follow_redirects=False)
+    client.post("/setup/finish", follow_redirects=False)
+    assert ttt.saved == ["new-one"]
