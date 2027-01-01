@@ -96,22 +96,6 @@
     <string name="router_leave">Disconnect the router from this Wi-Fi</string>
     <string name="router_leaving">Disconnecting</string>
     <string name="router_left">Disconnected. The stream goes over mobile data.</string>
-    <string name="youtube_sign_in">Sign in with Google</string>
-    <string name="youtube_new">New YouTube stream</string>
-    <string name="youtube_end">End the broadcast</string>
-    <string name="youtube_sign_out">Sign out of Google</string>
-    <string name="youtube_signing_in">Signing in</string>
-    <string name="youtube_signed_in">Signed in. Tap New YouTube stream before the game.</string>
-    <string name="youtube_allow">Allow it on Google\'s screen, then tap again.</string>
-    <string name="youtube_no_token">Google did not sign this app in. %1$s</string>
-    <string name="youtube_making">Making the stream on YouTube</string>
-    <string name="youtube_ready">The stream is ready and unlisted. Tap Go live.\n%1$s</string>
-    <string name="youtube_title">Soccer-Cam %1$s</string>
-    <string name="youtube_replace">There is a stream already. Make another one? The old one stays on YouTube until you end it there.</string>
-    <string name="youtube_stop_first">Stop the stream first.</string>
-    <string name="youtube_end_ask">End the broadcast? It can\'t be started again.</string>
-    <string name="youtube_ending">Ending the broadcast</string>
-    <string name="youtube_ended">The broadcast has ended.</string>
     <string name="start">Go live</string>
     <string name="stop">Stop streaming</string>
     <string name="finishing">Finishing\u2026 tap to stop at once</string>
@@ -142,8 +126,7 @@
     <string name="wifi">Wi-Fi</string>
     <string name="internet_mobile_how">The camera is on Wi-Fi. The stream uses mobile data.</string>
     <string name="internet_wifi_how">The camera and the stream use the Wi-Fi. Mobile data is used if it fails.</string>
-    <string name="youtube_none">Sign in, or paste a stream key</string>
-    <string name="youtube_made">Unlisted stream ready</string>
+    <string name="youtube_none">Add the stream key</string>
     <string name="youtube_key">Stream key saved</string>
     <string name="youtube_address">Stream address filled in</string>
     <string name="picture_full">The full picture, unchanged</string>
@@ -151,7 +134,7 @@
     <string name="picture_follow">Follows the play, field marked</string>
     <string name="picture_mark">Follows the play: mark the field</string>
     <string name="tools_what">Line up the pictures, test this phone</string>
-    <string name="more_what">Picture settings, end the broadcast</string>
+    <string name="more_what">Picture settings, line up the pictures</string>
     <string name="follow_how">Viewers see it 5 seconds later</string>
     <string name="pan_left">Left</string>
     <string name="pan_right">Right</string>
@@ -159,7 +142,7 @@
     <string name="zoom_in">Close</string>
     <string name="ready">Ready</string>
     <string name="go_camera">Find the camera</string>
-    <string name="go_stream">Set up the YouTube stream</string>
+    <string name="go_stream">Add the stream key</string>
     <string name="go_field">Mark the field</string>
     <string name="go_again">Go live again</string>
     <string name="still">%1$d to set up</string>
@@ -211,4 +194,6 @@
     <string name="camera_typed">Typed in by hand</string>
     <string name="typing_open">Type the address \u25BE</string>
     <string name="typing_close">Type the address \u25B4</string>
+    <string name="key_hint">Find the key in YouTube Studio (studio.youtube.com): Create, then Go live, and copy the stream key.</string>
+    <string name="watch_page">Watch link of this game (optional)</string>
 </resources>

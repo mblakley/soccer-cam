@@ -35,7 +35,8 @@ public final class MainActivity extends Activity {
     private EditText user;
     private EditText password;
     private EditText destination;
-    private YouTubeSection youtube;
+    /** The watch page of the game's stream, if the person pasted it: a stream key does not tell it. */
+    private EditText watchPage;
     private Switch cut;
     /** Whether the stream goes over mobile data while the camera is on the Wi-Fi. */
     private boolean split = true;
@@ -89,9 +90,8 @@ public final class MainActivity extends Activity {
     private LinearLayout zoomPart;
     private LinearLayout tunePart;
     private Button seam;
-    /** "Watch" and "Share link", for a stream made here: on the YouTube card and on the live screen. */
+    /** "Watch" and "Share link", for a pasted watch link: on the YouTube card and on the live screen. */
     private LinearLayout watching;
-    private Button end;
     private final TextView[] tiles = new TextView[3];
     private TextView note;
     private TextView still;
@@ -251,14 +251,22 @@ public final class MainActivity extends Activity {
                 v -> startActivityForResult(new Intent(this, RouterActivity.class), 1)), 10);
 
         youtubeCard = card(R.string.card_youtube);
-        LinearLayout first = look.add(youtubeCard.body, look.column(), 0);
         destination = look.field(youtubeCard.body, R.string.destination, InputType.TYPE_TEXT_VARIATION_PASSWORD);
-        LinearLayout last = look.add(youtubeCard.body, look.column(), 0);
-        watching = watching();
-        youtube = new YouTubeSection(this, look, first, last, address -> {
-            destination.setText(address);
-            keep();
+        look.add(youtubeCard.body, look.text(getString(R.string.key_hint), 14, look.quiet), 4);
+        watchPage = look.field(youtubeCard.body, R.string.watch_page, InputType.TYPE_TEXT_VARIATION_URI);
+        watchPage.addTextChangedListener(new android.text.TextWatcher() {
+            @Override
+            public void beforeTextChanged(CharSequence s, int start, int count, int after) {}
+
+            @Override
+            public void onTextChanged(CharSequence s, int start, int before, int count) {}
+
+            @Override
+            public void afterTextChanged(android.text.Editable s) {
+                render();
+            }
         });
+        watching = watching();
 
         pictureCard = card(R.string.card_picture);
         cut = toggle(R.string.cut);
@@ -330,7 +338,6 @@ public final class MainActivity extends Activity {
         look.add(live, viewCard, 10);
         moreCard = look.add(live, new Card(look, R.string.card_more), 10);
         moreCard.show(Card.Mark.NONE, getString(R.string.more_what));
-        end = look.button(getString(R.string.youtube_end), Look.Kind.GRAVE, v -> youtube.askEnd());
         LinearLayout theme = look.row();
         theme.setGravity(Gravity.END);
         theme.addView(themeButton());
@@ -352,7 +359,7 @@ public final class MainActivity extends Activity {
 
     /** Opens the watch page in the YouTube app or the browser. The stream goes on: its service does not need this screen. */
     private void watch() {
-        String link = youtube.watchLink(destination.getText().toString());
+        String link = Setup.watchLink(watchPage.getText().toString());
         if (link == null) {
             return;
         }
@@ -364,7 +371,7 @@ public final class MainActivity extends Activity {
     }
 
     private void share() {
-        String link = youtube.watchLink(destination.getText().toString());
+        String link = Setup.watchLink(watchPage.getText().toString());
         if (link != null) {
             startActivity(Intent.createChooser(
                     new Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, link), null));
@@ -380,15 +387,15 @@ public final class MainActivity extends Activity {
             // Right under the tiles and the note, above the view's controls.
             live.addView(watching, live.indexOfChild(viewCard), below(10));
             into(viewCard, followRow, panPart, zoomPart);
-            into(moreCard.body, tunePart, seam, end, status);
+            into(moreCard.body, tunePart, seam, status);
         } else {
             into(pictureCard.body, cut, followRow, show, hint, field, panPart, zoomPart, tunePart);
             into(toolsCard.body, seam, test, testResult);
             if (watching.getParent() != null) {
                 ((ViewGroup) watching.getParent()).removeView(watching);
             }
-            // On the YouTube card, above the stream key's field.
-            youtubeCard.body.addView(watching, 1, below(8));
+            // On the YouTube card, under the watch link's field.
+            youtubeCard.body.addView(watching, below(8));
             into(result, status);
         }
     }
@@ -470,9 +477,7 @@ public final class MainActivity extends Activity {
 
     @Override
     protected void onActivityResult(int request, int result, Intent data) {
-        if (request == YouTubeSection.PICK) {
-            youtube.picked(result, data);
-        } else if (result == RESULT_OK && data != null) {
+        if (result == RESULT_OK && data != null) {
             split(data.getBooleanExtra(RouterActivity.SPLIT, true));
         }
     }
@@ -492,6 +497,9 @@ public final class MainActivity extends Activity {
         user.setText(saved.getString("user", "admin"));
         password.setText(cameraPassword);
         destination.setText(new Vault(this).get(Vault.STREAM));
+        watchPage.setText(saved.getString("watch", ""));
+        // An earlier test build could sign in with Google. What it noted down about that is dropped.
+        deleteSharedPreferences("youtube");
         cut.setChecked(saved.getBoolean("cut", true));
         split(saved.getBoolean("split", true));
         if (FieldView.POINTS.isEmpty() && System.currentTimeMillis() - saved.getLong("marked", 0) < FIELD_KEPT_MS) {
@@ -518,6 +526,7 @@ public final class MainActivity extends Activity {
                 // A name and password written into the address are not kept either.
                 .putString("camera", camera.getText().toString().replaceFirst("//[^/@]*@", "//"))
                 .putString("user", user.getText().toString())
+                .putString("watch", watchPage.getText().toString())
                 .putBoolean("cut", cut.isChecked())
                 .putBoolean("split", split)
                 .putBoolean("follow", follow.isChecked())
@@ -958,7 +967,6 @@ public final class MainActivity extends Activity {
         panPart.setAlpha(strength);
         zoomPart.setAlpha(strength);
         tunePart.setVisibility(cutOut ? View.VISIBLE : View.GONE);
-        end.setVisibility(youtube.canEnd() ? View.VISIBLE : View.GONE);
         Job.Reading now = job.reading();
         if (now == null) {
             return;
@@ -1015,7 +1023,7 @@ public final class MainActivity extends Activity {
         internetCard.show(badInternet ? Card.Mark.WRONG : Card.Mark.DONE,
                 getString(split ? R.string.internet_mobile : R.string.internet_wifi));
         youtubeCard.show(to.isEmpty() ? Card.Mark.TO_DO : Card.Mark.DONE, getString(to.isEmpty() ? R.string.youtube_none
-                : youtube.made(to) ? R.string.youtube_made : to.contains("://") ? R.string.youtube_address : R.string.youtube_key));
+                : to.contains("://") ? R.string.youtube_address : R.string.youtube_key));
         boolean marked = Outline.possible(FieldView.points());
         boolean following = follow.isChecked() && cut.isChecked();
         pictureCard.show(following && !marked ? Card.Mark.TO_DO : Card.Mark.DONE, getString(!cut.isChecked() ? R.string.picture_full
@@ -1034,7 +1042,7 @@ public final class MainActivity extends Activity {
     }
 
     private void showButton(Job job) {
-        watching.setVisibility(youtube.watchLink(destination.getText().toString()) == null ? View.GONE : View.VISIBLE);
+        watching.setVisibility(Setup.watchLink(watchPage.getText().toString()) == null ? View.GONE : View.VISIBLE);
         test.setEnabled(job == null);
         lock.setVisibility(onAir ? View.VISIBLE : View.GONE);
         still.setVisibility(job == null ? View.VISIBLE : View.GONE);

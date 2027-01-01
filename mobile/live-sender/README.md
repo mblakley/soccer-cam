@@ -10,8 +10,8 @@ part of a Soccer-Cam release.
   Tools (line up the two pictures, test this phone). The button at the bottom is "Go live", or names what is still missing.
 - While a stream runs the screen shows the time on air, whether the camera and the internet are all right, the data used, the
   view's controls, and "Stop streaming", which asks first. "Lock" covers the controls against pocket taps; hold to unlock.
-- For a stream made with "New YouTube stream", "Watch" opens it in the YouTube app or the browser and "Share link" sends the
-  address. There is neither for a stream key typed by hand. Watching on the streaming phone uses extra data.
+- With a watch link pasted, "Watch" opens it in the YouTube app or the browser and "Share link" sends it. Watching on the
+  streaming phone uses extra data.
 - "Sun" switches to a bright, high-contrast look, "Dark" back. Colours are those of `docs/UI-DESIGN.md`.
 
 - `RtspSource` reads the camera, `RtmpSink` sends, `Relay` joins them. These are plain Java and also run on a computer.
@@ -91,17 +91,11 @@ address, otherwise it lists what it found to tap. A typed address (IP or name, w
 
 A camera with HTTP switched off is not found: type its address. Tried against made-up cameras only, not yet a real one.
 
-## A YouTube stream without typing a key
+## The YouTube stream
 
-"Sign in with Google" picks one of the phone's Google accounts; "New YouTube stream" then makes an unlisted broadcast (not made
-for kids) that goes live by itself when pictures arrive and does not end by itself, and fills in the stream address without
-showing its key. "Share link" sends the watch link, "End the broadcast" ends it (one that never went live is removed).
-
-The app asks for the one permission `https://www.googleapis.com/auth/youtube` through Android's account manager, so it holds no
-client id, secret or stored token. Google has to know the app: in the Google Cloud project, an OAuth client of type **Android**
-with the package name `org.soccercam.livesender` and the SHA-1 of the key that signed the APK
-(`keytool -list -v -keystore ~/.android/debug.keystore`). The project needs the YouTube Data API, and the channel needs live
-streaming switched on. Typing a stream key still works without any of this.
+Paste the stream key from YouTube Studio (studio.youtube.com: Create, Go live). A key does not tell where to watch, so the
+game's watch link can be pasted too; "Watch" and "Share link" then appear. The app does not sign in to Google and does not
+call YouTube's API.
 
 ## Using the place's Wi-Fi
 

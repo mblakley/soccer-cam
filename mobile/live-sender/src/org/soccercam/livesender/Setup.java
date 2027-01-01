@@ -57,6 +57,16 @@ final class Setup {
         return apart;
     }
 
+    /** The web address in what was pasted as the watch link, or null: only YouTube's short forms get `https://` added. */
+    static String watchLink(String pasted) {
+        java.util.regex.Matcher link = java.util.regex.Pattern
+                .compile("(?i)(https?://|(?<![\\w./])(?=(www\\.|m\\.)?(youtube\\.com|youtu\\.be)/))[^\\s]+\\.[^\\s]+").matcher(pasted);
+        if (!link.find()) {
+            return null;
+        }
+        return link.group(1).isEmpty() ? "https://" + link.group() : link.group();
+    }
+
     /** "412 MB", and from a thousand of those "1.2 GB". */
     static String data(long bytes) {
         return bytes < 1_000_000_000L ? bytes / 1_000_000 + " MB" : String.format(java.util.Locale.ROOT, "%.1f GB", bytes / 1e9);
