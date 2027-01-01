@@ -7,6 +7,8 @@
     <string name="destination">YouTube stream key, or a full stream address</string>
     <string name="stop_test">Stop the test</string>
     <string name="cut">Send a close-up of the full picture</string>
+    <string name="straighten">Straighten the picture, like a normal camera (wide two-lens cameras)</string>
+    <string name="tilt">Camera looks down: %1$d degrees</string>
     <string name="split">Camera over Wi-Fi, stream over mobile data</string>
     <string name="follow">Follow the play by itself (viewers see it 5 seconds later)</string>
     <string name="show_field">Show the field</string>

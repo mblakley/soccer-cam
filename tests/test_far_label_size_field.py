@@ -1,8 +1,11 @@
 import json
+from pathlib import Path
 
+import pytest
 from fastapi.testclient import TestClient
 
 import training.annotation_server as srv
+from training.cli.build_human_crops import negative_centre
 
 
 def test_human_ball_size_is_stored_and_plain_clicks_are_marked_none(
@@ -57,3 +60,67 @@ def test_visibility_is_optional_and_only_known_values_are_stored(tmp_path, monke
     rows = {r["frame_idx"]: r for r in json.loads((d / "labels.json").read_text())}
     assert rows[1]["visibility"] == "barely"
     assert "visibility" not in rows[2] and "visibility" not in rows[3]
+
+
+def test_a_drawn_size_keeps_how_it_was_drawn_and_a_dead_ball_keeps_its_place(
+    tmp_path, monkeypatch
+):
+    monkeypatch.setattr(srv, "FAR_LABEL_DIR", tmp_path)
+    d = tmp_path / "s"
+    d.mkdir()
+    (d / "manifest.json").write_text(json.dumps({"frames": []}))
+    c = TestClient(srv.app)
+    drawn = {"d_px": 9.5, "size_source": "human", "drag_px": 14.25, "zoom": 3.0}
+    c.post(
+        "/api/far-label/s/result",
+        json={"frame_idx": 1, "action": "ball", "x": 1.0, "y": 2.0, **drawn},
+    )
+    c.post(
+        "/api/far-label/s/result",
+        json={"frame_idx": 2, "action": "out_of_play", "x": 5.0, "y": 6.0},
+    )
+    c.post(
+        "/api/far-label/s/result",
+        json={"frame_idx": 3, "action": "ball", "x": 1.0, "y": 2.0, "zoom": 3.0},
+    )
+    rows = {r["frame_idx"]: r for r in json.loads((d / "labels.json").read_text())}
+    assert rows[1]["drag_px"] == 14.25 and rows[1]["zoom"] == 3.0
+    assert rows[2]["action"] == "out_of_play" and (rows[2]["x"], rows[2]["y"]) == (5, 6)
+    assert "zoom" not in rows[3] and "drag_px" not in rows[3]
+
+
+def test_a_clicked_dead_ball_does_not_move_the_negative_crop():
+    hint = (10, 20)
+    dead = {"action": "out_of_play", "x": 5.0, "y": 6.0}
+    assert negative_centre(dead, hint) == (10, 20)
+    assert negative_centre(dead, (None, None)) is None
+    assert negative_centre({**dead, "action": "obscured"}, hint) == (5, 6)
+
+
+# The page's keys and drags are script in a browser; these hold the rules that can be read from it.
+_PAGE = (Path(__file__).parents[1] / "training/static/far-label.html").read_text(
+    encoding="utf-8"
+)
+
+
+def test_the_out_of_play_key_saves_and_moves_on_as_before():
+    assert (
+        'getElementById("bOut").onclick=answer(()=>post("out_of_play",null,null));'
+        in _PAGE
+    )
+
+
+def test_the_dead_ball_key_is_its_own_and_ignores_browser_shortcuts():
+    assert (
+        '(e.key==="p"||e.key==="P") && !e.repeat && !e.ctrlKey && !e.metaKey && !e.altKey'
+        in _PAGE
+    )
+
+
+@pytest.mark.parametrize("button", ["bConfirm", "bNot", "bOut", "bObsc", "bDist"])
+def test_no_answer_button_can_overwrite_while_the_page_waits_for_the_place(button):
+    assert f'getElementById("{button}").onclick=answer(' in _PAGE
+
+
+def test_a_drag_under_six_screen_px_is_a_plain_click():
+    assert "const SIZE_MIN=6;" in _PAGE

@@ -61,6 +61,9 @@ final class Relay implements Job {
         static final int BITS_PER_SECOND = 5_000_000;
         final int bitsPerSecond;
         volatile ViewPath path;
+        /** Show a panorama as a normal camera would, and how far that camera looks down. */
+        volatile boolean straighten = true;
+        volatile int tilt = Dewarp.TILT;
         private volatile double x = 0.5;
         private volatile double y = 0.5;
         private volatile double zoom;
