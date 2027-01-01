@@ -12,10 +12,14 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.function.Consumer;
+import javax.net.ssl.SSLParameters;
+import javax.net.ssl.SSLSocket;
+import javax.net.ssl.SSLSocketFactory;
 
 /**
  * Asks a GL.iNet travel router (software 4.x) to join a Wi-Fi as a "repeater", over its own web interface at `/rpc`. The router
- * stays the router of the camera and the phone: only its way to the internet changes. Nothing else of it is ever set, so the
+ * stays the router of the camera and the phone: only its way to the internet changes. Nothing else of it is ever set (while
+ * someone signs in on the Wi-Fi's web page, the router itself pauses what would block that page), so the
  * camera keeps seeing the same router, and goes on recording. Neither the password nor anything made from it is logged.
  */
 final class Router {
@@ -78,6 +82,10 @@ final class Router {
         String address = "";
         String gateway = "";
         boolean signInPage;
+        /** Where the router found that page, or empty. */
+        String signInAt = "";
+        /** The router has paused its own name service settings, VPN and filters, so that the page can be reached. */
+        boolean loginMode;
     }
 
     /** How joining ended. */
@@ -101,6 +109,14 @@ final class Router {
 
     private static final int MAX_ANSWER = 1 << 20;
     private static final String PROBE_HOST = "connectivitycheck.gstatic.com";
+    /** Some places let the usual test page through before anyone has signed in, so this one is asked over TLS as well. */
+    private static final String SECURE_PROBE_HOST = "www.google.com";
+    /**
+     * Opened in turn until one leads to the sign-in page. They are plain http: a place can't put its own page in front of an
+     * https one. The second is for places that let the first one through, the third has no name, for when names are not answered
+     * before the sign-in.
+     */
+    static final String[] SIGN_IN_TRIES = {"http://" + PROBE_HOST + "/generate_204", "http://neverssl.com/", "http://1.1.1.1/"};
 
     private final Route route;
     private final Address address;
@@ -111,13 +127,17 @@ final class Router {
     long joinMs = 90_000;
     long internetMs = 20_000;
     long pollMs = 2_000;
+    /** How long the router may take to get ready for a sign-in page. */
+    long loginModeMs = 8_000;
     int answerMs = 8_000;
     int scanMs = 60_000;
     String probeHost = PROBE_HOST;
     int probePort = 80;
+    /** Null: the plain page alone is believed. */
+    String secureProbeHost = SECURE_PROBE_HOST;
     int webPort = 80;
     private volatile boolean stopped;
-    private String session;
+    private volatile String session;
     /** The first login's salt: it tells this router from any other the phone might drift to. */
     private String salt;
 
@@ -194,11 +214,96 @@ final class Router {
         now.address = text(ipv4.get("ip")).split("/", 2)[0];
         now.gateway = text(ipv4.get("gateway"));
         now.signInPage = Boolean.TRUE.equals(result.get("portal"));
+        now.signInAt = text(result.get("portal_url"));
+        now.loginMode = Boolean.TRUE.equals(result.get("bare_mode"));
         return now;
+    }
+
+    /**
+     * Gets the router ready for the sign-in page of the Wi-Fi it is on, and says which addresses to open for it, the best first.
+     * In its login mode the router takes the place's own name service and lets it answer with private addresses, which sign-in
+     * pages have. Routers with older software have no such mode: then the addresses are all there is.
+     */
+    List<String> signInPages() throws IOException {
+        List<String> pages = new ArrayList<>();
+        try {
+            loginMode(true);
+        } catch (Refused e) {
+            // No such mode.
+        }
+        Joined now = joined();
+        if (now.signInAt.matches("(?i)https?://.+")) {
+            pages.add(now.signInAt);
+        }
+        pages.addAll(List.of(SIGN_IN_TRIES));
+        return pages;
+    }
+
+    /**
+     * After the sign-in page: the router goes back to its own settings, and it is checked that the internet still answers then.
+     * If it only does in login mode, because the place lets no other name service through, the router stays in that mode.
+     */
+    End signedIn() throws IOException {
+        End before = internet();
+        if (!joined().loginMode) {
+            return before;
+        }
+        loginMode(false);
+        if (before != End.ONLINE) {
+            return internet();
+        }
+        End after = internetSoon();
+        if (after == End.ONLINE) {
+            return after;
+        }
+        loginMode(true);
+        return internetSoon();
+    }
+
+    /** Asks for the login mode or its end, and waits a while until the router says so. */
+    private void loginMode(boolean on) throws IOException {
+        call("repeater", on ? "enter_bare_mode" : "exit_bare_mode", Map.of(), answerMs);
+        long until = now() + loginModeMs;
+        while (joined().loginMode != on && !stopped && now() < until) {
+            pause();
+        }
+    }
+
+    /** Whether the internet answers, asked again for a while. */
+    private End internetSoon() {
+        long until = now() + internetMs;
+        End end = internet();
+        while (end != End.ONLINE && !stopped && now() < until) {
+            pause();
+            end = internet();
+        }
+        return end;
     }
 
     /** Whether the internet answers this phone over the router's Wi-Fi. */
     End internet() {
+        End plain = plainPage();
+        return plain == End.ONLINE && secureProbeHost != null && !securePage() ? End.NO_INTERNET : plain;
+    }
+
+    /** Whether a page with its own certificate answers: nobody can put another page in its place. */
+    private boolean securePage() {
+        try (Socket plain = route.connect(secureProbeHost, 443, answerMs)) {
+            plain.setSoTimeout(answerMs);
+            SSLSocketFactory factory = (SSLSocketFactory) SSLSocketFactory.getDefault();
+            try (SSLSocket socket = (SSLSocket) factory.createSocket(plain, secureProbeHost, 443, true)) {
+                SSLParameters strict = socket.getSSLParameters();
+                strict.setEndpointIdentificationAlgorithm("HTTPS");
+                socket.setSSLParameters(strict);
+                socket.startHandshake();
+                return true;
+            }
+        } catch (IOException e) {
+            return false;
+        }
+    }
+
+    private End plainPage() {
         try (Socket socket = route.connect(probeHost, probePort, answerMs)) {
             socket.setSoTimeout(answerMs);
             socket.getOutputStream().write(("GET /generate_204 HTTP/1.0\r\nHost: " + probeHost + "\r\nConnection: close\r\n\r\n")

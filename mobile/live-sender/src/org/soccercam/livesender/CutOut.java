@@ -40,13 +40,22 @@ final class CutOut implements Relay.VideoStage {
             + "precision highp float; uniform samplerExternalOES s; varying vec2 v; void main() { gl_FragColor = texture2D(s, v); }";
 
     /** Each point of the view has a direction; where the camera saw it is found for each pixel. */
-    private static final String STRAIGHT_VERTEX = "attribute vec4 p; uniform mat3 turn; uniform vec2 half_; varying vec3 d;"
-            + "void main() { gl_Position = p; d = turn * vec3(p.x * half_.x, -p.y * half_.y, 1.0); }";
-    /** The same sums as Dewarp.source. */
+    private static final String STRAIGHT_VERTEX = "attribute vec4 p; uniform vec2 half_; uniform float shift; varying vec2 q;"
+            + "void main() { gl_Position = p; q = vec2(p.x * half_.x, shift - p.y * half_.y); }";
+    /**
+     * The same sums as Dewarp.source. A wide view takes the mean of four places for each pixel (`apart` from its middle):
+     * there the camera has about four pixels for one of the view, and thin lines would flicker.
+     */
     private static final String STRAIGHT_FRAGMENT = "#extension GL_OES_EGL_image_external : require\n"
-            + "precision highp float; uniform samplerExternalOES s; uniform mat4 m; uniform vec2 picture; varying vec3 d;"
-            + "void main() { vec2 a = vec2(atan(d.x, d.z), atan(d.y, length(d.xz))) / picture + 0.5;"
-            + "gl_FragColor = texture2D(s, (m * vec4(a.x, 1.0 - a.y, 0.0, 1.0)).xy); }";
+            + "precision highp float; uniform samplerExternalOES s; uniform mat4 m; uniform mat3 turn; uniform vec2 picture;"
+            + "uniform float bend; uniform float apart; varying vec2 q;"
+            + "vec4 at(vec2 p) { float b = bend; float k = p.x * p.x / ((b + 1.0) * (b + 1.0));"
+            + "float c = (sqrt(max(0.0, k * k * b * b - (k + 1.0) * (k * b * b - 1.0))) - k * b) / (k + 1.0);"
+            + "vec3 d = turn * vec3(p * (b + c) / (b + 1.0), c);"
+            + "vec2 a = vec2(atan(d.x, d.z), atan(d.y, length(d.xz))) / picture + 0.5;"
+            + "return texture2D(s, (m * vec4(a.x, 1.0 - a.y, 0.0, 1.0)).xy); }"
+            + "void main() { if (apart == 0.0) { gl_FragColor = at(q); } else { vec2 e = vec2(apart, -apart);"
+            + "gl_FragColor = 0.25 * (at(q + e.xx) + at(q + e.xy) + at(q + e.yx) + at(q + e.yy)); } }";
 
     /** The chip and the sizes, for the test result. */
     final String about;
@@ -87,6 +96,8 @@ final class CutOut implements Relay.VideoStage {
     private int straight;
     private final float[] matrix = new float[16];
     private final FloatBuffer corners = floats(-1, -1, 1, -1, -1, 1, 1, 1);
+    /** Where the picture goes when there are bars above and below it. */
+    private final FloatBuffer part = floats(0, 0, 0, 0, 0, 0, 0, 0);
     private final FloatBuffer cut = floats(0, 0, 0, 0, 0, 0, 0, 0);
 
     CutOut(Relay.Headers source, Relay.CutSettings settings, Relay.VideoOut out) throws IOException {
@@ -126,6 +137,7 @@ final class CutOut implements Relay.VideoStage {
         settings.path = path;
         settings.apply();
         // After the camera was lost, or for a new stream: viewers see the view as it was, not one that travels there.
+        reach();
         path.jump();
         thread.start();
         handler = new Handler(thread.getLooper());
@@ -297,6 +309,11 @@ final class CutOut implements Relay.VideoStage {
         }
     }
 
+    /** The switch and the slider for straightening also act during a stream. */
+    private void reach() {
+        path.reach(dewarp != null && settings.straighten ? (width, y, on) -> dewarp.middles(width, y, settings.tilt, on) : null);
+    }
+
     private void draw() {
         if (closed) {
             return;
@@ -304,8 +321,11 @@ final class CutOut implements Relay.VideoStage {
         texture.updateTexImage();
         texture.getTransformMatrix(matrix);
         long nanos = texture.getTimestamp();
+        reach();
         ViewPath.Box box = path.at(nanos / 1_000_000);
-        if (dewarp != null && settings.straighten) {
+        if (settings.all) {
+            drawFlat(path.whole());
+        } else if (dewarp != null && settings.straighten) {
             if (!drawStraight(box)) {
                 return;
             }
@@ -330,17 +350,33 @@ final class CutOut implements Relay.VideoStage {
         nextPicture();
     }
 
+    /** The corners to draw in, with black above and below when the picture ends before the view does. From -1 (top) to 1. */
+    private FloatBuffer between(double top, double bottom) {
+        if (top <= -1 && bottom >= 1) {
+            return corners;
+        }
+        GLES20.glClearColor(0, 0, 0, 1);
+        GLES20.glClear(GLES20.GL_COLOR_BUFFER_BIT);
+        float high = (float) -top;
+        float low = (float) -bottom;
+        part.position(0);
+        part.put(new float[] {-1, low, 1, low, -1, high, 1, high}).position(0);
+        return part;
+    }
+
     /** The box as it is in the camera's picture. */
     private void drawFlat(ViewPath.Box box) {
         float left = (float) box.left;
         float right = (float) box.right;
-        float top = (float) (1 - box.top);
-        float bottom = (float) (1 - box.bottom);
+        float top = (float) (1 - Math.max(0, box.top));
+        float bottom = (float) (1 - Math.min(1, box.bottom));
+        double high = box.bottom - box.top;
+        FloatBuffer to = between(box.top < -1e-6 ? -2 * box.top / high - 1 : -1, box.bottom > 1 + 1e-6 ? 1 - 2 * (box.bottom - 1) / high : 1);
         cut.position(0);
         cut.put(new float[] {left, bottom, right, bottom, left, top, right, top}).position(0);
         GLES20.glUseProgram(program);
         GLES20.glUniformMatrix4fv(GLES20.glGetUniformLocation(program, "m"), 1, false, matrix, 0);
-        points(program, "p", corners);
+        points(program, "p", to);
         points(program, "t", cut);
         GLES20.glDrawArrays(GLES20.GL_TRIANGLE_STRIP, 0, 4);
     }
@@ -355,12 +391,18 @@ final class CutOut implements Relay.VideoStage {
             }
         }
         Dewarp.View view = dewarp.view(box, settings.tilt, path.within());
+        FloatBuffer to = between(view.top, view.bottom);
         GLES20.glUseProgram(straight);
         GLES20.glUniformMatrix4fv(GLES20.glGetUniformLocation(straight, "m"), 1, false, matrix, 0);
         GLES20.glUniformMatrix3fv(GLES20.glGetUniformLocation(straight, "turn"), 1, false, view.turn, 0);
         GLES20.glUniform2f(GLES20.glGetUniformLocation(straight, "half_"), (float) view.halfX, (float) view.halfY);
+        GLES20.glUniform1f(GLES20.glGetUniformLocation(straight, "shift"), (float) view.shift);
+        GLES20.glUniform1f(GLES20.glGetUniformLocation(straight, "bend"), (float) view.bend);
+        // A quarter of a pixel of the view.
+        GLES20.glUniform1f(GLES20.glGetUniformLocation(straight, "apart"),
+                view.bend > 0 ? (float) (view.halfX / settings.width / 2) : 0);
         GLES20.glUniform2fv(GLES20.glGetUniformLocation(straight, "picture"), 1, pictureAngles, 0);
-        points(straight, "p", corners);
+        points(straight, "p", to);
         GLES20.glDrawArrays(GLES20.GL_TRIANGLE_STRIP, 0, 4);
         return true;
     }

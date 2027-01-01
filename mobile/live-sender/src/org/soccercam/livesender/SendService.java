@@ -38,6 +38,13 @@ public final class SendService extends Service {
     /** What viewers get when the cut-out is on: 1080p at 5 Mbps. */
     static final Relay.CutSettings VIEW = new Relay.CutSettings(1920, 1080, Relay.CutSettings.BITS_PER_SECOND, new Score());
     private static boolean scoreRead;
+    /** The camera of the running stream, for what is changed on the way: as it was typed, its login, and `split` as below. */
+    static volatile String typed = "";
+    static volatile RtspSource.Login login;
+    static volatile boolean split;
+    /** The running stream has an outline that the person set or checked for it; else it follows over the whole picture. */
+    static volatile boolean outlined;
+    private boolean aired;
 
     private PowerManager.WakeLock awake;
     private WifiManager.WifiLock wifi;
@@ -54,7 +61,11 @@ public final class SendService extends Service {
         Relay.silent = context.getSharedPreferences("settings", Context.MODE_PRIVATE).getBoolean("silent", false);
         Route out = split ? new PhoneRoute(context, true)
                 : PhoneRoute.onWifi(context) ? new Fallback(new PhoneRoute(context, false), new PhoneRoute(context, true)) : Route.ANY;
-        Relay relay = new Relay(camera, destination, login, cut ? (from, to) -> new CutOut(from, VIEW, to) : null,
+        VIEW.all = false;
+        typed = camera;
+        SendService.login = login;
+        SendService.split = split;
+        Relay relay = new Relay(camera, destination, login, cut ? CLOSE_UP : null,
                 toCamera(context, split), out);
         Score score = score(context);
         score.refused = false;
@@ -64,6 +75,58 @@ public final class SendService extends Service {
             relay.overlayFailed = () -> score.refused = true;
         }
         return relay;
+    }
+
+    private static final Relay.StageMaker CLOSE_UP = (from, to) -> new CutOut(from, VIEW, to);
+
+    /** The running stream, or null. */
+    static Relay live() {
+        return job instanceof Relay && !job.finished() ? (Relay) job : null;
+    }
+
+    /** Whether viewers of the running stream get the close-up view and not the camera's whole picture. */
+    static boolean closeUp(Relay relay) {
+        return relay.makes() && !VIEW.all;
+    }
+
+    /**
+     * Changes that during the stream. Once the phone makes the pictures it goes on making them, at the same size, and the change
+     * shows at once. Only from a stream that is passed on does the camera have to open its large picture first.
+     */
+    static void closeUp(Relay relay, boolean on) {
+        if (relay.makes()) {
+            VIEW.all = !on;
+        } else if (on) {
+            VIEW.all = false;
+            relay.change(Addresses.camera(typed, true), CLOSE_UP);
+        }
+    }
+
+    /** Starts to follow the play during the stream. False when this camera has no small stream to look at. */
+    static boolean follow(Context context, Relay relay) {
+        if (relay.follower == null) {
+            String small = Addresses.small(Addresses.camera(typed, true));
+            if (small == null) {
+                return false;
+            }
+            boolean[] field = Outline.whole();
+            outlined = false;
+            VIEW.field = Outline.bounds(field);
+            relay.follow(new Scout(small, login, toCamera(context, split), SmallStream::read, field, VIEW));
+        }
+        VIEW.following(true);
+        return true;
+    }
+
+    /** The field was marked anew during the stream. The view goes there smoothly. */
+    static void outline(Relay relay, boolean[] field) {
+        outlined = true;
+        VIEW.field = Outline.bounds(field);
+        VIEW.apply();
+        Relay.Follower follower = relay.follower;
+        if (follower != null) {
+            follower.field(field);
+        }
     }
 
     /** The score of the game being streamed, as it was when the app was last closed. */
@@ -160,6 +223,7 @@ public final class SendService extends Service {
     private void log() {
         Job.Air air = running.air();
         String id = stream;
+        aired |= air == Job.Air.LIVE;
         if (id != null && air == Job.Air.LIVE && asks == 0) {
             TttPhone.wentLive(this, id);
             TttPanel.wentLive();
@@ -228,6 +292,12 @@ public final class SendService extends Service {
             }
             Log.i("SoccerCamLive", "stopping " + running.summary());
             running.stop();
+            if (aired && !(running instanceof PhoneTest)) {
+                // The outline is used up: the next stream needs a look at a new picture.
+                Outline.checkedMs = 0;
+                FieldView.takenMs = 0;
+            }
+            outlined = false;
             wifi.release();
             if (awake.isHeld()) {
                 awake.release();

@@ -69,8 +69,11 @@ final class Relay implements Job {
         volatile int tilt = Dewarp.TILT;
         private volatile double x = 0.5;
         private volatile double y = 0.5;
+        /** As `ViewPath.lookAt` takes it: below 0 is wider than the screen can fill. */
         private volatile double zoom;
         private volatile boolean following;
+        /** Show the camera's whole picture as it is, in place of the view. The view goes on moving unseen. */
+        volatile boolean all;
         /** Where the marked field is; while following, the view stays on it. */
         volatile double[] field;
 
@@ -147,8 +150,9 @@ final class Relay implements Job {
             if (to != null) {
                 to.settle(following ? ViewPath.FOLLOW_SETTLE_MS : ViewPath.SETTLE_MS);
                 to.within(following ? field : null);
-                // The follower shows the widest view; what the person had chosen is kept for later.
-                to.lookAt(x, y, following ? 0 : zoom);
+                // The follower shows the widest view that fills the screen, or the wider one that the person chose. A closer one
+                // is kept for later.
+                to.lookAt(x, y, following ? Math.min(0, zoom) : zoom);
             }
         }
     }
@@ -156,6 +160,9 @@ final class Relay implements Job {
     /** Points the view by itself, from another look at the same camera. */
     interface Follower {
         void start();
+
+        /** The person has set the field's outline anew. */
+        default void field(boolean[] to) {}
 
         void stop();
 
@@ -186,8 +193,8 @@ final class Relay implements Job {
     /** With a follower, the video waits this long, so that the view knows where the play goes. */
     long lookAheadMs = 5_000;
 
-    /** Set before start, or null: a person points the view. */
-    Follower follower;
+    /** Set before start, or null: a person points the view. During a stream `follow` adds it. */
+    volatile Follower follower;
     /**
      * Set before start, or null. For a stream that is passed on unchanged: puts the score on it, which means encoding it again.
      * Used from the first complete picture at which `overlayWanted` says so. If it fails the stream goes on unchanged.
@@ -195,11 +202,29 @@ final class Relay implements Job {
     StageMaker overlay;
     java.util.function.BooleanSupplier overlayWanted = () -> false;
     Runnable overlayFailed = () -> {};
-    private final String camera;
+    /** Where the pictures come from, and what is done with them; without a maker they are passed on unchanged. */
+    private static final class Way {
+        final String camera;
+        final StageMaker maker;
+
+        Way(String camera, StageMaker maker) {
+            this.camera = camera;
+            this.maker = maker;
+        }
+    }
+
+    private volatile Way way;
+    /** While a change of way has not given a picture yet: the one to go back to. */
+    private volatile Way before;
+    private volatile boolean changeFailed;
+    /** How long everything is held back; it never gets shorter, as pictures would be lost. */
+    private volatile long holding;
+    /** Until then no picture goes out because of something the person changed, which is no fault. */
+    private volatile long calmUntil;
+    /** Opening another stream of the camera takes a few seconds. */
+    private static final long CHANGE_MS = 8_000;
     private final String destination;
     private final RtspSource.Login login;
-    /** Null: pass the camera's video on unchanged. */
-    private final StageMaker maker;
     private final Route cameraRoute;
     private final Route internetRoute;
     /** Why the stream was not started; null when both sides answered. */
@@ -245,14 +270,14 @@ final class Relay implements Job {
     Relay(String camera, String destination, RtspSource.Login login, StageMaker maker, Route cameraRoute, Route internetRoute) {
         this.cameraRoute = cameraRoute;
         this.internetRoute = internetRoute;
-        this.maker = maker;
-        this.camera = camera;
+        way = new Way(camera, maker);
         this.destination = destination;
         this.login = login;
     }
 
     @Override
     public void start() {
+        holding = follower == null ? 0 : lookAheadMs;
         new Thread(() -> {
             String wrong = check();
             if (stopped) {
@@ -272,12 +297,56 @@ final class Relay implements Job {
         }, "check").start();
     }
 
+    /** Whether the pictures are made here, and can be changed without touching the camera. */
+    boolean makes() {
+        return way.maker != null;
+    }
+
+    /**
+     * During a stream: other pictures from the camera, and something else done with them. The connection to the internet stays. Viewers
+     * see the last picture until the camera has answered; if that fails, the stream goes back to what it was.
+     */
+    synchronized void change(String toCamera, StageMaker toMaker) {
+        if (stopped || finishing) {
+            return;
+        }
+        changeFailed = false;
+        before = way;
+        calmUntil = now() + CHANGE_MS;
+        way = new Way(toCamera, toMaker);
+        RtspSource from = source;
+        if (from != null) {
+            from.close();
+        }
+    }
+
+    /** True once after a change that failed. */
+    synchronized boolean takeChangeFailed() {
+        boolean was = changeFailed;
+        changeFailed = false;
+        return was;
+    }
+
+    /**
+     * During a stream that had no follower. From now on everything is held back: nothing is lost, but viewers get nothing new for
+     * that long, once.
+     */
+    synchronized void follow(Follower by) {
+        if (follower != null || stopped || finishing) {
+            return;
+        }
+        follower = by;
+        calmUntil = now() + lookAheadMs + LIVE_MS;
+        holding = lookAheadMs;
+        by.start();
+    }
+
     /** Tries both sides before anything is sent, so that a wrong setup shows before the game and not during it. */
     private String check() {
         cameraState = "Checking";
         internetState = "Checking";
         StringBuilder wrong = new StringBuilder();
-        try (RtspSource from = new RtspSource(camera, login, cameraRoute)) {
+        try (RtspSource from = new RtspSource(way.camera, login, cameraRoute)) {
             source = from;
             from.open();
             cameraState = "Ready";
@@ -349,14 +418,15 @@ final class Relay implements Job {
     }
 
     private long holdMs() {
-        return follower == null ? 0 : lookAheadMs;
+        return holding;
     }
 
     private void readCamera() {
         int failures = 0;
         while (!stopped && !finishing) {
+            Way mine = way;
             cameraState = "Connecting";
-            try (RtspSource from = new RtspSource(camera, login, cameraRoute)) {
+            try (RtspSource from = new RtspSource(mine.camera, login, cameraRoute)) {
                 source = from;
                 from.open();
                 cameraConnections++;
@@ -364,27 +434,29 @@ final class Relay implements Job {
                     needKey = true;
                 }
                 cameraState = "Receiving";
-                if (from.headers.hevc && maker == null) {
+                if (from.headers.hevc && mine.maker == null) {
                     throw new IOException("The camera's full picture can only be sent with the cut-out on");
                 }
                 HoldBack hold = new HoldBack(holdMs());
-                while (!stopped && !finishing) {
+                while (!stopped && !finishing && way == mine) {
+                    hold.hold(holdMs());
                     for (Frame arrived : arrivals(from)) {
                         failures = 0;
                         if (arrived.video) {
                             framesIn++;
                         }
                         for (Frame frame : hold.add(arrived)) {
-                            pass(frame, from.headers);
+                            pass(frame, from.headers, mine);
                         }
                     }
                     framesSkipped += from.takeLeftOut();
                 }
-                if (!stopped) {
-                    rest(hold, from.headers);
+                if (finishing && !stopped) {
+                    rest(hold, from.headers, mine);
                 }
             } catch (IOException | RuntimeException e) {
-                cameraState = "Lost: " + reason(e);
+                cameraState = way == mine ? "Lost: " + reason(e) : "Connecting";
+                goBack(mine);
             } finally {
                 VideoStage stage = making;
                 making = null;
@@ -392,12 +464,24 @@ final class Relay implements Job {
                     stage.close();
                 }
             }
-            pause(++failures, true);
+            if (way == mine) {
+                pause(++failures, true);
+            }
         }
         cameraState = "Stopped";
         synchronized (queue) {
             cameraDone = true;
             queue.notifyAll();
+        }
+    }
+
+    /** The camera went away, or the phone could not use its pictures, before a change gave the first one. */
+    private synchronized void goBack(Way failed) {
+        if (way == failed && before != null && !stopped && !finishing) {
+            way = before;
+            before = null;
+            changeFailed = true;
+            calmUntil = now() + CHANGE_MS;
         }
     }
 
@@ -414,8 +498,8 @@ final class Relay implements Job {
     }
 
     /** One picture or sound that has waited long enough. */
-    private void pass(Frame frame, Headers headers) throws IOException {
-        if (maker == null && frame.video) {
+    private void pass(Frame frame, Headers headers, Way mine) throws IOException {
+        if (mine.maker == null && frame.video) {
             unchangedOrScored(frame, headers);
             return;
         }
@@ -428,7 +512,7 @@ final class Relay implements Job {
                 framesSkipped++;
                 return;
             }
-            making = maker.make(headers, new StageOut());
+            making = mine.maker.make(headers, new StageOut(mine));
             making.rate(rate.bitsPerSecond());
         }
         making.accept(frame);
@@ -439,7 +523,7 @@ final class Relay implements Job {
         try {
             if (making == null && overlay != null && frame.key && headers.sps != null && headers.pps != null
                     && overlayWanted.getAsBoolean()) {
-                making = overlay.make(headers, new StageOut());
+                making = overlay.make(headers, new StageOut(null));
                 making.rate(rate.bitsPerSecond());
             }
             if (making != null) {
@@ -465,7 +549,7 @@ final class Relay implements Job {
     }
 
     /** The end: what is still held back goes out at its normal speed, so viewers see the last seconds too. */
-    private void rest(HoldBack hold, Headers headers) throws IOException {
+    private void rest(HoldBack hold, Headers headers, Way mine) throws IOException {
         cameraState = "Finishing";
         long last = now();
         while (!stopped && !hold.isEmpty()) {
@@ -476,7 +560,7 @@ final class Relay implements Job {
             }
             long time = now();
             for (Frame frame : hold.later(time - last)) {
-                pass(frame, headers);
+                pass(frame, headers, mine);
             }
             last = time;
         }
@@ -486,6 +570,12 @@ final class Relay implements Job {
     }
 
     private final class StageOut implements VideoOut {
+        private final Way mine;
+
+        StageOut(Way mine) {
+            this.mine = mine;
+        }
+
         @Override
         public void setup(byte[] newSps, byte[] newPps) {
             sps = newSps;
@@ -494,6 +584,9 @@ final class Relay implements Job {
 
         @Override
         public void video(Frame frame) {
+            if (before != null && way == mine) {
+                before = null;
+            }
             slowestStageMs = Math.max(slowestStageMs, now() - frame.timeMs - holdMs());
             add(frame);
         }
@@ -513,7 +606,7 @@ final class Relay implements Job {
             frame.pps = pps;
         }
         synchronized (queue) {
-            if (frame.video && (maker != null || making != null)) {
+            if (frame.video && (way.maker != null || making != null)) {
                 changed = rate.update(now(), queue.isEmpty() ? 0 : frame.timeMs - queue.peekFirst().timeMs, bytesSent);
             }
         }
@@ -578,12 +671,13 @@ final class Relay implements Job {
                 RtspSource from = source;
                 byte[] sentSps = first.sps;
                 byte[] sentPps = first.pps;
+                byte[] sentAac = from.aacConfig;
                 if (sentSps == null || sentPps == null || sentSps.length < 4) {
                     throw new IOException("The camera did not describe its video");
                 }
                 to.videoSetup(sentSps, sentPps, 0);
-                if (from.aacConfig != null) {
-                    to.audioSetup(from.aacConfig, 0);
+                if (sentAac != null) {
+                    to.audioSetup(sentAac, 0);
                 }
                 long start = first.timeMs;
                 long lastVideo = 0;
@@ -605,6 +699,13 @@ final class Relay implements Job {
                         sentSps = newSps;
                         sentPps = newPps;
                         to.videoSetup(sentSps, sentPps, lastVideo);
+                        // Another stream of the same camera may describe its sound in another way.
+                        byte[] newAac = source.aacConfig;
+                        if (newAac != null && !java.util.Arrays.equals(sentAac, newAac)) {
+                            sentAac = newAac;
+                            to.audioSetup(sentAac, lastVideo);
+                            audioStep = source.aacRate > 0 ? AAC_SAMPLES * 1000.0 / source.aacRate : 0;
+                        }
                     }
                     long time = frame.timeMs - start;
                     if (frame.video) {
@@ -624,7 +725,7 @@ final class Relay implements Job {
                         // The one place sound leaves the phone, so nothing of the camera's gets past this.
                         Frame heard = frame;
                         if (silent) {
-                            byte[] quiet = silence(from.aacConfig);
+                            byte[] quiet = silence(sentAac);
                             if (quiet == null) {
                                 continue;
                             }
@@ -705,7 +806,7 @@ final class Relay implements Job {
         if (firstSentMs == 0) {
             return Air.STARTING;
         }
-        return internetState.equals("Sending") && now() - lastPictureMs < LIVE_MS ? Air.LIVE : Air.RECONNECTING;
+        return internetState.equals("Sending") && (now() - lastPictureMs < LIVE_MS || now() < calmUntil) ? Air.LIVE : Air.RECONNECTING;
     }
 
     @Override

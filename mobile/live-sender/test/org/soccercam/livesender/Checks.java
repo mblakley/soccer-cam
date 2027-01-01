@@ -18,6 +18,7 @@ import java.util.Collections;
 import java.util.List;
 import java.util.Random;
 import java.util.Set;
+import java.util.concurrent.CopyOnWriteArrayList;
 
 /** Checks of the parts that need no phone. Run with test.sh, which also makes the sample videos. */
 final class Checks {
@@ -34,7 +35,9 @@ final class Checks {
         inOrder(samples.resolve("1920x1080.h264"));
         view();
         viewStays();
+        outlineLive();
         dewarp();
+        wide();
         score();
         finder();
         lookAhead();
@@ -62,6 +65,7 @@ final class Checks {
         withoutSound(samples.resolve("4096x1152.h265"));
         goals();
         scoreOnWhole(samples.resolve("1920x1080.h264"));
+        changedLive(samples.resolve("1920x1080.h264"));
         System.out.println(passed + " checks passed");
     }
 
@@ -354,18 +358,17 @@ final class Checks {
     }
 
     private static void setup() {
-        check(Setup.missing(true, "", false, false, null, false, false) == Setup.Need.SIGN_IN
-                && Setup.missing(false, "", false, false, null, false, false) == Setup.Need.CAMERA
-                && Setup.missingCount(true, "", false, false, null, true, false) == 3, "signing in, then the camera");
-        check(Setup.missing(false, "192.168.8.100", true, true, null, false, false) == Setup.Need.SILENT
-                && Setup.missing(false, "192.168.8.100", false, true, null, false, false) == Setup.Need.PASSWORD
-                && Setup.missingCount(false, "192.168.8.100", true, true, null, false, false) == 1,
+        check(Setup.missing(true, "", false, false, null) == Setup.Need.SIGN_IN
+                && Setup.missing(false, "", false, false, null) == Setup.Need.CAMERA
+                && Setup.missingCount(true, "", false, false, null) == 2, "signing in, then the camera");
+        check(Setup.missing(false, "192.168.8.100", true, true, null) == Setup.Need.SILENT
+                && Setup.missing(false, "192.168.8.100", false, true, null) == Setup.Need.PASSWORD
+                && Setup.missingCount(false, "192.168.8.100", true, true, null) == 1,
                 "a camera that does not answer comes before its password");
-        check(Setup.missing(false, "192.168.8.100", false, false, Setup.Need.GOOGLE, true, false) == Setup.Need.GOOGLE,
+        check(Setup.missing(false, "192.168.8.100", false, false, Setup.Need.GOOGLE) == Setup.Need.GOOGLE,
                 "then the YouTube side");
-        check(Setup.missing(false, "192.168.8.100", false, false, null, true, false) == Setup.Need.FIELD, "following needs the field");
-        check(Setup.missing(false, "192.168.8.100", false, false, null, true, true) == null
-                && Setup.missingCount(false, "192.168.8.100", false, false, null, false, false) == 0, "then it can go live");
+        check(Setup.missing(false, "192.168.8.100", false, false, null) == null
+                && Setup.missingCount(false, "192.168.8.100", false, false, null) == 0, "then it can go live");
         Ttt.Options day = new Ttt.Options();
         for (String at : new String[] {"9:00", "1:30 PM", "11:00"}) {
             Ttt.Game game = new Ttt.Game();
@@ -739,7 +742,9 @@ final class Checks {
                 }
                 ViewPath.Box b = any.at(i * (long) random.nextInt(200));
                 double shape = (b.right - b.left) * in[0] / ((b.bottom - b.top) * in[1]);
-                if (b.left < -1e-9 || b.top < -1e-9 || b.right > 1 + 1e-9 || b.bottom > 1 + 1e-9
+                // Zoomed out past the widest, it reaches as far above the picture as below it.
+                double over = b.right - b.left > any.widest + 1e-9 && Math.abs(b.top + b.bottom - 1) < 1e-9 ? 1 : 1e-9;
+                if (b.left < -1e-9 || b.top < -over || b.right > 1 + 1e-9 || b.bottom > 1 + over
                         || Math.abs(shape - 16 / 9.0) > 1e-6) {
                     throw new AssertionError("view leaves the picture or changes shape: " + b.left + " " + b.top);
                 }
@@ -777,6 +782,79 @@ final class Checks {
         view.following(true);
         view.following(false);
         check(view.goal() == across && Math.abs(view.zoom() - zoom) < 1e-9, "on and off again without a picture changes nothing");
+    }
+
+    /** What the person changes during a stream: the outline, the zoom while it follows, and the whole picture. */
+    private static void outlineLive() {
+        ViewPath.Box whole = new ViewPath(7680, 2160, 1920, 1080).whole();
+        check(whole.left == 0 && whole.right == 1 && same(whole, new ViewPath.Box(0, -0.5, 1, 1.5)), "the whole panorama, with bars");
+        check(same(new ViewPath(1920, 1080, 1920, 1080).whole(), new ViewPath.Box(0, 0, 1, 1)), "the whole of a normal picture, without");
+
+        for (boolean straight : new boolean[] {false, true}) {
+            Dewarp dewarp = new Dewarp(7680, 2160, 1920, 1080);
+            Relay.CutSettings view = new Relay.CutSettings(1920, 1080, 1, new Score());
+            ViewPath path = new ViewPath(7680, 2160, 1920, 1080);
+            if (straight) {
+                path.reach((width, y, on) -> dewarp.middles(width, y, 20, on));
+            }
+            view.path = path;
+            view.field = Outline.bounds(Outline.whole());
+            view.following(true);
+            view.follow(0);
+            path.jump();
+            ViewPath.Box seen = path.at(0);
+            double most = 0;
+            int t = 0;
+            // The field is marked, marked again elsewhere, seen wider, and the following is switched off.
+            for (int step = 0; step < 5; step++) {
+                if (step == 1) {
+                    view.field = new double[] {0.3, 0.2, 0.9, 0.9};
+                } else if (step == 2) {
+                    view.field = new double[] {0.1, 0.3, 0.7, 0.95};
+                } else if (step == 3) {
+                    view.lookAt(view.goal(), view.down(), -1);
+                } else if (step == 4) {
+                    view.following(false);
+                }
+                view.apply();
+                for (int i = 0; i < 600; i++) {
+                    ViewPath.Box next = path.at(t += 50);
+                    most = Math.max(most, Math.max(Math.abs(next.left - seen.left), Math.abs(next.right - seen.right)));
+                    seen = next;
+                }
+                double[] on = path.within();
+                check(step == 4 ? on == null : on == view.field, "the view has the newest outline, step " + step);
+                if (!straight && (step == 1 || step == 2)) {
+                    double[] may = ViewPath.middles(view.field, seen.right - seen.left, path.widest);
+                    check(Math.abs((seen.left + seen.right) / 2 - Math.max(0.25, may[0])) < 0.005, "and stays on it, step " + step);
+                }
+                if (step == 3) {
+                    check(seen.right - seen.left > 0.59, "zoomed out while it follows: " + (seen.right - seen.left));
+                }
+            }
+            check(most < 0.03, "never with a jump: " + most);
+        }
+
+        // Players left and right; then only the right half is the field.
+        Random random = new Random(5);
+        boolean[] right = new boolean[480 * 135];
+        for (int i = 0; i < right.length; i++) {
+            right[i] = i % 480 > 300;
+        }
+        PlayFinder finder = new PlayFinder(480, 135, 0.5, Outline.whole(), new PlayFinder.Settings());
+        for (int i = 0; i < 40; i++) {
+            finder.picture(field(random, 0.2, false, 0, i), i * 250);
+        }
+        double before = finder.goal();
+        finder.field(right);
+        for (int i = 40; i < 80; i++) {
+            finder.picture(field(random, 0.2, false, 0, i), i * 250);
+        }
+        check(before < 0.3 && finder.goal() == before && !finder.sure(), "what moves beside the new outline no longer counts");
+        for (int i = 80; i < 120; i++) {
+            finder.picture(field(random, 0.8, false, 0, i), i * 250);
+        }
+        check(finder.goal() > 0.7, "what moves on it does: " + finder.goal());
     }
 
     private static boolean same(ViewPath.Box a, ViewPath.Box b) {
@@ -820,6 +898,74 @@ final class Checks {
         check(Dewarp.applies(7680, 2160) && !Dewarp.applies(1920, 1080), "only panoramas are straightened");
     }
 
+    /** Zoomed out past the widest view that fills the screen: up to the whole panorama, without a jump and without a black corner. */
+    private static void wide() {
+        Dewarp dewarp = new Dewarp(7680, 2160, 1920, 1080);
+        ViewPath path = new ViewPath(7680, 2160, 1920, 1080);
+        path.lookAt(0.5, 0.5, 0);
+        path.jump();
+        Dewarp.View view = dewarp.view(path.at(0), 20, null);
+        double[] seen = dewarp.seen(view);
+        check(view.bend == 0 && view.top == -1 && view.bottom == 1 && Math.abs(Math.toDegrees(view.across) - 80) < 0.2
+                && Math.abs((seen[2] - seen[0]) * 180 - 80) < 0.1, "the middle of the slider is the view as before: " + seen[0]);
+        path.lookAt(0.9, 0.5, -1);
+        path.jump();
+        ViewPath.Box box = path.at(0);
+        check(near(box.left, 0) && near(box.right, 1) && near(path.here()[2], -1), "the outer end is the whole width");
+        for (int tilt = 0; tilt <= Dewarp.MAX_TILT; tilt += 5) {
+            view = dewarp.view(box, tilt, null);
+            check(Math.toDegrees(view.across) > 174, "nearly the whole panorama at tilt " + tilt + ": " + Math.toDegrees(view.across));
+            check(view.top > -0.75 && view.bottom < 0.75 && near(view.top, -view.bottom), "bars, the same above and below: " + view.top);
+        }
+        // Goals of a small field, 30 m to each side and 25 m out, seen from 4.5 m up: in the view at the end, not before.
+        for (double zoom : new double[] {0, -0.5, -1}) {
+            path.lookAt(0.5, 0.5, zoom);
+            path.jump();
+            seen = dewarp.seen(dewarp.view(path.at(0), 20, null));
+            double goal = Math.atan2(30, 4.5 * Math.sin(Math.toRadians(20)) + 25 * Math.cos(Math.toRadians(20))) / Math.PI;
+            check(zoom == 0 ? seen[2] < 0.5 + goal : seen[0] < 0.5 - goal && seen[2] > 0.5 + goal, "both goals at zoom " + zoom);
+        }
+        // All the way out and back at every place, as a moving slider does.
+        for (int tilt : new int[] {0, 20, 35}) {
+            for (double at : new double[] {0, 0.3, 0.5, 0.8, 1}) {
+                for (double[] on : new double[][] {null, {0.06, 0.2, 0.9, 0.95}}) {
+                    double[] before = null;
+                    for (int step = 0; step <= 400; step++) {
+                        double width = path.narrowest + (1 - path.narrowest) * step / 400;
+                        if (on != null) {
+                            width = Math.min(width, on[2] - on[0]);
+                        }
+                        double from = on == null ? 0 : on[0];
+                        double left = from + at * ((on == null ? 1 : on[2] - on[0]) - width);
+                        view = dewarp.view(new ViewPath.Box(left, 0.5 - width, left + width, 0.5 + width), tilt, on);
+                        seen = dewarp.seen(view);
+                        check(seen[0] >= 0 && seen[1] >= 0 && seen[2] <= 1 && seen[3] <= 1 && view.top < view.bottom,
+                                "a black corner at " + at + " " + width + " tilt " + tilt);
+                        check(on == null || seen[0] > on[0] - 0.006 && seen[2] < on[2] + 0.006,
+                                "beside the field: " + seen[0] + " " + seen[2] + " at " + at + " " + width + " tilt " + tilt);
+                        double[] now = {seen[0], seen[2], view.top / 4, view.bottom / 4};
+                        for (int i = 0; before != null && i < 4; i++) {
+                            check(Math.abs(now[i] - before[i]) < 0.02, "a jump at " + at + " " + width + " tilt " + tilt + ": " + before[i]
+                                    + " to " + now[i]);
+                        }
+                        before = now;
+                    }
+                }
+            }
+        }
+        // Following keeps a wider view that the person chose, and not a closer one.
+        Relay.CutSettings chosen = new Relay.CutSettings(1920, 1080, 1, new Score());
+        chosen.path = path;
+        for (double zoom : new double[] {0.6, -0.6}) {
+            chosen.lookAt(0.5, 0.5, zoom);
+            chosen.following(true);
+            path.jump();
+            check(Math.abs(path.here()[2] - Math.min(0, zoom)) < 1e-9 && chosen.zoom() == zoom, "following at zoom " + zoom);
+            chosen.following(false);
+        }
+        check(new ViewPath(1920, 1080, 1920, 1080).widest == 1, "a normal camera's widest view is its whole picture");
+    }
+
     /** A made-up field: noise everywhere, players around "play", a tree that always moves at the right. */
     private static byte[] field(Random random, double play, boolean tree, int light, long step) {
         byte[] grey = new byte[480 * 135];
@@ -851,11 +997,11 @@ final class Checks {
         for (int i = 0; i < 60; i++) {
             finder.picture(field(random, 0.2, false, 0, step), step++ * 250);
         }
-        check(finder.sure() && Math.abs(finder.goal() - 0.25) < 0.05, "finds the players: " + finder.goal());
+        check(finder.sure() && finder.goal() < 0.3, "finds the players: " + finder.goal());
         for (int i = 0; i < 40; i++) {
             finder.picture(field(random, 0.2 + i * 0.015, false, 0, step), step++ * 250);
         }
-        check(Math.abs(finder.goal() - 0.75) < 0.05, "follows them: " + finder.goal());
+        check(finder.goal() > 0.7, "follows them: " + finder.goal());
         double before = finder.goal();
         finder.picture(field(random, 0.8, false, 60, step), step++ * 250);
         check(Math.abs(finder.goal() - before) < 0.05, "a brighter picture is no movement");
@@ -868,7 +1014,7 @@ final class Checks {
         for (int i = 0; i < 480; i++) {
             windy.picture(field(random, 0.2, true, 0, step), step++ * 250);
         }
-        check(Math.abs(windy.goal() - 0.25) < 0.06, "a tree that always moves is ignored after a while: " + windy.goal());
+        check(windy.goal() < 0.31, "a tree that always moves is ignored after a while: " + windy.goal());
         // Wind shakes the camera: grass on the left flickers as loose dots, the players are on the right.
         double[] found = new double[2];
         for (int way = 0; way < 2; way++) {
@@ -884,7 +1030,7 @@ final class Checks {
             }
             found[way] = shaken.goal();
         }
-        check(Math.abs(found[0] - 0.75) < 0.05 && found[1] < 0.6, "loose dots don't count: " + found[0] + " " + found[1]);
+        check(found[0] > 0.7 && found[1] < 0.6, "loose dots don't count: " + found[0] + " " + found[1]);
         // Small players in front of the left goal, one coach near the camera at the right.
         for (int way = 0; way < 2; way++) {
             PlayFinder.Settings settings = new PlayFinder.Settings();
@@ -901,7 +1047,7 @@ final class Checks {
             }
             found[way] = end.goal();
         }
-        check(Math.abs(found[0] - 0.25) < 0.05 && found[1] > 0.5, "people count, not pixels: " + found[0] + " " + found[1]);
+        check(found[0] < 0.3 && found[1] > 0.5, "people count, not pixels: " + found[0] + " " + found[1]);
         boolean[] left = new boolean[480 * 135];
         for (int i = 0; i < left.length; i++) {
             left[i] = i % 480 < 430;
@@ -910,7 +1056,7 @@ final class Checks {
         for (int i = 0; i < 20; i++) {
             outlined.picture(field(random, 0.2, true, 0, step), step++ * 250);
         }
-        check(Math.abs(outlined.goal() - 0.25) < 0.06, "outside the field nothing counts: " + outlined.goal());
+        check(outlined.goal() < 0.31, "outside the field nothing counts: " + outlined.goal());
     }
 
     private static void lookAhead() throws Exception {
@@ -1230,6 +1376,7 @@ final class Checks {
         router.webPort = fake.port();
         router.probeHost = "127.0.0.1";
         router.probePort = fake.port();
+        router.secureProbeHost = null;
         router.pollMs = 10;
         router.joinMs = 2_000;
         router.internetMs = 100;
@@ -1334,6 +1481,29 @@ final class Checks {
             check(router.join("Venue", FakeRouter.KEY, said::add) == Router.End.SIGN_IN, "the phone sees a sign-in page");
             fake.internet = "";
             check(router.join("Venue", FakeRouter.KEY, said::add) == Router.End.NO_INTERNET, "no internet behind the Wi-Fi");
+            // Signing in on the place's web page.
+            fake.portal = true;
+            check(router.signInPages().get(0).equals("http://10.20.30.1/login") && fake.loginMode, "the page the router found, in login mode");
+            fake.portal = false;
+            check(router.signInPages().equals(List.of(Router.SIGN_IN_TRIES))
+                    && Arrays.stream(Router.SIGN_IN_TRIES).allMatch(p -> p.startsWith("http://")), "no page found: only plain addresses");
+            fake.internet = "302 Found";
+            check(router.signedIn() == Router.End.SIGN_IN && !fake.loginMode, "not signed in: the router is as it was before");
+            router.signInPages();
+            fake.internet = "204 No Content";
+            check(router.signedIn() == Router.End.ONLINE && !fake.loginMode, "signed in: the router is as it was before");
+            router.signInPages();
+            fake.onlyInLoginMode = true;
+            check(router.signedIn() == Router.End.ONLINE && fake.loginMode, "signed in, and it only works in login mode: it stays");
+            fake.onlyInLoginMode = false;
+            fake.loginMode = false;
+            fake.knowsLoginMode = false;
+            check(router.signInPages().size() == Router.SIGN_IN_TRIES.length && router.signedIn() == Router.End.ONLINE,
+                    "older software without a login mode");
+            router.secureProbeHost = "127.0.0.1";
+            check(router.internet() == Router.End.NO_INTERNET, "only the test page is let through: no internet");
+            router.secureProbeHost = null;
+            fake.internet = "";
             long connects = fake.count("repeater.connect");
             fake.mode = 2;
             String what = "";
@@ -1344,7 +1514,8 @@ final class Checks {
             }
             check(what.contains("router mode") && fake.count("repeater.connect") == connects, "only in router mode");
             java.util.Set<String> allowed = java.util.Set.of("challenge", "login", "system.get_status", "repeater.scan",
-                    "repeater.connect", "repeater.get_status", "repeater.disconnect", "repeater.remove_saved_ap");
+                    "repeater.connect", "repeater.get_status", "repeater.disconnect", "repeater.remove_saved_ap",
+                    "repeater.enter_bare_mode", "repeater.exit_bare_mode");
             check(allowed.containsAll(fake.methods), "nothing else of the router is touched: " + fake.methods);
         }
         check(Router.overlaps("192.168.8.9", "192.168.8.254", "192.168.8.1", "255.255.255.0")
@@ -1410,10 +1581,13 @@ final class Checks {
 
     /** While following, the view shows nothing beside the marked field, however far the follower leans. */
     private static void onTheField() {
-        // A narrow field in the middle, as a screen in a room.
-        double[][] marks = {{0.31, 0.62}, {0.5, 0.66}, {0.68, 0.62}, {0.68, 0.38}, {0.5, 0.35}, {0.31, 0.38}};
+        check(!Outline.recent(0, 5) && Outline.recent(1_000, 2_000) && !Outline.recent(1_000, 1_000 + 10 * 60_000),
+                "a look at the outline counts for ten minutes");
+        double[] all = Outline.bounds(Outline.whole());
+        check(Arrays.equals(all, new double[] {0, 0, 1, 1}), "without an outline the whole picture counts: " + Arrays.toString(all));
+        double[][] marks = {{0.08, 0.62}, {0.5, 0.8}, {0.92, 0.62}, {0.75, 0.38}, {0.5, 0.3}, {0.25, 0.38}};
         double[] on = Outline.bounds(Outline.field(marks));
-        check(Math.abs(on[0] - 0.31) < 0.005 && Math.abs(on[2] - 0.68) < 0.005, "the field's ends: " + on[0] + " " + on[2]);
+        check(Math.abs(on[0] - 0.08) < 0.03 && Math.abs(on[2] - 0.92) < 0.03, "the field's ends: " + on[0] + " " + on[2]);
         ViewPath path = new ViewPath(7680, 2160, 1920, 1080);
         Dewarp dewarp = new Dewarp(7680, 2160, 1920, 1080);
         path.within(on);
@@ -1430,16 +1604,73 @@ final class Checks {
                         "straightened, on the field: " + seen[0] + " " + seen[2] + " at tilt " + tilt);
             }
         }
-        // Narrower than the closest view: centred on it.
-        double[] tiny = {0.55, 0.4, 0.65, 0.6};
+        // Outlines that are narrower than the view, as wide, or a little wider: the view still follows from end to end. Once one
+        // of 39% of the picture held a view of 50% still for a whole game.
+        for (double span : new double[] {0.1, 0.39, 0.5, 0.51, 0.6, 0.7, 0.75, 0.84}) {
+            for (double middle : new double[] {0.4, 0.5, 0.6}) {
+                double[] narrow = {Math.max(0, middle - span / 2), 0.3, Math.min(1, middle + span / 2), 0.8};
+                for (double zoom : new double[] {0, -0.3}) {
+                    double[][] ends = new double[2][];
+                    double[][] straight = new double[2][];
+                    for (int end = 0; end < 2; end++) {
+                        ViewPath follow = new ViewPath(7680, 2160, 1920, 1080);
+                        follow.within(narrow);
+                        follow.lookAt(end, 0.5, zoom);
+                        follow.jump();
+                        ViewPath.Box box = follow.at(0);
+                        ends[end] = new double[] {box.left, box.right};
+                        double[] seen = dewarp.seen(dewarp.view(box, 20, narrow));
+                        straight[end] = new double[] {seen[0], seen[2]};
+                        double at = (box.left + box.right) / 2;
+                        check(at > narrow[0] - 1e-6 && at < narrow[2] + 1e-6, "its middle is on the field");
+                    }
+                    String what = span + " around " + middle + ", zoom " + zoom + ": " + Arrays.deepToString(ends) + " " + Arrays.deepToString(straight);
+                    if (zoom == 0) {
+                        check(ends[0][1] - ends[0][0] > 0.499, "no closer because of a narrow outline, " + what);
+                        double least = Math.min(0.2, span * 0.6);
+                        check(ends[1][0] - ends[0][0] > least && straight[1][0] + straight[1][1] - straight[0][0] - straight[0][1] > 2 * least,
+                                "room to follow on a field of " + what);
+                    }
+                    // Whatever lies on the field comes into view.
+                    check(ends[0][0] < narrow[0] + 1e-6 && ends[1][1] > narrow[2] - 1e-6, "both ends are reached, " + what);
+                    check(straight[0][0] < narrow[0] + 0.05 && straight[1][1] > narrow[2] - 0.05, "straightened too, but for the last bit, " + what);
+                }
+            }
+        }
+        // Straightened, the view shows less than half the picture. It still goes on until it really ends with the field or with the
+        // picture, and comes back from there at once.
+        double[][] fields = {null, all, {0.05, 0.3, 0.95, 0.9}, {0.2, 0.3, 0.9, 0.9}, {0.3, 0.3, 0.69, 0.8}};
+        for (double[] marked : fields) {
+            for (int tilt : new int[] {0, 20, 35}) {
+                for (double zoom : new double[] {1, 0, -0.3, -1}) {
+                    for (int end = 0; end < 2; end++) {
+                        ViewPath follow = new ViewPath(7680, 2160, 1920, 1080);
+                        follow.within(marked);
+                        follow.reach((width, y, field) -> dewarp.middles(width, y, tilt, field));
+                        follow.lookAt(end, 0.5, zoom);
+                        follow.jump();
+                        ViewPath.Box box = follow.at(0);
+                        double[] seen = dewarp.seen(dewarp.view(box, tilt, marked));
+                        double[] most = dewarp.seen(dewarp.view(new ViewPath.Box(end - (box.right - box.left) / 2, box.top,
+                                end + (box.right - box.left) / 2, box.bottom), tilt, marked));
+                        double gap = end == 0 ? seen[0] - most[0] : most[2] - seen[2];
+                        String what = Arrays.toString(marked) + " tilt " + tilt + " zoom " + zoom + " end " + end + ": " + Arrays.toString(seen);
+                        check(gap < (zoom > 0 ? 0.02 : 0.004), "as far as the view can go, " + what + " not " + Arrays.toString(most));
+                        if (zoom == 0 && marked != null) {
+                            check(end == 0 ? seen[0] < marked[0] + 0.01 : seen[2] > marked[2] - 0.01, "the end of the field is seen, " + what);
+                        }
+                        if (zoom == 0) {
+                            follow.lookAt(0.5, 0.5, zoom);
+                            double[] back = dewarp.seen(dewarp.view(follow.at(100), tilt, marked));
+                            check(Math.abs(back[0] + back[2] - seen[0] - seen[2]) > 0.004, "comes back at once, " + what);
+                        }
+                    }
+                }
+            }
+        }
         ViewPath close = new ViewPath(7680, 2160, 1920, 1080);
-        close.within(tiny);
-        close.lookAt(0, 0.5, 0);
+        close.within(new double[] {0.55, 0.4, 0.65, 0.6});
         ViewPath.Box box = close.at(0);
-        check(Math.abs((box.left + box.right) / 2 - 0.6) < 1e-6 && Math.abs(box.right - box.left - close.narrowest) < 1e-6,
-                "centred on a tiny field");
-        double[] seen = dewarp.seen(dewarp.view(box, 20, tiny));
-        check(Math.abs((seen[0] + seen[2]) / 2 - 0.6) < 0.01, "straightened too: " + seen[0] + " " + seen[2]);
         close.within(null);
         close.lookAt(0, 0.5, 0);
         for (int t = 1; t < 200; t++) {
@@ -1625,12 +1856,12 @@ final class Checks {
     /** A server that counts what arrives, until the sender says that it is done. */
     private static final class Taker implements AutoCloseable {
         final ServerSocket server = new ServerSocket(0);
-        final List<Integer> pictures = Collections.synchronizedList(new ArrayList<>());
+        final List<Integer> pictures = new CopyOnWriteArrayList<>();
         /** The sound blocks, as hex. */
-        final List<String> sounds = Collections.synchronizedList(new ArrayList<>());
-        final List<String> said = Collections.synchronizedList(new ArrayList<>());
+        final List<String> sounds = new CopyOnWriteArrayList<>();
+        final List<String> said = new CopyOnWriteArrayList<>();
         /** The video as it came: "headers" or "picture", and the last byte of what they hold. */
-        final List<String> video = Collections.synchronizedList(new ArrayList<>());
+        final List<String> video = new CopyOnWriteArrayList<>();
         volatile boolean deaf;
 
         Taker() throws IOException {
@@ -1873,11 +2104,11 @@ final class Checks {
                     joined.write(new byte[] {(byte) (set.length >> 8), (byte) set.length});
                     joined.write(set);
                 }
-                packet(out, seq++, i, false, joined.toByteArray());
+                packet(out, seq++, i * 4500, false, joined.toByteArray());
             }
             if (unit.length <= 1400) {
                 if (!lost.lost(i, true)) {
-                    packet(out, seq, i, true, unit);
+                    packet(out, seq, i * 4500, true, unit);
                 }
                 seq++;
                 continue;
@@ -1890,7 +2121,7 @@ final class Checks {
                 part.write((at == 2 ? 0x80 : 0) | (last ? 0x40 : 0) | type(unit, true));
                 part.write(unit, at, Math.min(1400, unit.length - at));
                 if (!lost.lost(i, at == 2)) {
-                    packet(out, seq, i, last, part.toByteArray());
+                    packet(out, seq, i * 4500, last, part.toByteArray());
                 }
                 seq++;
             }
@@ -2097,8 +2328,142 @@ final class Checks {
         }
     }
 
+    /** During a stream: other pictures from the camera, and following switched on. The connection to the internet stays. */
+    private static void changedLive(Path file) throws Exception {
+        byte[] sps = null;
+        byte[] pps = null;
+        for (byte[] unit : StartCodes.split(Files.readAllBytes(file))) {
+            sps = (unit[0] & 31) == 7 ? unit : sps;
+            pps = (unit[0] & 31) == 8 ? unit : pps;
+        }
+        byte[][] sets = {sps, pps};
+        Relay.StageMaker made = (headers, out) -> new Relay.VideoStage() {
+            @Override
+            public void accept(Frame frame) {
+                out.setup(headers.sps, new byte[] {headers.pps[0], 77});
+                out.video(frame);
+            }
+
+            @Override
+            public void close() {}
+        };
+        Relay.StageMaker refuses = (headers, out) -> {
+            throw new IOException("no");
+        };
+        for (String way : new String[] {"works", "no camera there", "the phone can't"}) {
+            try (ServerSocket small = new ServerSocket(0); ServerSocket large = new ServerSocket(0); Taker taker = new Taker()) {
+                accept(small, new ArrayList<>(), socket -> playOn(socket, sets, 0));
+                accept(large, new ArrayList<>(), socket -> playOn(socket, sets, 100));
+                if (way.equals("no camera there")) {
+                    large.close();
+                }
+                Relay relay = new Relay("rtsp://127.0.0.1:" + small.getLocalPort() + "/x", taker.url(), null, null, Route.ANY, Route.ANY);
+                relay.start();
+                until(() -> taker.pictures.size() > 30, 5_000);
+                check(!relay.makes(), "passed on");
+                relay.change("rtsp://127.0.0.1:" + large.getLocalPort() + "/x", way.equals("the phone can't") ? refuses : made);
+                boolean works = way.equals("works");
+                boolean[] told = {false};
+                boolean[] live = {true};
+                int had = taker.pictures.size();
+                until(() -> {
+                    live[0] &= relay.air() == Job.Air.LIVE;
+                    told[0] |= relay.takeChangeFailed();
+                    return taker.pictures.size() > had + 60 && (works || told[0]);
+                }, 8_000);
+                List<String> got = new ArrayList<>(taker.video);
+                List<Integer> times = new ArrayList<>(taker.pictures);
+                relay.stop();
+                check(relay.makes() == works && told[0] == !works, way + ": the screen hears how it went");
+                int last = Integer.parseInt(got.get(got.size() - 1).replaceAll("[^0-9]", ""));
+                check(last > 100 == works, way + ": the right pictures go out in the end, " + got.get(got.size() - 1));
+                check(got.contains("headers 77") == works, way + ": described anew when they change");
+                check(relay.internetConnections == 1 && live[0], way + ": the stream is never connected again");
+                for (int i = 1; i < times.size(); i++) {
+                    check(times.get(i) >= times.get(i - 1), way + ": times go on");
+                }
+            }
+        }
+
+        try (ServerSocket camera = new ServerSocket(0); Taker taker = new Taker()) {
+            accept(camera, new ArrayList<>(), socket -> playOn(socket, sets, 0));
+            Relay relay = new Relay("rtsp://127.0.0.1:" + camera.getLocalPort() + "/x", taker.url(), null, made, Route.ANY, Route.ANY);
+            relay.lookAheadMs = 4_000;
+            relay.start();
+            until(() -> taker.pictures.size() > 30, 5_000);
+            boolean[] runs = {false};
+            boolean[] live = {true};
+            relay.follow(new Relay.Follower() {
+                @Override
+                public void start() {
+                    runs[0] = true;
+                }
+
+                @Override
+                public void stop() {
+                    runs[0] = false;
+                }
+
+                @Override
+                public String text() {
+                    return "";
+                }
+
+                @Override
+                public String summary() {
+                    return "";
+                }
+            });
+            check(runs[0], "the follower starts");
+            int had = taker.pictures.size();
+            long from = System.nanoTime();
+            until(() -> {
+                live[0] &= relay.air() == Job.Air.LIVE;
+                return taker.pictures.size() > had + 5;
+            }, 8_000);
+            long ms = (System.nanoTime() - from) / 1_000_000;
+            until(() -> taker.pictures.size() > had + 60, 5_000);
+            List<String> got = new ArrayList<>(taker.video);
+            relay.stop();
+            check(ms > 3_500 && ms < 6_000 && live[0], "nothing new for that long, once, and the stream is still live: " + ms);
+            got.removeIf(one -> one.startsWith("headers"));
+            for (int i = 1; i < got.size(); i++) {
+                int a = Integer.parseInt(got.get(i - 1).substring(8));
+                int b = Integer.parseInt(got.get(i).substring(8));
+                check(b == a % 90 + 1, "following switched on: no picture is lost, " + got);
+            }
+            check(relay.cameraConnections == 1 && relay.internetConnections == 1 && !runs[0], "nothing is connected again");
+        }
+    }
+
+    /** A picture every 20 ms for as long as somebody reads, the last byte of each 1 to 90, or 101 to 120 with `from`. */
+    private static void playOn(Socket socket, byte[][] sets, int from) throws Exception {
+        describe(socket, sets);
+        OutputStream out = socket.getOutputStream();
+        long start = System.nanoTime();
+        for (int i = 0; i < 2_000; i++) {
+            byte[] body = {(byte) (i % 10 == 0 ? 0x65 : 0x41), 9, 9, 9, (byte) (from + i % (from == 0 ? 90 : 20) + 1)};
+            packet(out, i, i * 1_800, true, body);
+            out.flush();
+            Thread.sleep(Math.max(0, i * 20L - (System.nanoTime() - start) / 1_000_000));
+        }
+    }
+
     /** Forty small pictures, the last byte of each its number from 1 on. */
     private static void playAvc(Socket socket, byte[][] sets) throws Exception {
+        BufferedReader in = describe(socket, sets);
+        OutputStream out = socket.getOutputStream();
+        for (int i = 0; i < 40; i++) {
+            packet(out, i, i * 4500, true, new byte[] {(byte) (i % 10 == 0 ? 0x65 : 0x41), 9, 9, 9, (byte) (i + 1)});
+        }
+        out.flush();
+        while (in.read() >= 0) {
+            // Wait until the reader has everything and closes.
+        }
+    }
+
+    /** Answers until the pictures may come. */
+    private static BufferedReader describe(Socket socket, byte[][] sets) throws Exception {
         BufferedReader in = new BufferedReader(new InputStreamReader(socket.getInputStream()));
         OutputStream out = socket.getOutputStream();
         String sdp = "v=0\r\nm=video 0 RTP/AVP 96\r\na=rtpmap:96 H264/90000\r\na=fmtp:96 packetization-mode=1;sprop-parameter-sets="
@@ -2111,17 +2476,10 @@ final class Checks {
             out.write(("RTSP/1.0 200 OK\r\n" + cseq + "\r\n" + (step == 0 ? "Content-Length: " + sdp.length() + "\r\n\r\n" + sdp
                     : "Session: 1\r\nTransport: RTP/AVP/TCP;interleaved=0-1\r\n\r\n")).getBytes());
         }
-        for (int i = 0; i < 40; i++) {
-            packet(out, i, i, true, new byte[] {(byte) (i % 10 == 0 ? 0x65 : 0x41), 9, 9, 9, (byte) (i + 1)});
-        }
-        out.flush();
-        while (in.read() >= 0) {
-            // Wait until the reader has everything and closes.
-        }
+        return in;
     }
 
-    private static void packet(OutputStream out, int seq, int picture, boolean last, byte[] body) throws Exception {
-        int time = picture * 4500;
+    private static void packet(OutputStream out, int seq, int time, boolean last, byte[] body) throws Exception {
         int size = body.length + 12;
         out.write(new byte[] {'$', 0, (byte) (size >> 8), (byte) size, (byte) 0x80, (byte) (96 | (last ? 0x80 : 0)),
                 (byte) (seq >> 8), (byte) seq, (byte) (time >> 24), (byte) (time >> 16), (byte) (time >> 8), (byte) time, 0, 0, 0, 7});

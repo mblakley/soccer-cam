@@ -15,6 +15,10 @@ import java.util.List;
 final class FieldView extends View {
     /** Kept while the app runs, also when the phone is turned. */
     static volatile Bitmap picture;
+    /** When it was taken, 0 for none. */
+    static volatile long takenMs;
+    /** The points were there before this picture, so they say nothing about it until the person has looked. */
+    static volatile boolean old = true;
     static final List<double[]> POINTS = new ArrayList<>();
 
     private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.FILTER_BITMAP_FLAG);
@@ -89,10 +93,16 @@ final class FieldView extends View {
         }
         if (event.getAction() == MotionEvent.ACTION_UP || event.getAction() == MotionEvent.ACTION_CANCEL) {
             held = -1;
+            // Not before: what the screen says then can move this picture, and the point under the finger with it.
+            changed.run();
         }
         invalidate();
-        changed.run();
         return true;
+    }
+
+    /** A finger is on a point. */
+    boolean touched() {
+        return held >= 0;
     }
 
     private int nearest(double x, double y) {

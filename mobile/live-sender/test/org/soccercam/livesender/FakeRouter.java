@@ -30,6 +30,11 @@ final class FakeRouter implements AutoCloseable {
     /** What the internet's page answers: 204, or a sign-in page, or nothing. */
     volatile String internet = "204 No Content";
     volatile boolean portal;
+    /** Login mode as in newer software; off: the router doesn't know it. */
+    volatile boolean knowsLoginMode = true;
+    volatile boolean loginMode;
+    /** The place answers only while the router is in login mode. */
+    volatile boolean onlyInLoginMode;
     /** The address the router gets on the venue's Wi-Fi; empty for none. */
     volatile String address = "10.20.30.40/24";
     /** So many calls after `connect` get no answer, as when the router's own Wi-Fi drops. */
@@ -87,7 +92,7 @@ final class FakeRouter implements AutoCloseable {
         }
         String head = all.toString(StandardCharsets.UTF_8);
         if (head.startsWith("GET /generate_204 ")) {
-            if (!internet.isEmpty()) {
+            if (!internet.isEmpty() && (loginMode || !onlyInLoginMode)) {
                 send(socket, internet, "");
             }
             return;
@@ -172,7 +177,15 @@ final class FakeRouter implements AutoCloseable {
                 return result("{\"state\":" + state + ",\"fail_type\":\"" + fail + "\",\"config\":{\"ssid\":" + Json.write(ssid) + "}"
                         + (state == 2 && !address.isEmpty()
                                 ? ",\"ipv4\":{\"ip\":\"" + address + "\",\"gateway\":\"" + address.replaceAll("\\d+/\\d+$", "1") + "\"}" : "")
-                        + ",\"portal\":" + portal + "}");
+                        + ",\"portal\":" + portal + ",\"bare_mode\":" + loginMode
+                        + (portal ? ",\"portal_url\":\"http://10.20.30.1/login\"" : "") + "}");
+            case "repeater.enter_bare_mode":
+            case "repeater.exit_bare_mode":
+                if (!knowsLoginMode) {
+                    return error(-32601, "Method not found", "");
+                }
+                loginMode = method.contains("enter");
+                return result("[]");
             case "repeater.disconnect":
                 state = 0;
                 return result("[]");

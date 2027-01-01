@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Plain http is for the sign-in page of a place's Wi-Fi (PortalActivity): it can only be shown in place of an http page, and its
+     address is not known beforehand. Everything else the app asks on the web has https in its address. -->
+<network-security-config>
+    <base-config cleartextTrafficPermitted="true" />
+</network-security-config>

@@ -3,7 +3,7 @@ package org.soccercam.livesender;
 /** What is still missing before going live, and the short words of the live screen. Plain Java, so that it can be checked. */
 final class Setup {
     /** The next step, which the bottom button names and does. In the order they are taken. */
-    enum Need { SIGN_IN, CAMERA, SILENT, PASSWORD, STREAM, ASKING, AGAIN, SET_UP, GOOGLE, FIELD }
+    enum Need { SIGN_IN, CAMERA, SILENT, PASSWORD, STREAM, ASKING, AGAIN, SET_UP, GOOGLE }
 
     /** How a connection is doing, from the words {@link Relay} reports. */
     enum Link { OK, WAIT, LOST, OFF }
@@ -13,18 +13,16 @@ final class Setup {
     /**
      * The first thing to set up, or null when Go live goes live. `signIn`: nobody is signed in and no stream key is there.
      * `silent`: the camera does not answer. `passwordDue`: it asks for a password and has not taken one yet. `stream`: what
-     * the YouTube side still asks for, or null. `follow` is following asked for and possible to ask for (with the cut-out on).
+     * the YouTube side still asks for, or null. The field's outline is asked for too, but never in the way of going live.
      */
-    static Need missing(boolean signIn, String camera, boolean silent, boolean passwordDue, Need stream, boolean follow,
-            boolean fieldMarked) {
+    static Need missing(boolean signIn, String camera, boolean silent, boolean passwordDue, Need stream) {
         return signIn ? Need.SIGN_IN : camera.trim().isEmpty() ? Need.CAMERA : silent ? Need.SILENT : passwordDue ? Need.PASSWORD
-                : stream != null ? stream : follow && !fieldMarked ? Need.FIELD : null;
+                : stream;
     }
 
-    static int missingCount(boolean signIn, String camera, boolean silent, boolean passwordDue, Need stream, boolean follow,
-            boolean fieldMarked) {
+    static int missingCount(boolean signIn, String camera, boolean silent, boolean passwordDue, Need stream) {
         return (signIn ? 1 : 0) + (camera.trim().isEmpty() || silent || passwordDue ? 1 : 0)
-                + (stream != null && stream != Need.ASKING ? 1 : 0) + (follow && !fieldMarked ? 1 : 0);
+                + (stream != null && stream != Need.ASKING ? 1 : 0);
     }
 
     /**
