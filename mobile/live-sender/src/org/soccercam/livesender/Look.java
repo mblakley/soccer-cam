@@ -7,12 +7,15 @@ import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
 import android.graphics.drawable.RippleDrawable;
 import android.text.InputType;
+import android.text.method.HideReturnsTransformationMethod;
+import android.text.method.PasswordTransformationMethod;
 import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.WindowInsets;
 import android.widget.Button;
 import android.widget.EditText;
+import android.widget.ImageButton;
 import android.widget.LinearLayout;
 import android.widget.TextView;
 
@@ -185,10 +188,48 @@ final class Look {
         return edit;
     }
 
+    /**
+     * A hidden field with an eye beside it that shows what is in it and hides it again. `what` names it for a screen reader.
+     * It starts hidden, also when the screen is made anew.
+     */
+    LinearLayout hidden(EditText edit, int what) {
+        LinearLayout row = row();
+        row.addView(edit, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
+        ImageButton eye = new ImageButton(context);
+        eye.setBackground(new RippleDrawable(ColorStateList.valueOf(0x40808080), box(0, line, 10), box(0xffffffff, 0, 10)));
+        eye.setImageResource(R.drawable.eye);
+        eye.setImageTintList(ColorStateList.valueOf(text));
+        eye.setContentDescription(context.getString(R.string.show_secret, context.getString(what)));
+        eye.setOnClickListener(v -> {
+            boolean show = edit.getTransformationMethod() instanceof PasswordTransformationMethod;
+            int from = edit.getSelectionStart();
+            int to = edit.getSelectionEnd();
+            edit.setTransformationMethod(show ? HideReturnsTransformationMethod.getInstance() : PasswordTransformationMethod.getInstance());
+            if (from >= 0 && to >= 0) {
+                edit.setSelection(from, to);
+            }
+            eye.setImageResource(show ? R.drawable.eye_off : R.drawable.eye);
+            eye.setContentDescription(context.getString(show ? R.string.hide_secret : R.string.show_secret, context.getString(what)));
+        });
+        LinearLayout.LayoutParams at = new LinearLayout.LayoutParams(dp(52), dp(52));
+        at.leftMargin = dp(8);
+        row.addView(eye, at);
+        return row;
+    }
+
     /** A text field with its name above it. */
     EditText field(LinearLayout to, int label, int type) {
         TextView name = add(to, text(context.getString(label), 13, quiet), 8);
         EditText edit = add(to, input(type), 4);
+        name.setLabelFor(edit.getId());
+        return edit;
+    }
+
+    /** A password or key field with its name above it, and the eye. */
+    EditText secretField(LinearLayout to, int label, int what) {
+        TextView name = add(to, text(context.getString(label), 13, quiet), 8);
+        EditText edit = input(InputType.TYPE_TEXT_VARIATION_PASSWORD);
+        add(to, hidden(edit, what), 4);
         name.setLabelFor(edit.getId());
         return edit;
     }

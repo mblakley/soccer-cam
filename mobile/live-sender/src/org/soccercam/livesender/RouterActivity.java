@@ -51,6 +51,7 @@ public final class RouterActivity extends Activity {
     private TextView status;
     private TextView label;
     private EditText password;
+    private View passwordRow;
     private Button login;
     private Button stream;
     private Button leave;
@@ -88,7 +89,7 @@ public final class RouterActivity extends Activity {
         password.setId(View.generateViewId());
         password.setText(adminPassword);
         label.setLabelFor(password.getId());
-        style.add(list, password, 4);
+        passwordRow = style.add(list, style.hidden(password, R.string.secret_router), 4);
         login = button(list, R.string.router_login, v -> logIn());
         stream = button(list, R.string.router_stream, v -> {
             streamOver(false);
@@ -114,7 +115,7 @@ public final class RouterActivity extends Activity {
         if (SendService.job != null) {
             status.setText(R.string.router_stop_first);
             show(label, false);
-            show(password, false);
+            show(passwordRow, false);
             show(login, false);
         } else if (!adminPassword.isEmpty()) {
             logIn();
@@ -162,7 +163,7 @@ public final class RouterActivity extends Activity {
                 unanswered = "";
                 show(wifi, false);
                 show(label, false);
-                show(password, false);
+                show(passwordRow, false);
                 show(login, false);
                 show(look, true);
                 show(leave, now.state != 0);
@@ -207,7 +208,7 @@ public final class RouterActivity extends Activity {
 
     private void askKey(String name) {
         EditText key = secret();
-        new AlertDialog.Builder(this).setTitle(getString(R.string.router_key, name)).setView(key)
+        new AlertDialog.Builder(this).setTitle(getString(R.string.router_key, name)).setView(style.hidden(key, R.string.secret_wifi))
                 .setNegativeButton(R.string.seam_not_now, null)
                 .setPositiveButton(R.string.router_join, (dialog, which) -> join(name, key.getText().toString()))
                 .show();

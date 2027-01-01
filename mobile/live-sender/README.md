@@ -56,6 +56,7 @@ part of a Soccer-Cam release.
   with a key in the Android Keystore, the stream key or address (`Vault`). The app takes no part in backups. The camera password
   and the router's admin password are not saved: they are asked for once each time the app runs. The field's six marks are kept for
   12 hours, for the same game.
+- Each password and the stream key are hidden, with an eye beside the field that shows what is in it.
 - For a Reolink camera its number address is enough, and for YouTube the stream key; other cameras and servers need the full address.
 
 ## Limits

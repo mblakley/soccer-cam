@@ -219,7 +219,7 @@ final class FindCamera {
 
     private void askPassword(Finder.Found camera, String name) {
         EditText typed = look.input(InputType.TYPE_TEXT_VARIATION_PASSWORD);
-        new AlertDialog.Builder(screen).setTitle(screen.getString(R.string.find_password, name)).setView(typed)
+        new AlertDialog.Builder(screen).setTitle(screen.getString(R.string.find_password, name)).setView(look.hidden(typed, R.string.secret_camera))
                 .setNegativeButton(R.string.seam_not_now, null)
                 .setPositiveButton(android.R.string.ok, (dialog, which) -> logIn(camera, name, typed.getText().toString()))
                 .show();

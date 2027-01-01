@@ -196,4 +196,11 @@
     <string name="typing_close">Type the address \u25B4</string>
     <string name="key_hint">Find the key in YouTube Studio (studio.youtube.com): Create, then Go live, and copy the stream key.</string>
     <string name="watch_page">Watch link of this game (optional)</string>
+    <!-- The button beside a hidden field, read out by a screen reader. -->
+    <string name="show_secret">Show %1$s</string>
+    <string name="hide_secret">Hide %1$s</string>
+    <string name="secret_camera">camera password</string>
+    <string name="secret_stream">stream key</string>
+    <string name="secret_router">router admin password</string>
+    <string name="secret_wifi">Wi-Fi password</string>
 </resources>

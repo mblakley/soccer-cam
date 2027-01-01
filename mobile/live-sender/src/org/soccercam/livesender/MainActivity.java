@@ -212,7 +212,7 @@ public final class MainActivity extends Activity {
                 render();
             }
         });
-        password = look.field(cameraCard.body, R.string.password, InputType.TYPE_TEXT_VARIATION_PASSWORD);
+        password = look.secretField(cameraCard.body, R.string.password, R.string.secret_camera);
         typingButton = look.add(cameraCard.body,
                 look.button("", Look.Kind.PLAIN, v -> openTyping(typing.getVisibility() != View.VISIBLE)), 10);
         typing = look.add(cameraCard.body, look.column(), 0);
@@ -251,7 +251,7 @@ public final class MainActivity extends Activity {
                 v -> startActivityForResult(new Intent(this, RouterActivity.class), 1)), 10);
 
         youtubeCard = card(R.string.card_youtube);
-        destination = look.field(youtubeCard.body, R.string.destination, InputType.TYPE_TEXT_VARIATION_PASSWORD);
+        destination = look.secretField(youtubeCard.body, R.string.destination, R.string.secret_stream);
         look.add(youtubeCard.body, look.text(getString(R.string.key_hint), 14, look.quiet), 4);
         watchPage = look.field(youtubeCard.body, R.string.watch_page, InputType.TYPE_TEXT_VARIATION_URI);
         watchPage.addTextChangedListener(new android.text.TextWatcher() {
@@ -554,7 +554,7 @@ public final class MainActivity extends Activity {
         }
         EditText typed = new EditText(this);
         typed.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD);
-        new AlertDialog.Builder(this).setTitle(R.string.password).setView(typed).setNegativeButton(R.string.seam_not_now, null)
+        new AlertDialog.Builder(this).setTitle(R.string.password).setView(look.hidden(typed, R.string.secret_camera)).setNegativeButton(R.string.seam_not_now, null)
                 .setPositiveButton(android.R.string.ok, (dialog, which) -> {
                     if (typed.length() > 0) {
                         password.setText(typed.getText());
