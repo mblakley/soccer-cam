@@ -4,6 +4,21 @@ Each experiment has: hypothesis, method, result, conclusion. Failures are as val
 
 *Shortened on 2026-12-31:* the per-game details of the eight entries of this date were taken out after the results were written. No rule, total or verdict changed.
 
+## 2026-12-31 — Result: a second count finds the same gain from the small model between looks; it also spoils places that were right
+
+One check was changed after it had failed, before any refined figure existed (see the rule two entries below). Every other check held; switched off, the script gives the release at every mark.
+
+| Four development games, 1,050 picked marks | release | refined | gained / lost |
+|---|---|---|---|
+| Within 3 ball widths | 751 | 822 | 88 / 17 |
+| Midway between looks (405) | 235 | 297 | 76 / 14 |
+| 1 to 3 frames from a look (66) | 40 | 49 | 12 / 3 |
+
+- The first count had 824 (88 / 15): two marks apart. On the fifth game both have the same totals. A comparison mark by mark is still to come.
+- **Repairs and spoils**, where the release has a place between looks: 88 of 133 wrong places repaired, 17 of 275 right ones spoiled (6%). On the fifth game fewer are repaired and somewhat more spoiled, and it gains as well. So the gain depends on how many places are wrong to begin with, and these marks were picked where many are. The random moments decide that.
+- **The model's answer depends on where the crop lies.** Stored finds that a crop centred on them did not give back came back exactly, place and score, with the product's own search windows (8 of 8). That shows that pictures and channels are right; it also means that one crop is one opinion.
+- Picked marks: no share of playing time. Nothing ships from this.
+
 ## 2026-12-31 — Planned: the place between looks on random moments of play, counted once
 
 The refinement of the entry below was found on picked marks, where the straight line is often wrong. In ordinary play most places may already be right, so there may be little to repair and something to spoil. The random moments of the click set judge this. Written while the set had no answers; separate from the rule for the release on random moments, which is unchanged. The full rule is kept privately, sha256 `43e6469204bbf618c5ed6c36fd9f45c6ee627705f90dd4f4abcf01b8854d661e`.
@@ -21,7 +36,7 @@ The tracker looks at every 8th frame and draws straight lines between its places
 - *Also told:* marks whose place moves by more than 3 widths (to right, to wrong, wrong to wrong, right to right), and the net gain midway between looks against the rest.
 - *Decided where the definition is open:* the finds meant are the slow detector's (the place then equals the release's path at every frame between looks); without a place or a peak the release's place stays; peaks at the map's edge count.
 - *Before the count:* switched off, the release's figure at every mark; at 40 looks a game the crops find the small model's stored finds again within 3 px in at least 36, and not better one frame early or late; the crop run alone gives the same as in a batch of 8.
-- **Changed after it had failed, before any refined figure existed** (sha256 `996b44665da98351b57f6a1304e952a5705ffb39fce17f6cfbbe8dcbeb05db7a`): the check that the crops find the stored finds again. It asked for the crop's best peak in 36 of 40 looks and got 35 in three games. The stored scores are given over a whole recording, so the order inside one crop can differ. Now: the stored find is among the crop's peaks at the right frame in at least 10 of 40 looks more than one frame early or late.
+- **Changed after it had failed, before any refined figure existed** (sha256 `996b44665da98351b57f6a1304e952a5705ffb39fce17f6cfbbe8dcbeb05db7a`): the check that the crops find the stored finds again. It asked for the crop's best peak in 36 of 40 looks and got 35 in three games. The reason given then, that stored scores are given over a whole recording, was wrong; see the result above. Now: the stored find is among the crop's peaks at the right frame in at least 10 of 40 looks more than one frame early or late.
 - *Not a pass line,* and picked marks, so no share of playing time. Agreement shows that the count is right, not that the gain holds on a new game.
 
 ## 2026-12-31 — Planned: the release on random moments of play, counted once
