@@ -38,7 +38,7 @@ public final class SignInService extends Service {
         try {
             stopWaiting();
             Callback back = new Callback();
-            pending = TttPhone.call(screen, ttt -> ttt.begin(back.redirect));
+            pending = TttPhone.call(screen, ttt -> ttt.begin(back.redirect, android.os.Build.MODEL));
             callback = back;
             screen.startForegroundService(new Intent(screen, SignInService.class));
             screen.startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(pending.url)));

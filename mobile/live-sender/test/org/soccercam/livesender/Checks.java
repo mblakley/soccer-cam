@@ -553,7 +553,10 @@ final class Checks {
             }
         };
         Ttt ttt = new Ttt(base + "/", store, Ttt.DEFAULT_WAY);
-        Ttt.SignIn one = ttt.begin("http://127.0.0.1:5000/ttt/callback");
+        Ttt.SignIn one = ttt.begin("http://127.0.0.1:5000/ttt/callback", "Pixel 9");
+        check(one.url.endsWith("&device_name=Pixel+9") && !ttt.begin("http://127.0.0.1:5000/ttt/callback", " ").url.contains("device_name")
+                && Ttt.deviceName("moto g(7) <play>").equals("moto g 7 play") && Ttt.deviceName("()").isEmpty()
+                && Ttt.deviceName("x".repeat(50)).length() == 40, "the phone is named to the connect page");
         check(one.url.startsWith(base + "/api/device-auth/start?redirect_uri=http%3A%2F%2F127.0.0.1%3A5000%2Fttt%2Fcallback&state=")
                 && one.verifier.length() >= 43 && !one.url.contains(one.verifier), "the sign-in page's address");
         check(!ttt.signedIn(), "not signed in yet");

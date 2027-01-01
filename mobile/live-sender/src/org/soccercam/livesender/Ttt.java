@@ -213,7 +213,15 @@ final class Ttt {
 
     // ------------------------------------------------------------------ sign-in
 
-    SignIn begin(String redirect) {
+    /** What the connect page may call this phone: letters, digits, spaces, - _ and ', at most 40; empty when nothing is left. */
+    static String deviceName(String model) {
+        String plain = model == null ? "" : model.replaceAll("[^\\p{L}\\p{M}\\p{N} _'-]", " ").replaceAll(" +", " ").trim();
+        plain = plain.substring(0, Math.min(plain.length(), 40)).trim();
+        return plain.matches(".*[\\p{L}\\p{N}].*") ? plain : "";
+    }
+
+    /** `device` is what this phone is called, for the page to show; it may be empty or null. */
+    SignIn begin(String redirect, String device) {
         byte[] random = new byte[48];
         SecureRandom maker = new SecureRandom();
         maker.nextBytes(random);
@@ -225,6 +233,10 @@ final class Ttt {
             String challenge = base64(MessageDigest.getInstance("SHA-256").digest(one.verifier.getBytes(StandardCharsets.US_ASCII)));
             one.url = base + "/api/device-auth/start?redirect_uri=" + URLEncoder.encode(redirect, "UTF-8") + "&state=" + one.state
                     + "&code_challenge=" + challenge;
+            String name = deviceName(device);
+            if (!name.isEmpty()) {
+                one.url += "&device_name=" + URLEncoder.encode(name, "UTF-8");
+            }
         } catch (NoSuchAlgorithmException | java.io.UnsupportedEncodingException e) {
             throw new IllegalStateException(e);
         }
