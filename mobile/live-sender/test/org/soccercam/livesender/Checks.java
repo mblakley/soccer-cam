@@ -830,12 +830,8 @@ final class Checks {
             for (int i = 0; i < 100 && (toInternet.size() < 3 || toCamera.size() < 2); i++) {
                 Thread.sleep(100);
             }
-            for (int i = 0; i < 50 && relay.air() != Job.Air.LIVE; i++) {
-                Thread.sleep(100);
-            }
-            check(relay.air() == Job.Air.LIVE && relay.airMs() >= 0, "pictures going out: live, " + relay.air());
             relay.stop();
-            check(relay.air() == Job.Air.NONE, "stopped: not live");
+            check(relay.air() == Job.Air.NONE, "stopped: not on the air");
             check(toCamera.size() >= 2 && Set.copyOf(toCamera).equals(Set.of("127.0.0.2")), "camera reached from " + toCamera);
             check(toInternet.size() >= 3 && Set.copyOf(toInternet).equals(Set.of("127.0.0.3")), "internet reached from " + toInternet);
             check(!relay.finished(), "both sides answered");
@@ -940,40 +936,53 @@ final class Checks {
     private static void routerJoins() throws Exception {
         try (FakeRouter fake = new FakeRouter()) {
             Router router = to(fake, FakeRouter.PASSWORD);
+            List<Router.Step> said = new ArrayList<>();
+            check(router.ownNames().equals(List.of("Travel", "Travel-5G")), "the router's own Wi-Fi names");
             fake.drops = 3;
-            check(router.join("Venue", FakeRouter.KEY) == Router.End.ONLINE, "joined, although the router's Wi-Fi dropped");
+            check(router.join("Venue", FakeRouter.KEY, said::add) == Router.End.ONLINE, "joined, although the router's Wi-Fi dropped");
             check(fake.count("repeater.connect") == 1, "asked once");
+            check(said.indexOf(Router.Step.ASKING) == 0 && said.contains(Router.Step.ROUTER_GONE)
+                    && said.get(said.size() - 1) == Router.Step.CHECKING, "says what it is doing: " + said);
+            fake.state = 0;
+            router.waitMs = 300;
+            said.clear();
+            fake.strangerAfterConnect = true;
+            check(router.join("Venue", FakeRouter.KEY, said::add) == Router.End.AWAY && said.contains(Router.Step.OTHER_WIFI),
+                    "the phone left for another Wi-Fi and stayed there: " + said);
+            fake.strangerAfterConnect = false;
+            fake.salt = "fakesalt";
+            router.waitMs = 5_000;
             Router.Joined now = router.joined();
             check(now.state == 2 && now.name.equals("Venue") && now.address.equals("10.20.30.40"), "what it is joined to");
             router.disconnect();
             check(router.joined().state == 0, "disconnected");
             fake.drops = 0;
-            check(router.join("Caf\u00e9 guest", "") == Router.End.ONLINE, "an open network with a name of more than ASCII");
-            check(router.join("Venue", "not-it") == Router.End.WRONG_PASSWORD, "a wrong Wi-Fi password");
+            check(router.join("Caf\u00e9 guest", "", said::add) == Router.End.ONLINE, "an open network with a name of more than ASCII");
+            check(router.join("Venue", "not-it", said::add) == Router.End.WRONG_PASSWORD, "a wrong Wi-Fi password");
             check(fake.state == 0 && fake.count("repeater.remove_saved_ap") == 1, "and it is not tried again and again");
-            check(router.join("Gone", FakeRouter.KEY) == Router.End.NOT_FOUND, "a network that is gone");
+            check(router.join("Gone", FakeRouter.KEY, said::add) == Router.End.NOT_FOUND, "a network that is gone");
             fake.address = "none";
-            check(router.join("Venue", FakeRouter.KEY) == Router.End.NO_ADDRESS, "no address given");
+            check(router.join("Venue", FakeRouter.KEY, said::add) == Router.End.NO_ADDRESS, "no address given");
             fake.address = "192.168.8.77/24";
-            check(router.join("Venue", FakeRouter.KEY) == Router.End.SAME_ADDRESSES && fake.state == 0,
+            check(router.join("Venue", FakeRouter.KEY, said::add) == Router.End.SAME_ADDRESSES && fake.state == 0,
                     "the router's own addresses: left again");
             fake.address = "";
             router.joinMs = 200;
-            check(router.join("Venue", FakeRouter.KEY) == Router.End.SILENT, "never an address: not claimed to be joined");
+            check(router.join("Venue", FakeRouter.KEY, said::add) == Router.End.SILENT, "never an address: not claimed to be joined");
             fake.address = "10.20.30.40/24";
             router.joinMs = 2_000;
             fake.portal = true;
-            check(router.join("Venue", FakeRouter.KEY) == Router.End.SIGN_IN, "the router sees a sign-in page");
+            check(router.join("Venue", FakeRouter.KEY, said::add) == Router.End.SIGN_IN, "the router sees a sign-in page");
             fake.portal = false;
             fake.internet = "302 Found";
-            check(router.join("Venue", FakeRouter.KEY) == Router.End.SIGN_IN, "the phone sees a sign-in page");
+            check(router.join("Venue", FakeRouter.KEY, said::add) == Router.End.SIGN_IN, "the phone sees a sign-in page");
             fake.internet = "";
-            check(router.join("Venue", FakeRouter.KEY) == Router.End.NO_INTERNET, "no internet behind the Wi-Fi");
+            check(router.join("Venue", FakeRouter.KEY, said::add) == Router.End.NO_INTERNET, "no internet behind the Wi-Fi");
             long connects = fake.count("repeater.connect");
             fake.mode = 2;
             String what = "";
             try {
-                router.join("Venue", FakeRouter.KEY);
+                router.join("Venue", FakeRouter.KEY, said::add);
             } catch (IOException e) {
                 what = e.getMessage();
             }
@@ -1247,6 +1256,7 @@ final class Checks {
                 relay.start();
                 until(() -> !taker.pictures.isEmpty() && relay.framesIn == pictures.size(), 4_000);
                 Thread.sleep(200);
+                check(relay.air() == Job.Air.LIVE && relay.airMs() >= 0, way + ": pictures going out are live: " + relay.air());
                 int before = taker.pictures.size();
                 check(before > 0 && before < pictures.size() - 3, way + ": some are held back: " + before + " of " + pictures.size());
                 taker.deaf = way.equals("no internet");

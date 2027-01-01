@@ -11,6 +11,7 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.function.Consumer;
 
 /**
  * Asks a GL.iNet travel router (software 4.x) to join a Wi-Fi as a "repeater", over its own web interface at `/rpc`. The router
@@ -34,6 +35,15 @@ final class Router {
         private static final long serialVersionUID = 1;
 
         NotThisKind(String what) {
+            super(what);
+        }
+    }
+
+    /** The phone is on the Wi-Fi of some other router: nothing is sent to it. */
+    static final class OtherWifi extends IOException {
+        private static final long serialVersionUID = 1;
+
+        OtherWifi(String what) {
             super(what);
         }
     }
@@ -84,7 +94,9 @@ final class Router {
         /** Its addresses are the same as the router's own, so it was left again. */
         SAME_ADDRESSES,
         /** The router didn't say in time. */
-        SILENT
+        SILENT,
+        /** The phone is not on the router's Wi-Fi, and didn't come back in time. */
+        AWAY
     }
 
     private static final int MAX_ANSWER = 1 << 20;
@@ -93,8 +105,10 @@ final class Router {
     private final Route route;
     private final Address address;
     private final String password;
+    /** How long the phone is waited for, in all, when it has left the router's Wi-Fi. */
+    long waitMs = 4 * 60_000;
     /** How long a joining router is waited for, how often it is asked, and how long one answer may take. */
-    long joinMs = 75_000;
+    long joinMs = 90_000;
     long internetMs = 20_000;
     long pollMs = 2_000;
     int answerMs = 8_000;
@@ -127,7 +141,7 @@ final class Router {
             throw new NotThisKind("This is not a GL.iNet router, or its software is too old.");
         }
         if (salt != null && !salt.equals(given)) {
-            throw new IOException("This phone is on another router's Wi-Fi now. Join the travel router's Wi-Fi again.");
+            throw new OtherWifi("This phone is on another router's Wi-Fi now. Join the travel router's Wi-Fi again.");
         }
         // Newer software says which sum it wants; older software takes MD5.
         String sum = "sha256".equals(challenge.get("hash-method")) ? "SHA-256"
@@ -205,12 +219,22 @@ final class Router {
         }
     }
 
+    /** What joining is doing right now, for the screen. */
+    enum Step {
+        ASKING, JOINING, CHECKING,
+        /** No answer: the router's Wi-Fi has dropped, or the phone has left it. */
+        ROUTER_GONE,
+        /** Something else answers: the phone is on another Wi-Fi. */
+        OTHER_WIFI
+    }
+
     /**
      * Joins the router to this Wi-Fi and waits until it is known how that went. The router's own Wi-Fi may drop for a moment while
-     * it does, so a missing answer is asked again.
+     * it does, and the phone may move to another one: a missing answer is asked again, and the waiting goes on once the phone is back.
      */
-    End join(String name, String key) throws IOException {
-        Map<?, ?> system = map(map(call("system", "get_status", Map.of(), answerMs)).get("system"));
+    End join(String name, String key, Consumer<Step> progress) throws IOException {
+        progress.accept(Step.ASKING);
+        Map<?, ?> system = system();
         Object mode = system.get("mode");
         if (mode instanceof Number && ((Number) mode).intValue() != 0) {
             // In its other modes the router is no longer the camera's router.
@@ -229,8 +253,13 @@ final class Router {
         } catch (IOException e) {
             // The router may drop the Wi-Fi before it answers: what it did shows below.
         }
-        long until = System.nanoTime() + joinMs * 1_000_000;
-        while (!stopped && System.nanoTime() < until) {
+        progress.accept(Step.JOINING);
+        long until = now() + waitMs;
+        // Since when the router has been answering, and since when it has been on the Wi-Fi.
+        long answering = now();
+        long connected = 0;
+        boolean away = false;
+        while (!stopped && now() < until) {
             pause();
             Joined now;
             try {
@@ -238,45 +267,69 @@ final class Router {
             } catch (Refused e) {
                 throw e;
             } catch (IOException e) {
+                away = true;
+                connected = 0;
+                progress.accept(e instanceof OtherWifi || e instanceof NotThisKind ? Step.OTHER_WIFI : Step.ROUTER_GONE);
                 continue;
             }
-            if (!now.name.equals(name)) {
-                continue;
+            if (away) {
+                away = false;
+                answering = now();
+                progress.accept(Step.JOINING);
             }
-            if (now.state == 3 && !now.fail.isEmpty()) {
+            boolean ours = now.name.equals(name);
+            if (ours && now.state == 3 && !now.fail.isEmpty()) {
                 // A wrong password would be tried again and again.
                 leave(name);
                 return now.fail.equals("key") ? End.WRONG_PASSWORD : now.fail.equals("not-found") ? End.NOT_FOUND : End.NO_ADDRESS;
             }
-            if (now.state != 2 || now.address.isEmpty()) {
-                continue;
-            }
-            if (overlaps(now.address, now.gateway, text(system.get("lan_ip")), text(system.get("lan_netmask")))) {
-                leave(name);
-                return End.SAME_ADDRESSES;
-            }
-            return now.signInPage ? End.SIGN_IN : wait(name);
-        }
-        return End.SILENT;
-    }
-
-    /** The internet takes a moment to answer after joining. */
-    private End wait(String name) {
-        long until = System.nanoTime() + internetMs * 1_000_000;
-        End end = internet();
-        while (end != End.ONLINE && !stopped && System.nanoTime() < until) {
-            pause();
-            try {
-                Joined now = joined();
+            if (ours && now.state == 2 && !now.address.isEmpty()) {
+                if (overlaps(now.address, now.gateway, text(system.get("lan_ip")), text(system.get("lan_netmask")))) {
+                    leave(name);
+                    return End.SAME_ADDRESSES;
+                }
                 if (now.signInPage) {
                     return End.SIGN_IN;
                 }
-            } catch (IOException e) {
-                // The internet is what counts.
+                if (connected == 0) {
+                    connected = now();
+                    progress.accept(Step.CHECKING);
+                }
+                // The internet takes a moment to answer after joining.
+                End end = internet();
+                if (end == End.ONLINE || now() - connected >= internetMs) {
+                    return end;
+                }
+            } else if (now() - answering >= joinMs) {
+                return End.SILENT;
             }
-            end = internet();
         }
-        return end;
+        return away ? End.AWAY : End.SILENT;
+    }
+
+    private static long now() {
+        return System.nanoTime() / 1_000_000;
+    }
+
+    /** The names of the router's own Wi-Fi, to say which one the phone belongs on. */
+    List<String> ownNames() throws IOException {
+        List<String> names = new ArrayList<>();
+        Object wifi = map(call("system", "get_status", Map.of(), answerMs)).get("wifi");
+        if (wifi instanceof List) {
+            for (Object one : (List<?>) wifi) {
+                Map<?, ?> radio = map(one);
+                String name = text(radio.get("ssid"));
+                if (!name.isEmpty() && !names.contains(name) && Boolean.TRUE.equals(radio.get("up"))
+                        && !Boolean.TRUE.equals(radio.get("guest"))) {
+                    names.add(name);
+                }
+            }
+        }
+        return names;
+    }
+
+    private Map<?, ?> system() throws IOException {
+        return map(map(call("system", "get_status", Map.of(), answerMs)).get("system"));
     }
 
     /** Forgets a Wi-Fi that didn't work, and stops using it. */

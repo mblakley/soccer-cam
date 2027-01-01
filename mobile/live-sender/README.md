@@ -26,9 +26,14 @@ part of a Soccer-Cam release.
 - `PhoneTest` ("Test this phone") runs a generated 7680x2160 clip through the cut-out for 100 minutes and notes speed, delay,
   battery and heat every minute. It needs no camera and sends nothing, so it says nothing about Wi-Fi or mobile internet.
 - "Camera over Wi-Fi, stream over mobile data" is for a field: the phone is on a Wi-Fi that has the camera but no internet.
-  `PhoneRoute` ties each connection to its own network. If one is missing, the connection fails and the app says why; it never
-  switches to the other one. Before a stream starts, the app tries both sides and shows "NOT STREAMING" with the reason if one
+  `PhoneRoute` ties each connection to its own network. If one is missing, the connection fails and the app says why; ticked, it
+  never switches to the other one. Before a stream starts, the app tries both sides and shows "NOT STREAMING" with the reason if one
   does not answer. The screen shows about how much mobile data the stream has used. Switch a VPN off first.
+- Unticked, and with the phone on a Wi-Fi (no VPN), the camera is reached over that Wi-Fi and the stream goes over it too. Mobile
+  data is the reserve (`Fallback`): it is used when the Wi-Fi can't connect, or when a connection over it is lost within a minute of
+  beginning. The status then says "(mobile data)". It goes back to trying the Wi-Fi after the next lost connection.
+- A sign at the top says "LIVE" with the time, in red, only while pictures are really going out, and "Starting", "Reconnecting"
+  or "NOT STREAMING" otherwise. The notification says the same.
 - Each side reconnects by itself, also when a mobile connection dies without an error: after 6 seconds without one picture getting
   through, the app connects again.
 - When the mobile connection gets slow, the cut-out drops straight to what gets through (5, 3, 1.75, 1 or 0.6 Mbps) and tries higher
@@ -36,8 +41,11 @@ part of a Soccer-Cam release.
   falls more than 4 seconds behind, pictures are left out up to the next complete one, so the stream stays close to live. Passed on
   unchanged, a stream can only leave pictures out.
 - The camera's recording is not touched: the app only reads a stream and changes no camera setting.
-- The camera password and the stream key are typed on the phone and are not saved. For a Reolink camera its number address is
-  enough, and for YouTube the stream key; other cameras and servers need the full address.
+- What is typed and ticked is kept on the phone: the camera's address and user name, the checkboxes and sliders, and, encrypted
+  with a key in the Android Keystore, the stream key or address (`Vault`). The app takes no part in backups. The camera password
+  and the router's admin password are not saved: they are asked for once each time the app runs. The field's six marks are kept for
+  12 hours, for the same game.
+- For a Reolink camera its number address is enough, and for YouTube the stream key; other cameras and servers need the full address.
 
 ## Limits
 
@@ -57,6 +65,28 @@ part of a Soccer-Cam release.
 - Following was chosen on recorded games and has been tried on a phone only with a made-up game (Pixel 5a, 4096x1152): not yet with a
   real camera, not with 7680x2160, and not for a whole game. It follows movement, not the ball: a long pass or a keeper alone with the
   ball can be outside the view.
+
+## Using the place's Wi-Fi
+
+For a GL.iNet travel router with software 4.x (written for the GL-SFT1200), with the phone and the camera on the router. The
+router joins the Wi-Fi of the place ("repeater") and shares it, so that the stream can go over it instead of mobile data.
+
+1. Stop the stream, switch a VPN off, and have the phone on the router's Wi-Fi.
+2. Tap "Use this place's Wi-Fi", type the router's admin password and log in.
+3. Tap the Wi-Fi of the place, type its password if it has one, and tap Join. The router's own Wi-Fi may drop while it does. If
+   the phone moves to another Wi-Fi, the app says which one to join again, and carries on by itself when it is back.
+4. When it says "Done", tap "Stream over this Wi-Fi", which unticks the mobile data box. "Disconnect the router from this Wi-Fi"
+   undoes it.
+
+- `Router` talks to the router at the Wi-Fi's gateway address, `http://<gateway>/rpc`, and changes nothing but which Wi-Fi the
+  router uses. The router stays the camera's router, so the camera goes on recording as before. It refuses to join in any other
+  mode than router mode.
+- Not possible: a Wi-Fi that wants a sign-in on a web page (the app says there is no internet), one with a user name, a hidden one,
+  and one whose addresses are the same as the router's (192.168.8.x): the app has the router leave it again.
+- An app cannot keep a phone on a Wi-Fi without internet. Switching off Auto-connect for other networks at the field helps.
+- The router remembers a Wi-Fi it joined, with its password, and may join it again by itself. Disconnecting stops that until the
+  next join; to forget the network altogether, use the router's web page.
+- Written from the router's software (4.8) and tried once on a real router: joining worked.
 
 ## Lining up the camera's two pictures
 

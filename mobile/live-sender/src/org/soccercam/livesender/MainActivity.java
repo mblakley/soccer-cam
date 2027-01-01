@@ -32,6 +32,8 @@ public final class MainActivity extends Activity {
     private CheckBox cut;
     private CheckBox split;
     private CheckBox follow;
+    private CheckBox straight;
+    private SeekBar tilt;
     private Button show;
     private int webPort = 80;
     /** Test builds only: show the app over the lock screen. */
@@ -178,6 +180,8 @@ public final class MainActivity extends Activity {
         if (SendService.job != null) {
             follow.setChecked(SendService.VIEW.following());
         } else {
+            straight.setChecked(saved.getBoolean("straighten", straight.isChecked()));
+            tilt.setProgress(saved.getInt("tilt", tilt.getProgress()));
             pan.setProgress(saved.getInt("pan", pan.getProgress()));
             zoom.setProgress(saved.getInt("zoom", zoom.getProgress()));
             follow.setChecked(saved.getBoolean("follow", false));
@@ -194,7 +198,9 @@ public final class MainActivity extends Activity {
                 .putBoolean("split", split.isChecked())
                 .putBoolean("follow", follow.isChecked())
                 .putInt("pan", pan.getProgress())
-                .putInt("zoom", zoom.getProgress());
+                .putInt("zoom", zoom.getProgress())
+                .putBoolean("straighten", straight.isChecked())
+                .putInt("tilt", tilt.getProgress());
         StringBuilder marks = new StringBuilder();
         for (double[] at : FieldView.points()) {
             marks.append(at[0]).append(' ').append(at[1]).append(' ');
@@ -319,13 +325,14 @@ public final class MainActivity extends Activity {
 
     /** Whether a panorama is straightened, and how far the camera looks down. Both also act during a stream. */
     private void straighten(LinearLayout list) {
-        CheckBox straight = new CheckBox(this);
+        straight = new CheckBox(this);
         straight.setText(R.string.straighten);
         straight.setChecked(SendService.VIEW.straighten);
         list.addView(straight);
         TextView text = new TextView(this);
         text.setText(getString(R.string.tilt, SendService.VIEW.tilt));
-        SeekBar bar = new SeekBar(this);
+        tilt = new SeekBar(this);
+        SeekBar bar = tilt;
         bar.setId(View.generateViewId());
         bar.setMax(Dewarp.MAX_TILT);
         bar.setProgress(SendService.VIEW.tilt);

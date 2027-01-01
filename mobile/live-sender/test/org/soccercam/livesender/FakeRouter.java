@@ -36,6 +36,9 @@ final class FakeRouter implements AutoCloseable {
     volatile int drops;
     /** A login that has run out, once. */
     volatile boolean expire;
+    /** After `connect` the phone is on some other router's Wi-Fi: the login is unknown there, and its salt differs. */
+    volatile boolean strangerAfterConnect;
+    private boolean stranger;
     volatile int state;
     volatile String fail = "";
     volatile String ssid = "";
@@ -113,6 +116,11 @@ final class FakeRouter implements AutoCloseable {
             return;
         }
         String reply;
+        stranger &= strangerAfterConnect;
+        if (stranger) {
+            send(socket, "404 Not Found", "<html>Not found</html>");
+            return;
+        }
         if (kind.equals("locked")) {
             reply = error(-32003, "Login fail number over limit", ",\"data\":{\"wait\":540}");
         } else if (method.equals("challenge")) {
@@ -139,7 +147,9 @@ final class FakeRouter implements AutoCloseable {
     private String call(String method, Map<?, ?> args) {
         switch (method) {
             case "system.get_status":
-                return result("{\"system\":{\"mode\":" + mode + ",\"lan_ip\":\"192.168.8.1\",\"lan_netmask\":\"255.255.255.0\"}}");
+                return result("{\"wifi\":[{\"ssid\":\"Travel\",\"up\":true,\"guest\":false},"
+                        + "{\"ssid\":\"Travel-5G\",\"up\":true,\"guest\":false},{\"ssid\":\"Travel-guest\",\"up\":true,\"guest\":true}],"
+                        + "\"system\":{\"mode\":" + mode + ",\"lan_ip\":\"192.168.8.1\",\"lan_netmask\":\"255.255.255.0\"}}");
             case "repeater.scan":
                 return result("{\"res\":[" + seen("Venue", -70, "{\"enabled\":true,\"description\":\"PSK\"}") + ","
                         + seen("Caf\\u00e9 guest", -80, "{\"description\":\"\"}") + ","
@@ -150,6 +160,7 @@ final class FakeRouter implements AutoCloseable {
                 ssid = (String) args.get("ssid");
                 Object key = args.get("key");
                 dropping = drops;
+                stranger = strangerAfterConnect;
                 boolean open = ssid.startsWith("Caf");
                 fail = ssid.equals("Gone") ? "not-found" : !open && !KEY.equals(key) ? "key" : address.equals("none") ? "no-ip" : "";
                 state = fail.isEmpty() ? 2 : 3;

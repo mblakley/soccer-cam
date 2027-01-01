@@ -5,13 +5,19 @@ import android.app.AlertDialog;
 import android.content.Intent;
 import android.os.Build;
 import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
+import android.os.SystemClock;
+import android.provider.Settings;
 import android.text.InputType;
+import android.text.format.DateUtils;
 import android.view.View;
 import android.view.WindowInsets;
 import android.view.WindowManager;
 import android.widget.Button;
 import android.widget.EditText;
 import android.widget.LinearLayout;
+import android.widget.ProgressBar;
 import android.widget.ScrollView;
 import android.widget.TextView;
 import java.io.IOException;
@@ -30,6 +36,15 @@ public final class RouterActivity extends Activity {
         Runnable run() throws IOException;
     }
 
+    private final Handler handler = new Handler(Looper.getMainLooper());
+    /** The router's own Wi-Fi, by name, to say where the phone belongs. */
+    private String own = "";
+    /** The Wi-Fi that joining ended without an answer about, or empty. */
+    private String unanswered = "";
+    private ProgressBar spinner;
+    private TextView elapsed;
+    private Button wifi;
+    private long since;
     private PhoneRoute route;
     private Router router;
     private boolean busy;
@@ -58,6 +73,14 @@ public final class RouterActivity extends Activity {
         status.setTextSize(18);
         status.setPadding(0, 0, 0, gap);
         list.addView(status);
+        spinner = new ProgressBar(this);
+        list.addView(spinner);
+        elapsed = new TextView(this);
+        elapsed.setTextSize(18);
+        elapsed.setGravity(android.view.Gravity.CENTER);
+        list.addView(elapsed);
+        wifi = button(list, R.string.router_wifi, v -> startActivity(new Intent(
+                Build.VERSION.SDK_INT >= 29 ? Settings.Panel.ACTION_WIFI : Settings.ACTION_WIFI_SETTINGS)));
         label = new TextView(this);
         label.setText(R.string.router_password);
         list.addView(label);
@@ -86,6 +109,8 @@ public final class RouterActivity extends Activity {
             });
         }
         setContentView(scroll);
+        waiting(false);
+        show(wifi, false);
         show(stream, false);
         show(leave, false);
         show(look, false);
@@ -104,10 +129,20 @@ public final class RouterActivity extends Activity {
     @Override
     protected void onDestroy() {
         super.onDestroy();
+        handler.removeCallbacksAndMessages(null);
         if (router != null) {
             router.stop();
         }
         route.close();
+    }
+
+    /** Back from the Wi-Fi settings: asks again how joining went. */
+    @Override
+    protected void onResume() {
+        super.onResume();
+        if (!unanswered.isEmpty() && !busy) {
+            logIn();
+        }
     }
 
     private void logIn() {
@@ -117,14 +152,18 @@ public final class RouterActivity extends Activity {
             return;
         }
         Router next = new Router(route, route::gateway, typed);
-        work(R.string.router_logging_in, () -> {
+        work(getString(R.string.router_logging_in), () -> {
             next.login();
             Router.Joined now = next.joined();
+            List<String> names = next.ownNames();
             boolean online = now.state == 2 && next.internet() == Router.End.ONLINE;
             List<Router.Seen> seen = next.scan();
             return () -> {
                 router = next;
                 adminPassword = typed;
+                own = String.join(" / ", names);
+                unanswered = "";
+                show(wifi, false);
                 show(label, false);
                 show(password, false);
                 show(login, false);
@@ -134,12 +173,15 @@ public final class RouterActivity extends Activity {
                 status.setText(now.state != 2 ? getString(R.string.router_pick)
                         : getString(online ? R.string.router_online : R.string.router_already_offline, now.name));
                 list(seen);
+                if (online) {
+                    networks.removeAllViews();
+                }
             };
         });
     }
 
     private void look() {
-        work(R.string.router_looking, () -> {
+        work(getString(R.string.router_looking), () -> {
             List<Router.Seen> seen = router.scan();
             return () -> {
                 status.setText(R.string.router_pick);
@@ -175,11 +217,19 @@ public final class RouterActivity extends Activity {
     }
 
     private void join(String name, String key) {
-        work(R.string.router_joining, () -> {
-            Router.End end = router.join(name, key);
+        networks.removeAllViews();
+        show(stream, false);
+        show(leave, false);
+        show(look, false);
+        work(getString(R.string.router_asking, name), () -> {
+            Router.End end = router.join(name, key, step -> runOnUiThread(() -> step(step, name)));
             return () -> {
                 boolean on = end == Router.End.ONLINE || end == Router.End.SIGN_IN || end == Router.End.NO_INTERNET;
-                show(leave, on || end == Router.End.SILENT);
+                boolean lost = end == Router.End.SILENT || end == Router.End.AWAY;
+                unanswered = lost ? name : "";
+                show(wifi, lost);
+                show(look, true);
+                show(leave, on || lost);
                 show(stream, end == Router.End.ONLINE);
                 if (end != Router.End.ONLINE) {
                     streamOver(true);
@@ -191,17 +241,47 @@ public final class RouterActivity extends Activity {
                         : end == Router.End.NOT_FOUND ? R.string.router_not_found
                         : end == Router.End.NO_ADDRESS ? R.string.router_no_address
                         : end == Router.End.SAME_ADDRESSES ? R.string.router_same
+                        : end == Router.End.AWAY ? R.string.router_away
                         : R.string.router_silent;
-                status.setText(getString(said, name));
-                if (end == Router.End.ONLINE) {
-                    networks.removeAllViews();
-                }
+                status.setText(getString(said, name, own()));
             };
         });
     }
 
+    private void step(Router.Step step, String name) {
+        if (!busy || isDestroyed()) {
+            return;
+        }
+        boolean away = step == Router.Step.ROUTER_GONE || step == Router.Step.OTHER_WIFI;
+        show(wifi, away);
+        status.setText(getString(step == Router.Step.ASKING ? R.string.router_asking
+                : step == Router.Step.JOINING ? R.string.router_joining
+                : step == Router.Step.CHECKING ? R.string.router_checking
+                : step == Router.Step.ROUTER_GONE ? R.string.router_gone : R.string.router_elsewhere, name, own()));
+    }
+
+    private String own() {
+        return own.isEmpty() ? getString(R.string.router_own) : own;
+    }
+
+    /** The spinner and the seconds, while something is being done. */
+    private void waiting(boolean on) {
+        handler.removeCallbacksAndMessages(null);
+        show(spinner, on);
+        show(elapsed, on);
+        if (on) {
+            since = SystemClock.elapsedRealtime();
+            tick();
+        }
+    }
+
+    private void tick() {
+        elapsed.setText(DateUtils.formatElapsedTime((SystemClock.elapsedRealtime() - since) / 1_000));
+        handler.postDelayed(this::tick, 1_000);
+    }
+
     private void leave() {
-        work(R.string.router_leaving, () -> {
+        work(getString(R.string.router_leaving), () -> {
             router.disconnect();
             return () -> {
                 streamOver(true);
@@ -217,11 +297,12 @@ public final class RouterActivity extends Activity {
     }
 
     /** One thing at a time, with the buttons off until it is done. */
-    private void work(int doing, Work what) {
+    private void work(String doing, Work what) {
         if (busy) {
             return;
         }
         busy(true);
+        waiting(true);
         status.setText(doing);
         new Thread(() -> {
             Runnable then;
@@ -234,6 +315,7 @@ public final class RouterActivity extends Activity {
             runOnUiThread(() -> {
                 if (!isDestroyed()) {
                     busy(false);
+                    waiting(false);
                     done.run();
                 }
             });
