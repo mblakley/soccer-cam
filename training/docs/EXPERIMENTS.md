@@ -4,6 +4,15 @@ Each experiment has: hypothesis, method, result, conclusion. Failures are as val
 
 *Shortened on 2026-12-31:* the per-game details of the eight entries of this date were taken out after the results were written. No rule, total or verdict changed.
 
+## 2026-12-31 — Planned: the place between looks on random moments of play, counted once
+
+The refinement of the entry below was found on picked marks, where the straight line is often wrong. In ordinary play most places may already be right, so there may be little to repair and something to spoil. The random moments of the click set judge this. Written while the set had no answers; separate from the rule for the release on random moments, which is unchanged. The full rule is kept privately, sha256 `43e6469204bbf618c5ed6c36fd9f45c6ee627705f90dd4f4abcf01b8854d661e`.
+
+- *Compared:* the release and the refinement exactly as in the entry below, on the same marks: random moments with play on and the ball placed, between looks. 99 of the 110 lie between looks; about 65 are expected to get a place. Moments where the release has no place to start from are numbered apart.
+- *Told:* within 3 ball widths for both, gained and lost, the repair rate (gained of the release's wrong) and the spoil rate (lost of the release's right), which is the figure of interest; by distance from a look, near and far, and by game.
+- *Read so:* lost minus gained of 3 or more stops the refinement as it stands. Anything else is description only and no clearance to ship. By chance alone such a loss comes in about 17 of 100 cases when 10 marks change.
+- *Counted once*, when all answers are in. The refined places are made, and their table fixed, without the answers.
+
 ## 2026-12-31 — Planned: the ball's place between looks from the small model, counted a second time
 
 The tracker looks at every 8th frame and draws straight lines between its places. Another count found that running the small model once on a 256 px crop around the line's place, at the frame itself, and taking its best peak, brings more marks within 3 ball widths. This is a second implementation from the written definition alone. The totals of the first count are known to the writer, its code and tables are not. The full rule is kept privately, sha256 `ad2f6e5600d062a0cfb60c32d1ea528044141aa49b231eef235053559cea7092`.
