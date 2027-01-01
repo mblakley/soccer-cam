@@ -340,6 +340,13 @@ final class Checks {
                 && Setup.link("Lost: timed out") == Setup.Link.LOST && Setup.link("Not ready: refused") == Setup.Link.LOST
                 && Setup.link("Stopped") == Setup.Link.OFF, "how a connection is doing");
         check(Setup.data(412_345_678L).equals("412 MB") && Setup.data(1_234_000_000L).equals("1.2 GB"), "data used");
+        check(Setup.plain("Camera: Not ready: failed to connect to /192.168.8.237 (port 554) from /192.168.8.101 (port 40000) after 10000ms")
+                .equals("Camera: Not ready: no answer"), "no address in a failed connection");
+        check(Setup.plain("failed to connect to /10.0.0.5 (port 80). A VPN such as Tailscale is on\nInternet: Ready")
+                .equals("no answer. A VPN such as Tailscale is on\nInternet: Ready"), "the rest is kept");
+        check(Setup.plain("Lost: rtsp://10.0.0.5:554/x closed by 10.0.0.5:554").equals("Lost: the address closed by"), "nor any other");
+        check(Setup.apart(List.of("Reolink camera", "Gym", "Reolink camera")).equals(List.of("Reolink camera 1", "Gym", "Reolink camera 2")),
+                "two alike are numbered");
         check(Setup.verdict("Phone test: Finished\nmaker\nchip\n\nPASS so far: this phone keeps up.\n\nMinutes: 100")
                 .equals("PASS so far: this phone keeps up.") && Setup.verdict("").isEmpty(), "the phone test in one line");
     }

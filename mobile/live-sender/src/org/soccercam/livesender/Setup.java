@@ -34,6 +34,29 @@ final class Setup {
         return parts.length < 2 ? "" : parts[1].split("\n")[0];
     }
 
+    /**
+     * What a job or a failed connection says, without network addresses: nobody at a field needs them on the screen. The log
+     * keeps them.
+     */
+    static String plain(String text) {
+        return text.replaceAll("(?i)failed to connect to [^\n]*?(?=\\. A VPN|\n|$)", "no answer")
+                .replaceAll("(?i)unable to resolve host \"[^\"]*\"[^\n]*", "that name was not found")
+                .replaceAll("\\b(rtsps?|rtmps?|https?)://\\S+", "the address")
+                .replaceAll(" ?/?\\b(\\d{1,3}\\.){3}\\d{1,3}(:\\d+)?\\b", "")
+                .replaceAll(" ?\\(port \\d+\\)", "");
+    }
+
+    /** Cameras that go by the same name are numbered, so that they can be told apart. */
+    static java.util.List<String> apart(java.util.List<String> names) {
+        java.util.List<String> apart = new java.util.ArrayList<>();
+        for (int i = 0; i < names.size(); i++) {
+            String name = names.get(i);
+            apart.add(java.util.Collections.frequency(names, name) > 1
+                    ? name + " " + (java.util.Collections.frequency(names.subList(0, i), name) + 1) : name);
+        }
+        return apart;
+    }
+
     /** "412 MB", and from a thousand of those "1.2 GB". */
     static String data(long bytes) {
         return bytes < 1_000_000_000L ? bytes / 1_000_000 + " MB" : String.format(java.util.Locale.ROOT, "%.1f GB", bytes / 1e9);

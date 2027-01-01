@@ -99,6 +99,9 @@ public final class MainActivity extends Activity {
     private LinearLayout locked;
     private TextView lockedStatus;
     private FindCamera finder;
+    /** The address and user name, closed until asked for. */
+    private LinearLayout typing;
+    private Button typingButton;
     /** While a found camera's address is put in the field, so that it does not count as typed. */
     private boolean filling;
     /** The failed job whose card has been opened already. */
@@ -197,6 +200,11 @@ public final class MainActivity extends Activity {
             }
 
             @Override
+            public void offerTyping() {
+                openTyping(true);
+            }
+
+            @Override
             public void changed(boolean attention) {
                 if (attention) {
                     cameraCard.open(true);
@@ -204,8 +212,13 @@ public final class MainActivity extends Activity {
                 render();
             }
         });
-        look.add(cameraCard.body, look.text(getString(R.string.or_type), 14, look.quiet), 14);
-        camera = look.field(cameraCard.body, R.string.camera, InputType.TYPE_TEXT_VARIATION_URI);
+        password = look.field(cameraCard.body, R.string.password, InputType.TYPE_TEXT_VARIATION_PASSWORD);
+        typingButton = look.add(cameraCard.body,
+                look.button("", Look.Kind.PLAIN, v -> openTyping(typing.getVisibility() != View.VISIBLE)), 10);
+        typing = look.add(cameraCard.body, look.column(), 0);
+        look.add(typing, finder.where, 6);
+        openTyping(false);
+        camera = look.field(typing, R.string.camera, InputType.TYPE_TEXT_VARIATION_URI);
         camera.addTextChangedListener(new android.text.TextWatcher() {
             @Override
             public void beforeTextChanged(CharSequence s, int start, int count, int after) {}
@@ -221,9 +234,8 @@ public final class MainActivity extends Activity {
                 }
             }
         });
-        user = look.field(cameraCard.body, R.string.user, InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
+        user = look.field(typing, R.string.user, InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
         user.setText("admin");
-        password = look.field(cameraCard.body, R.string.password, InputType.TYPE_TEXT_VARIATION_PASSWORD);
 
         internetCard = card(R.string.card_internet);
         LinearLayout choice = look.row();
@@ -280,6 +292,11 @@ public final class MainActivity extends Activity {
         testResult = look.text("", 13, look.quiet);
         testResult.setTextIsSelectable(true);
         tellPoints();
+    }
+
+    private void openTyping(boolean open) {
+        typing.setVisibility(open ? View.VISIBLE : View.GONE);
+        typingButton.setText(getString(open ? R.string.typing_close : R.string.typing_open));
     }
 
     private Card card(int name) {
@@ -816,7 +833,7 @@ public final class MainActivity extends Activity {
                     }
                 });
             } catch (java.io.IOException | RuntimeException e) {
-                wrong[0] = getString(R.string.no_picture, e.getMessage());
+                wrong[0] = getString(R.string.no_picture, Setup.plain(String.valueOf(e.getMessage())));
             }
             route.close();
             fetching = false;
@@ -880,7 +897,7 @@ public final class MainActivity extends Activity {
             shown = job;
         }
         if (shown != null) {
-            status.setText(shown.text());
+            status.setText(Setup.plain(shown.text()));
         }
         if (tested != null) {
             testResult.setText(tested.text());
@@ -962,8 +979,9 @@ public final class MainActivity extends Activity {
             wrong.append(wrong.length() == 0 ? "" : "\n").append(getString(R.string.slow));
         }
         note.setVisibility(wrong.length() == 0 ? View.GONE : View.VISIBLE);
-        if (!wrong.toString().contentEquals(note.getText())) {
-            note.setText(wrong);
+        String plain = Setup.plain(wrong.toString());
+        if (!plain.contentEquals(note.getText())) {
+            note.setText(plain);
         }
         lockedStatus.setText(getString(R.string.locked_status, tiles[0].getText(), tiles[1].getText(), tiles[2].getText()));
     }
@@ -989,11 +1007,8 @@ public final class MainActivity extends Activity {
             }
         }
 
-        String host = Addresses.host(from);
-        String name = host.isEmpty() ? from : host;
-        if (!finder.name(from).isEmpty()) {
-            name = finder.name(from) + " \u00B7 " + name;
-        }
+        // By name, never by address.
+        String name = finder.name(from).isEmpty() ? getString(R.string.camera_typed) : finder.name(from);
         cameraCard.show(badCamera ? Card.Mark.WRONG : from.isEmpty() ? Card.Mark.TO_DO : Card.Mark.DONE,
                 from.isEmpty() ? getString(R.string.camera_none)
                         : password.length() == 0 && Addresses.needsPassword(from) ? getString(R.string.camera_asks, name) : name);

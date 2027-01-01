@@ -32,6 +32,9 @@ final class FindCamera {
 
         String address();
 
+        /** Nothing was found: typing the address is the other way. */
+        void offerTyping();
+
         /** Something on the card has changed. */
         void changed(boolean attention);
     }
@@ -46,6 +49,8 @@ final class FindCamera {
     private final TextView said;
     private final Button wifi;
     private final LinearLayout list;
+    /** The addresses of the cameras in the list. The screen puts this where addresses are typed, out of sight. */
+    final TextView where;
     private boolean busy;
 
     FindCamera(Activity screen, Look look, LinearLayout card, Chosen chosen) {
@@ -58,6 +63,7 @@ final class FindCamera {
         wifi = look.add(card, look.button(screen.getString(R.string.router_wifi), Look.Kind.PLAIN, v -> screen.startActivity(
                 new Intent(Build.VERSION.SDK_INT >= 29 ? Settings.Panel.ACTION_WIFI : Settings.ACTION_WIFI_SETTINGS))), 6);
         list = look.add(card, look.column(), 0);
+        where = look.text("", 13, look.quiet);
         said.setVisibility(View.GONE);
         wifi.setVisibility(View.GONE);
     }
@@ -113,6 +119,7 @@ final class FindCamera {
             return;
         }
         list.removeAllViews();
+        where.setText("");
         if (!PhoneRoute.onWifi(screen)) {
             say(screen.getString(R.string.find_no_wifi), true);
             return;
@@ -154,7 +161,7 @@ final class FindCamera {
                     }
                 }
             } catch (IOException | RuntimeException e) {
-                wrong = e.getMessage();
+                wrong = Setup.plain(String.valueOf(e.getMessage()));
             } catch (InterruptedException e) {
                 wrong = e.getClass().getSimpleName();
             }
@@ -173,11 +180,14 @@ final class FindCamera {
                 } else if (same != null && found(chosen.address())) {
                     remember(same);
                     chosen.camera(same.address(), null);
-                    say(screen.getString(R.string.find_moved, same.host), false);
+                    say(screen.getString(R.string.find_moved), false);
                 } else if (all.isEmpty()) {
-                    say(missing == null ? screen.getString(R.string.find_none) : screen.getString(R.string.find_gone, missing), true);
+                    say(screen.getString(missing == null ? R.string.find_none : R.string.find_gone), true);
+                    if (missing == null) {
+                        chosen.offerTyping();
+                    }
                 } else {
-                    say(missing == null ? screen.getString(R.string.find_pick) : screen.getString(R.string.find_elsewhere, missing), false);
+                    say(screen.getString(missing == null ? R.string.find_pick : R.string.find_elsewhere), false);
                     show(all);
                     if (missing != null) {
                         chosen.changed(true);
@@ -188,16 +198,23 @@ final class FindCamera {
     }
 
     private void show(List<Finder.Found> cameras) {
+        List<String> names = new ArrayList<>();
         for (Finder.Found one : cameras) {
-            String name = !one.name.isEmpty() ? one.name : one.address().equals(saved.getString("address", ""))
-                    ? saved.getString("name", "") : "";
+            String name = !one.name.isEmpty() ? one.name : name(one.address());
             if (name.isEmpty()) {
                 name = screen.getString(one.make == Finder.Make.REOLINK ? R.string.find_reolink : R.string.find_dahua);
             }
-            String title = name;
-            look.add(list, look.button(screen.getString(R.string.find_one, title, one.host), Look.Kind.OUTLINE,
-                    v -> askPassword(one, title)), 8);
+            names.add(name);
         }
+        List<String> titles = Setup.apart(names);
+        StringBuilder addresses = new StringBuilder();
+        for (int i = 0; i < cameras.size(); i++) {
+            Finder.Found one = cameras.get(i);
+            String title = titles.get(i);
+            look.add(list, look.button(title, Look.Kind.OUTLINE, v -> askPassword(one, title)), 8);
+            addresses.append(i == 0 ? "" : "\n").append(screen.getString(R.string.find_at, title, one.host));
+        }
+        where.setText(addresses);
     }
 
     private void askPassword(Finder.Found camera, String name) {
@@ -223,7 +240,7 @@ final class FindCamera {
             try {
                 is = Finder.identify(route, camera.host, PORT, camera.make, user, password);
             } catch (IOException | RuntimeException e) {
-                wrong = e.getMessage();
+                wrong = Setup.plain(String.valueOf(e.getMessage()));
             }
             route.close();
             Finder.Found known = is;
@@ -240,6 +257,7 @@ final class FindCamera {
                     return;
                 }
                 list.removeAllViews();
+                where.setText("");
                 remember(known);
                 chosen.camera(known.address(), password);
                 say(screen.getString(R.string.find_done, known.name.isEmpty() ? name : known.name), false);

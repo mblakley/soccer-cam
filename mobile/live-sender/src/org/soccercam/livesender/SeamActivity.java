@@ -301,6 +301,7 @@ public final class SeamActivity extends Activity implements SeamWork.Screen {
         keep.setText(how == R.string.seam_done || how == R.string.seam_fits ? R.string.seam_good : R.string.seam_keep);
         status.setText(busy ? getString(R.string.seam_working) : how != 0 ? getString(how) + "\n" + shown : changing ? getString(R.string.seam_changing) : ready ? shown
                 : w.state == SeamWork.State.CONNECTING ? getString(R.string.seam_connecting)
-                : w.state == SeamWork.State.LOST ? getString(R.string.seam_lost, w.wrong) : w.wrong);
+                : w.state == SeamWork.State.LOST ? getString(R.string.seam_lost, Setup.plain(String.valueOf(w.wrong)))
+                : Setup.plain(String.valueOf(w.wrong)));
     }
 }

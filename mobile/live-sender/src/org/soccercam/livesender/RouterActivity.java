@@ -306,7 +306,8 @@ public final class RouterActivity extends Activity {
             try {
                 then = what.run();
             } catch (IOException | RuntimeException e) {
-                then = () -> status.setText(e instanceof IOException ? e.getMessage() : e.getClass().getSimpleName());
+                then = () -> status.setText(
+                        e instanceof IOException ? Setup.plain(String.valueOf(e.getMessage())) : e.getClass().getSimpleName());
             }
             Runnable done = then;
             runOnUiThread(() -> {

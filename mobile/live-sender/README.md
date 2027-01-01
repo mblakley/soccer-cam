@@ -83,7 +83,9 @@ part of a Soccer-Cam release.
 `video_grouper/cameras/discovery.py`): every address of that network (of a large one, the 256 around the phone) is knocked on
 at port 80 and asked without a password what it is, which tells a Reolink from a Dahua; ONVIF discovery runs beside it and adds
 names for cameras that have it on (a new Reolink has it off, and is listed by its make and address). Tapping one asks for its
-password, logs in, and shows and remembers the camera's own name. The password is not kept. When a camera found this way no
+password, logs in, and shows and remembers the camera's own name. No network address is on the screen: two cameras that look
+alike are numbered, and the address, the user name and the list's addresses are under "Type the address", which opens when
+asked for or when nothing is found. The password is not kept. When a camera found this way no
 longer answers at its address, the app looks again: with the password at hand it knows it by its serial number and changes the
 address, otherwise it lists what it found to tap. A typed address (IP or name, with `:port` if needed) is never changed.
 

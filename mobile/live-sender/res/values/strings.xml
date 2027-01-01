@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">Soccer-Cam Live</string>
-    <string name="camera">Camera address: IP or name, with :port if needed</string>
+    <string name="camera">IP or name, with :port if needed</string>
     <string name="user">Camera user name</string>
     <string name="password">Camera password</string>
     <string name="destination">Stream key, or a full stream address</string>
@@ -12,7 +12,7 @@
     <string name="split">Mobile data</string>
     <string name="follow">Follow the play</string>
     <string name="show_field">Show the field</string>
-    <string name="point_the_camera">Set up the camera, fill in its address and password, then tap Show the field.</string>
+    <string name="point_the_camera">Set up the camera, then tap Show the field.</string>
     <string name="field_kept">The field marked earlier is used. If the camera has moved since, tap Show the field and mark it again.</string>
     <string name="fetching">Getting a picture from the camera</string>
     <string name="no_picture">No picture from the camera: %1$s</string>
@@ -28,12 +28,12 @@
     <string name="field_ready">The field is marked. Drag a point to correct it. If the camera moves, mark it again.</string>
     <string name="field_wrong">These points can\'t be a field. Drag them, or tap Show the field to start over.</string>
     <string name="points_first">Mark the field first, or switch off Follow the play.</string>
-    <string name="no_small">To follow the play, fill in the camera\'s number address, for example 192.168.8.100.</string>
+    <string name="no_small">To follow the play, choose the camera with Find camera, or type only its address.</string>
     <string name="field_picture">Picture of the field. Tap its six points.</string>
     <string name="pan">Look left or right</string>
     <string name="zoom">Zoom in</string>
     <string name="seam">Line up the camera\'s two pictures</string>
-    <string name="seam_missing">Fill in the camera\'s number address and password first.</string>
+    <string name="seam_missing">Find the camera and fill in its password first.</string>
     <string name="seam_how">Do this at every field, once the camera is set up and before kick-off. If it isn\'t right, drag the picture with one finger: that moves the right half. Two fingers zoom.</string>
     <string name="seam_picture">The strip where the two pictures meet. One finger moves the right half, two fingers zoom.</string>
     <string name="seam_connecting">Connecting to the camera</string>
@@ -123,7 +123,7 @@
     <string name="air_starting">Starting\u2026 not live yet</string>
     <string name="air_reconnecting">Reconnecting\u2026 NOT LIVE</string>
     <string name="air_failed">NOT STREAMING</string>
-    <string name="missing">Fill in the camera address and the stream key first.</string>
+    <string name="missing">Find the camera and set up the stream first.</string>
     <string name="title">Soccer-Cam Live</string>
     <string name="sun">\u2600 Sun</string>
     <string name="dark">\u263D Dark</string>
@@ -136,7 +136,7 @@
     <string name="card_tools">Tools</string>
     <string name="card_more">More</string>
     <string name="camera_none">Find the camera</string>
-    <string name="camera_asks">%1$s \u00B7 asks for the password</string>
+    <string name="camera_asks">%1$s \u00B7 needs the password</string>
     <string name="internet_mobile">Mobile data</string>
     <string name="internet_wifi">Wi-Fi, mobile data in reserve</string>
     <string name="wifi">Wi-Fi</string>
@@ -201,12 +201,14 @@
     <string name="find_no_wifi">Join the camera\'s Wi-Fi first. Switch a VPN off.</string>
     <string name="find_reolink">Reolink camera</string>
     <string name="find_dahua">Dahua camera</string>
-    <string name="find_one">%1$s \u00B7 %2$s</string>
     <string name="find_password">Password of %1$s</string>
     <string name="find_connecting">Connecting to %1$s\u2026</string>
     <string name="find_done">Connected to %1$s.</string>
-    <string name="find_moved">The camera is now at %1$s.</string>
-    <string name="find_elsewhere">The camera isn\'t at %1$s any more. Tap it here.</string>
-    <string name="find_gone">The camera isn\'t at %1$s. Check its power and that this phone is on its Wi-Fi.</string>
-    <string name="or_type">Or type the address</string>
+    <string name="find_moved">Found the camera again.</string>
+    <string name="find_elsewhere">The camera has moved. Tap it here.</string>
+    <string name="find_gone">The camera can\'t be found. Check its power and that this phone is on its Wi-Fi.</string>
+    <string name="find_at">%1$s: %2$s</string>
+    <string name="camera_typed">Typed in by hand</string>
+    <string name="typing_open">Type the address \u25BE</string>
+    <string name="typing_close">Type the address \u25B4</string>
 </resources>
