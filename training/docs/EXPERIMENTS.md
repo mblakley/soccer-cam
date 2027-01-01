@@ -4,6 +4,27 @@ Each experiment has: hypothesis, method, result, conclusion. Failures are as val
 
 *Shortened on 2026-12-31:* the per-game details of the eight entries of this date were taken out after the results were written. No rule, total or verdict changed.
 
+## 2027-01-01 — Amendment 1 to the rule for the random moments of play: counted on the shipped path first, and only after it has been run
+
+**Amended on 2027-01-01, before any answer was opened or existed: at 07:43:34 server time none of the four sets had an answer file. The choice of the primary run was made then, before any answer and before any result of the new run was seen by me.** Everything not named here stays as in the rule (sha256 `a15f8774bf25fbf7fb8ce90c88037541a6292d12283878ffb5765a629486a61d`, commit ee35d280).
+
+Kept privately as the same text, sha256 `6dceed66b9c8f5d1f8e214cabef9fb18fd83de98e08559697f47abc478e0ba3a`. The private rule on stopped play that uses the same answers is changed in the same way, sha256 `08532c64630e705a2d407d2a8558e50404227a1551c5fac315ca0cb3f5e4d348`.
+
+**Reason.** The stored runs the rule names as the release are the release's path and camera code on stored finds of an earlier detector run, with recorded field outlines. The shipped product finds the outline itself. So they do not show what a customer gets.
+
+### What changes
+
+- **The count waits** until the four development games have been run again on the shipped path, by the written procedure for it (amendment 5 to the rule for the 800 random moments), and the answers are complete and released by the lead's word.
+- **Two runs, one count, the same answers:**
+  - *Primary: the shipped path.* Version, preset, settings, checksums of models, camera path and track, and the mapping from recording to film frames are written down before the answers are copied. Whoever makes the run does not see the answers.
+  - *Beside it: the stored runs,* pinned as in the rule, labelled "the release's path and camera code on stored finds of an earlier detector run, with recorded outlines".
+- **For the shipped path** the view judged is the one the film shows at the moment's frame. A moment its own trimming left out of the film counts as out of the picture and as without a place; the number of these is told. A game on which it makes no camera path counts every moment so. A failure of the machine is no result: the count waits.
+- **The yardstick is the same for both:** ball width and the 2 m line come from the recorded outline of the game, as in the rule, never from the one the product found.
+- **Each figure of the rule is told for both runs.** For the picture and for within 3 widths also: right in both, only in one, only in the other, in neither. This is a description without a verdict. A difference is not put down to field detection alone.
+- **The picked moments** were picked where the *stored* run lost the ball. That alone favours the other run there. Both columns are told with this sentence, and no difference is read from them.
+- **The checks of the rule** are made for both runs. If one fails for either run there is no result.
+- **If the new run is not to come,** the stored runs are counted alone only on the lead's written word, and the result's first line says so.
+
 ## 2027-01-01 — Amendment 5 to the rule for the 800 random moments: the release is the shipped pipeline, run from the recording alone
 
 **Amended on 2027-01-01, before any answer or prediction was opened; 1 of 800 moments answered. A protocol deviation was found before unsealing:** every sealed run called a release run was made by an experiment harness that took the field outline from the game's record. The shipped product finds the outline itself. Everything not named here stays as in the rule (d480f0f7) and amendments 1 to 4 (c91806d1, 1e8eb341, fcc8cb89, bde5c12f).
@@ -357,6 +378,8 @@ The tracker looks at every 8th frame and draws straight lines between its places
 - *Not a pass line,* and picked marks, so no share of playing time. Agreement shows that the count is right, not that the gain holds on a new game.
 
 ## 2026-12-31 — Planned: the release on random moments of play, counted once
+
+*Amended on 2027-01-01, before any answer existed: see the entry of that day. The text below is as first committed.*
 
 Every mark set used so far was picked at hard or disputed moments, so no figure from them is a share of playing time. A click set that is about to be answered holds 110 moments drawn at random over all the time inside the halves of the four development games. This rule fixes a second use of those answers, written while there were none. The full rule is kept privately, sha256 `a15f8774bf25fbf7fb8ce90c88037541a6292d12283878ffb5765a629486a61d`.
 
