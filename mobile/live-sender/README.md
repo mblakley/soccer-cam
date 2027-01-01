@@ -78,6 +78,8 @@ part of a Soccer-Cam release.
   real camera, not with 7680x2160, and not for a whole game. It follows movement, not the ball: a long pass or a keeper alone with the
   ball can be outside the view.
 
+While signed in to Team Tech Tools, "Powered by Team Tech Tools" at the bottom of the setup screen opens https://www.teamtechtools.com.
+
 ## Finding the camera
 
 "Find camera" on the Camera card looks on the Wi-Fi the phone is on, also one without internet (`Finder`, after
@@ -105,7 +107,7 @@ not tell where to watch, so the game's watch link can be pasted too; "Watch" and
 2. "Sign in with Google" shows Google's own permission sheet (Play services, `AuthorizationClient`, YouTube only). The
    permission stays on the phone; Team Tech Tools never gets a Google token or a stream key.
 3. Pick a game or team and tap "New YouTube stream". The app itself makes an unlisted broadcast on your channel, not made for
-   kids, that goes live when pictures arrive, and fills in its address without showing it. "Watch" and "Share link" use its link.
+   kids, with "Follow this team on Team Tech Tools: https://www.teamtechtools.com" as its description, that goes live when pictures arrive, and fills in its address without showing it. "Watch" and "Share link" use its link.
 4. Once YouTube says it is live, the app tells Team Tech Tools the watch link and the game (later, if it can't be reached).
    With a pasted stream key it does the same with the pasted watch link.
 

@@ -220,6 +220,7 @@
     <string name="ttt_set_up">Set up YouTube</string>
     <string name="ttt_sign_out">Sign out of Team Tech Tools</string>
     <string name="ttt_no_allowance">Your own YouTube allowance is not set up yet. Set it up, or paste a stream key below.</string>
+    <string name="powered_by">Powered by Team Tech Tools</string>
     <string name="youtube_sign_in">Sign in with Google</string>
     <string name="youtube_why">Let Soccer-Cam Live make streams on your YouTube channel. The permission stays on this phone.</string>
     <string name="youtube_allow">Google needs your permission again: tap Sign in with Google.</string>

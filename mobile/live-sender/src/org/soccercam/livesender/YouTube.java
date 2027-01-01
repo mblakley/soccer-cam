@@ -54,6 +54,9 @@ final class YouTube {
         }
     }
 
+    /** Under every broadcast made here: one is only made while signed in to Team Tech Tools. It names nobody. */
+    static final String DESCRIPTION = "Follow this team on Team Tech Tools: https://www.teamtechtools.com";
+
     static String watch(String video) {
         return "https://www.youtube.com/watch?v=" + video;
     }
@@ -86,7 +89,7 @@ final class YouTube {
      */
     Broadcast create(String title) throws IOException {
         Map<?, ?> broadcast = ask("POST", "liveBroadcasts?part=snippet,status,contentDetails", Map.of(
-                "snippet", Map.of("title", title, "scheduledStartTime", OffsetDateTime.now(ZoneOffset.UTC).plusMinutes(1).toString()),
+                "snippet", Map.of("title", title, "description", DESCRIPTION, "scheduledStartTime", OffsetDateTime.now(ZoneOffset.UTC).plusMinutes(1).toString()),
                 "status", Map.of("privacyStatus", "unlisted", "selfDeclaredMadeForKids", false),
                 "contentDetails", Map.of("enableAutoStart", true, "enableAutoStop", false, "latencyPreference", "low",
                         "monitorStream", Map.of("enableMonitorStream", false))));

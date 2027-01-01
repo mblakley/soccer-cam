@@ -1405,6 +1405,7 @@ final class Checks {
                 return old == null && refused.isEmpty() ? "stale" : "good";
             }, "made-up-project", at, Ttt.DEFAULT_WAY);
             YouTube.Broadcast made = youtube.create("Game");
+            check(asked.get(1).contains("Follow this team on Team Tech Tools: https:"), "the description");
             check(made.video.equals("vid1") && made.destination.equals("rtmps://in.example/live2/made-up-key"), "a stream to send to");
             check(refused.equals(List.of("stale")), "an old token is given back and a new one used");
             check(asked.get(1).contains("\"privacyStatus\":\"unlisted\"") && asked.get(1).contains("\"selfDeclaredMadeForKids\":false")

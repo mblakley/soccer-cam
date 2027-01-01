@@ -99,6 +99,8 @@ public final class MainActivity extends Activity {
     private LinearLayout locked;
     private TextView lockedStatus;
     private FindCamera finder;
+    /** Shown only while signed in to Team Tech Tools. */
+    private TextView poweredBy;
     private TttPanel ttt;
     /** The pasted stream key and watch link, out of the way while a Team Tech Tools stream is in hand. */
     private LinearLayout pasted;
@@ -147,6 +149,7 @@ public final class MainActivity extends Activity {
         // On the whole screen, so that the sign stays clear of the status bar.
         Look.clearOfBars(findViewById(android.R.id.content));
         arrange(false);
+        poweredBy = look.add(setup, poweredBy(), 8);
         restore();
         Setup.Need need = missing();
         if (need != null) {
@@ -347,6 +350,20 @@ public final class MainActivity extends Activity {
         theme.setGravity(Gravity.END);
         theme.addView(themeButton());
         look.add(live, theme, 10);
+    }
+
+    private TextView poweredBy() {
+        TextView line = look.text(getString(R.string.powered_by), 14, look.quiet);
+        line.setGravity(Gravity.CENTER);
+        line.setMinHeight(look.dp(48));
+        line.setOnClickListener(v -> {
+            try {
+                startActivity(new Intent(Intent.ACTION_VIEW, android.net.Uri.parse("https://www.teamtechtools.com")));
+            } catch (android.content.ActivityNotFoundException e) {
+                // No browser: there is nothing to open it with.
+            }
+        });
+        return line;
     }
 
     private LinearLayout watching() {
@@ -1051,6 +1068,7 @@ public final class MainActivity extends Activity {
         String to = destination.getText().toString().trim();
         TttPhone.Chosen made = made();
         ttt.render();
+        poweredBy.setVisibility(TttPhone.signedIn(this) ? View.VISIBLE : View.GONE);
         pasted.setVisibility(made == null ? View.VISIBLE : View.GONE);
         finder.saved(ttt.options() == null ? java.util.Collections.emptyList() : ttt.options().cameras);
         Job.Reading failed = shown != null && shown.air() == Job.Air.FAILED ? shown.reading() : null;
