@@ -23,6 +23,8 @@ Kept privately as the same text, sha256 `0a1b1343cfa618eb8d80655148f5243ab1301c2
 
 The list with its reasons is kept privately, sha256 `e08d208ba95e1b8bb69b354eebb6f4913671091973e2811b71ea99058202fdc4`; it replaces the list named in amendment 2.
 
+*2027-01-01, later the same day, nothing opened:* the two further games were resolved in their favour on the owner's confirmation; they become eligible once their inputs meet the standard above and are locked. Fourth list, private, sha256 `c32d77b1f51e53c28ade35a07ffa2ff65e8cd783cc65e7b89a4bf91e91d527b1`.
+
 ## 2027-01-01 — Amendment 2 to the rule for the 800 random moments: what "the release" means, and two separate openings
 
 *Amended again the same day, before anything was opened: see the entry above. The text below is as first committed.*
