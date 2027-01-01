@@ -33,6 +33,7 @@ final class Checks {
         pictureTimes();
         inOrder(samples.resolve("1920x1080.h264"));
         view();
+        dewarp();
         score();
         finder();
         lookAhead();
@@ -420,6 +421,43 @@ final class Checks {
             }
             check(true, "");
         }
+    }
+
+    /** Straightening: the same points as the repo's own model, and nothing from outside the picture. */
+    private static void dewarp() throws IOException {
+        Dewarp dewarp = new Dewarp(7680, 2160, 1920, 1080);
+        for (String line : Files.readAllLines(Path.of("test/dewarp_points.txt"))) {
+            if (line.startsWith("#")) {
+                continue;
+            }
+            double[] n = Arrays.stream(line.split(" ")).mapToDouble(Double::parseDouble).toArray();
+            double[] from = dewarp.source(dewarp.place(n[0], n[1], n[2], n[3]), n[4], n[5]);
+            check(Math.abs(from[0] - n[6]) < 2e-6 && Math.abs(from[1] - n[7]) < 2e-6, "not the repo's model: " + line);
+        }
+        ViewPath path = new ViewPath(7680, 2160, 1920, 1080);
+        Random random = new Random(2);
+        for (int i = 0; i < 600; i++) {
+            double width = path.narrowest + random.nextDouble() * (path.widest - path.narrowest);
+            double height = width * 2;
+            double x = width / 2 + random.nextDouble() * (1 - width);
+            double y = height / 2 + random.nextDouble() * Math.max(0, 1 - height);
+            Dewarp.View view = dewarp.view(new ViewPath.Box(x - width / 2, y - height / 2, x + width / 2, y + height / 2),
+                    random.nextInt(Dewarp.MAX_TILT + 1));
+            for (int side = 0; side <= 40; side++) {
+                double s = side / 20.0 - 1;
+                for (double[] edge : new double[][] {{s, -1}, {s, 1}, {-1, s}, {1, s}}) {
+                    double[] from = dewarp.source(view, edge[0], edge[1]);
+                    if (from[0] < 0 || from[0] > 1 || from[1] < 0 || from[1] > 1) {
+                        throw new AssertionError("black corner: " + x + " " + y + " " + width + " " + from[0] + " " + from[1]);
+                    }
+                }
+            }
+            check(view.across > Math.toRadians(30), "the view got too narrow");
+        }
+        Dewarp.View middle = dewarp.view(new ViewPath.Box(0.375, 0.25, 0.625, 0.75), 20);
+        double[] centre = dewarp.source(middle, 0, 0);
+        check(near(centre[0], 0.5) && near(centre[1], 0.5), "the middle of the view is the asked point");
+        check(Dewarp.applies(7680, 2160) && !Dewarp.applies(1920, 1080), "only panoramas are straightened");
     }
 
     /** A made-up field: noise everywhere, players around "play", a tree that always moves at the right. */

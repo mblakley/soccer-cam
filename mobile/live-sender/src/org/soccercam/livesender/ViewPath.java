@@ -15,7 +15,7 @@ final class ViewPath {
     private volatile double settleMs;
     private final double shape;
     final double widest;
-    private final double narrowest;
+    final double narrowest;
     private volatile double goalX = 0.5;
     private volatile double goalY = 0.5;
     private volatile double goalWidth;

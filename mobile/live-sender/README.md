@@ -8,6 +8,16 @@ part of a Soccer-Cam release.
 - `CutOut` opens the picture on the phone's video chip (H.264 or H.265), cuts out the view on the graphics chip and encodes it as
   H.264 at 5 Mbps. `ViewPath` moves the view smoothly and keeps it inside the picture. A person points it with two sliders, or it
   follows the play by itself.
+- "Straighten the picture" (on by default) makes the view look like a normal camera's: straight lines stay straight instead of
+  bending towards the ends. It is done on the graphics chip in the same step as the cut-out (`Dewarp`), with the model of
+  `video_grouper/inference/cylindrical_view.py`: the panorama is 180 degrees wide with equal steps of angle both ways, and the
+  view is a full perspective one. It only acts on a picture at least three times as wide as high (Duo 3); others are cut out as
+  before. Untick it if it misbehaves: the picture is then cut out exactly as before, also during a stream.
+- "Camera looks down" (20 degrees to start, 0 to 35) depends on how the camera is mounted. If the far touchline slopes when the
+  view looks towards an end, move the slider until it is level. It also acts during a stream.
+- The straightened view shows nothing from outside the camera's picture. Its widest is about 80 degrees across (before: 90),
+  and towards the ends it zooms in by itself, to about 62 degrees at 20 degrees of tilt, because the picture is not high enough
+  there. Points for following the play are tapped on the camera's picture as before.
 - Following the play: `Scout` opens the camera's small stream as well and `PlayFinder` finds the most movement on the field in it,
   four times a second and without a model. Meanwhile `HoldBack` keeps the full picture for 5 seconds, still encoded, so the view is
   there when the play arrives. Viewers see everything 5 seconds later. Stop lets
@@ -31,6 +41,9 @@ part of a Soccer-Cam release.
 
 ## Limits
 
+- Straightening is a first version: it has been checked by sums and on drawn grids, not yet on a real field. The camera's two
+  pictures are taken as one even panorama (no correction for either lens or the join), and the camera is taken to hang level
+  from side to side. The 20 degrees is a starting value, not a measured one.
 - H.264 or H.265 video and AAC sound. The full picture of a Reolink Duo 3 (7680x2160, H.265) needs a phone whose video chip opens
   it; many stop at 4096 pixels wide, and the app then says so. Its small stream is 1536x432 H.264.
 - When the camera's Wi-Fi or the phone's video chip is too slow, pictures are left out up to the next complete one. The app does not
