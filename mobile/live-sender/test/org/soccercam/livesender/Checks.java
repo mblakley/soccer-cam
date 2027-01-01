@@ -562,7 +562,7 @@ final class Checks {
     }
 
     private static int visit(String url) throws java.io.IOException {
-        return ((java.net.HttpURLConnection) new java.net.URL(url).openConnection()).getResponseCode();
+        return ((java.net.HttpURLConnection) java.net.URI.create(url).toURL().openConnection()).getResponseCode();
     }
 
     private static void check(boolean ok, String what) {

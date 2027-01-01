@@ -390,7 +390,7 @@ final class Ttt {
         IOException last = null;
         for (int way = 0; way < ways.count() && connection == null; way++) {
             try {
-                HttpURLConnection one = ways.open(way, new URL(url));
+                HttpURLConnection one = ways.open(way, java.net.URI.create(url).toURL());
                 one.setConnectTimeout(CONNECT_MS);
                 one.setReadTimeout(ANSWER_MS);
                 one.setInstanceFollowRedirects(false);
