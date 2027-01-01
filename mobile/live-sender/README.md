@@ -67,6 +67,18 @@ part of a Soccer-Cam release.
   real camera, not with 7680x2160, and not for a whole game. It follows movement, not the ball: a long pass or a keeper alone with the
   ball can be outside the view.
 
+## A YouTube stream without typing a key
+
+"Sign in with Google" picks one of the phone's Google accounts; "New YouTube stream" then makes an unlisted broadcast (not made
+for kids) that goes live by itself when pictures arrive and does not end by itself, and fills in the stream address without
+showing its key. "Share the watch link" sends the link, "End the broadcast" ends it (one that never went live is removed).
+
+The app asks for the one permission `https://www.googleapis.com/auth/youtube` through Android's account manager, so it holds no
+client id, secret or stored token. Google has to know the app: in the Google Cloud project, an OAuth client of type **Android**
+with the package name `org.soccercam.livesender` and the SHA-1 of the key that signed the APK
+(`keytool -list -v -keystore ~/.android/debug.keystore`). The project needs the YouTube Data API, and the channel needs live
+streaming switched on. Typing a stream key still works without any of this.
+
 ## Using the place's Wi-Fi
 
 For a GL.iNet travel router with software 4.x (written for the GL-SFT1200), with the phone and the camera on the router. The

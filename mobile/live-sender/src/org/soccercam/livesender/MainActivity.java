@@ -29,6 +29,7 @@ public final class MainActivity extends Activity {
     private EditText user;
     private EditText password;
     private EditText destination;
+    private YouTubeSection youtube;
     private CheckBox cut;
     private CheckBox split;
     private CheckBox follow;
@@ -65,6 +66,10 @@ public final class MainActivity extends Activity {
         user.setText("admin");
         password = field(list, R.string.password, InputType.TYPE_TEXT_VARIATION_PASSWORD);
         destination = field(list, R.string.destination, InputType.TYPE_TEXT_VARIATION_PASSWORD);
+        youtube = new YouTubeSection(this, list, address -> {
+            destination.setText(address);
+            keep();
+        });
         Button seam = new Button(this);
         seam.setText(R.string.seam);
         seam.setOnClickListener(v -> lineUp());
@@ -148,7 +153,9 @@ public final class MainActivity extends Activity {
 
     @Override
     protected void onActivityResult(int request, int result, Intent data) {
-        if (result == RESULT_OK && data != null) {
+        if (request == YouTubeSection.PICK) {
+            youtube.picked(result, data);
+        } else if (result == RESULT_OK && data != null) {
             split.setChecked(data.getBooleanExtra(RouterActivity.SPLIT, true));
         }
     }
