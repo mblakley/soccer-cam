@@ -4,6 +4,18 @@ Each experiment has: hypothesis, method, result, conclusion. Failures are as val
 
 *Shortened on 2026-12-31:* the per-game details of the eight entries of this date were taken out after the results were written. No rule, total or verdict changed.
 
+## 2027-01-01 — Rule for an independent count of the shipped path on the development games
+
+*Written before any file of the new runs was fetched and before any of their figures was seen.* Kept privately in full, sha256 `7c4acf173f6d81ea9cd39847e2cb560fdb563eae16f1feea33b2a9c723c19d68`.
+
+- **What is counted:** the same marks in play as before, on two runs of release 1.0.0 (`d7dcd666`): one with the field outline the release finds itself, one with the recorded outline. My own counter, my own copy of the marks, checksums of every file first.
+- **In the picture:** the release's own renderer functions, each run with its own outline, by two routes that must agree on every mark.
+- **Within 3 ball widths:** the track's places within 30 pixels of a find of the same look, straight lines over waits of at most 1 second, no place otherwise. The ball's width comes from the recorded outline for both runs.
+- **No camera path:** every mark of that recording counts as out of the picture and not within 3.
+- **Once.** The result is written down before it is compared with the other count, and every mark that differs is listed.
+- **Checked before the data:** on the earlier stored runs the counter gives the known result at every mark, and with camera and track moved by 30 seconds it falls as it must. My first definition of a place on the track was too strict and missed the known result; it was corrected to the 30 pixels of the earlier counts before any new data.
+- **What it can show:** the release's code on a Mac, on whole recordings without the service's start trim. Not a customer's computer, and development games only: descriptive.
+
 ## 2027-01-01 — Amendment 1 to the rule for the random moments of play: counted on the shipped path first, and only after it has been run
 
 *Note of 2027-01-01, later the same day, no answer opened:* the new run of the development games uses the pipeline's steps on the whole joined recordings, without the service's start trim. So it is not the whole procedure named below, and is called "the shipped pipeline on the whole recording, without the start trim". Recording and run frames map one to one. The number of moments left out by trimming is zero by construction, not a finding; what the trim would cost is not measured here. The trim could also change the result in a second way: the product finds the outline from frames spread over the length of the file it is given.
