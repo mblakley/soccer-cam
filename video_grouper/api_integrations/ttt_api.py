@@ -14,6 +14,7 @@ import json
 import logging
 import re
 import secrets
+import socket
 import ssl
 import threading
 import time
@@ -298,6 +299,20 @@ def _render_params(machine_id: str | None, claim_id: str | None) -> dict[str, st
     return params
 
 
+def _device_name(hostname: str) -> str:
+    """The computer's name as TTT's connect page accepts it, or "" for none.
+
+    Letters, digits, spaces, ``-``, ``_`` and ``'``, at most 40. A domain
+    (``.local``) is left off, and a container's id says nothing to a person.
+    """
+    name = hostname.split(".")[0]
+    if re.fullmatch(r"[0-9a-f]{12}", name):
+        return ""
+    name = "".join(c if c.isalnum() or c in " _'-" else " " for c in name)
+    name = " ".join(name.split())[:40].strip()
+    return name if any(c.isalnum() for c in name) else ""
+
+
 class TTTApiClient:
     """Client for the Team Tech Tools API.
 
@@ -502,9 +517,14 @@ class TTTApiClient:
             .decode("ascii")
         )
         state = secrets.token_urlsafe(24)
-        query = urlencode(
-            {"redirect_uri": redirect_uri, "state": state, "code_challenge": challenge}
-        )
+        params = {
+            "redirect_uri": redirect_uri,
+            "state": state,
+            "code_challenge": challenge,
+        }
+        if device_name := _device_name(socket.gethostname()):
+            params["device_name"] = device_name
+        query = urlencode(params)
         return f"{self.api_base_url}/api/device-auth/start?{query}", state, verifier
 
     def complete_sign_in(

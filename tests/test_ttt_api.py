@@ -818,6 +818,27 @@ def test_begin_sign_in_builds_pkce_start_url(tmp_path):
     assert 43 <= len(verifier) <= 128
 
 
+@pytest.mark.parametrize(
+    "hostname,shown",
+    [
+        ("MARKS-PC", "MARKS-PC"),
+        ("Sams-MacBook-Pro.local", "Sams-MacBook-Pro"),
+        ("club (laptop) #2", "club laptop 2"),
+        ("x" * 50, "x" * 40),
+        ("0a1b2c3d4e5f", None),
+        ("", None),
+    ],
+)
+def test_begin_sign_in_names_this_computer(tmp_path, monkeypatch, hostname, shown):
+    from urllib.parse import parse_qs, urlparse
+
+    monkeypatch.setattr("socket.gethostname", lambda: hostname)
+    url, _, _ = _client(tmp_path).begin_sign_in("http://127.0.0.1:8765/ttt/callback")
+    assert parse_qs(urlparse(url).query).get("device_name") == (
+        [shown] if shown else None
+    )
+
+
 def test_refresh_goes_to_the_sessions_token_address(tmp_path):
     from unittest.mock import MagicMock
 
