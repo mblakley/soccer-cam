@@ -56,6 +56,7 @@ final class Checks {
         finding();
         teamTechTools();
         youtube();
+        keptPermission();
         comingBack();
         finishing(samples.resolve("4096x1152.h265"));
         System.out.println(passed + " checks passed");
@@ -342,6 +343,13 @@ final class Checks {
     }
 
     /** What the setup still asks for, and the words of the live screen. */
+    /** The screen can't run here, so its source is read: Google's permission must outlast a restart of the app. */
+    private static void keptPermission() throws IOException {
+        String screen = Files.readString(Path.of("src/org/soccercam/livesender/MainActivity.java"));
+        check(!screen.contains("deleteSharedPreferences(") && !screen.contains("remove(\"allowed\")"),
+                "what Google's permission is noted in is not wiped when the screen starts");
+    }
+
     private static void setup() {
         check(Setup.missing("", false, "", false, false) == Setup.Need.CAMERA && Setup.missingCount("", false, "", true, false) == 3,
                 "the camera is asked for first");

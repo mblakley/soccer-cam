@@ -595,8 +595,9 @@ public final class MainActivity extends Activity {
         password.setText(cameraPassword);
         destination.setText(new Vault(this).get(Vault.STREAM));
         watchPage.setText(saved.getString("watch", ""));
-        // An earlier test build could sign in with Google. What it noted down about that is dropped.
-        deleteSharedPreferences("youtube");
+        // An earlier test build could sign in with Google. What it noted down is dropped, key by key: the file also holds
+        // what `GoogleAccess` keeps now.
+        getSharedPreferences("youtube", MODE_PRIVATE).edit().remove("account").remove("video").remove("for").apply();
         cut.setChecked(saved.getBoolean("cut", true));
         split(saved.getBoolean("split", true));
         if (FieldView.POINTS.isEmpty() && System.currentTimeMillis() - saved.getLong("marked", 0) < FIELD_KEPT_MS) {
