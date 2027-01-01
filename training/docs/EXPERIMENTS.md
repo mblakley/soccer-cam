@@ -4,7 +4,38 @@ Each experiment has: hypothesis, method, result, conclusion. Failures are as val
 
 *Shortened on 2026-12-31:* the per-game details of the eight entries of this date were taken out after the results were written. No rule, total or verdict changed.
 
+## 2027-01-01 — Amendment 4 to the rule for the 800 random moments: the reserved game is excluded, and how a qualification game's inputs are made
+
+**Amended on 2027-01-01, before any answer or prediction was opened, after a corrected record and an independent review; 1 of 800 moments answered.** Everything not named here stays as in the rule (d480f0f7) and amendments 1 to 3 (c91806d1, 1e8eb341, fcc8cb89).
+
+Kept privately as the same text, sha256 `552c986e32aa6e6c6aa45d6e06dacd83bde96454c15d193005a795d64741fb5d`.
+
+### The reserved game is excluded from the qualification
+
+**Excluded on 2027-01-01 under condition 1 of amendment 2: "sound-independent provenance of its playing times not established".** The reasons are kept privately. This replaces what amendment 3 says of its eligibility and its inputs.
+
+- Its draw, its one answer and its sealed runs are kept, sealed and untouched. It does not join the measurement set. What becomes of it is a separate written decision later.
+- **No game is eligible now.** Two are resolved, with their inputs still to be made. The qualification opening needs three and so waits for a third.
+- The measurement on the three games of amendment 2 (a) is not affected and does not wait.
+
+### How the inputs of a qualification game are made
+
+Added to the input standard of amendment 3:
+
+> The owner shall set playing times using the normal customer-facing editor, its fixed percentage defaults and the original recording viewed with sound muted. The owner shall draw the field outline independently. No person or agent shall supply game-specific suggested times, frame numbers, search intervals, existing annotations, reference geometry, detector results, tracker outputs or sampled moments. Inputs and their provenance shall be recorded and locked before sampling or qualification evaluation.
+
+- **Also prohibited:** restoring previously saved game-specific positions or outlines; consulting earlier messages that contain suggested boundaries while preparing the inputs; having an agent review the owner's selections and suggest corrections. Ordinary instructions on operating the editor are allowed.
+- **Before the owner begins** it is recorded whether they have already received game-specific suggestions for that game. A clean editor alone does not establish clean provenance.
+
+### For a future protocol only
+
+Not applied to the excluded game: the accuracy of the boundaries may be verified by an uninformed check from pictures only, with broad search intervals, 3 s for kick-offs, and an operational definition for endings that is written before any tolerance is used.
+
+The list of games with its reasons is kept privately, sha256 `3055899f2a9f15b7430dc53b5dfb8487ddefe830d25a8825d04096a9d62c3490`; it replaces the fourth list.
+
 ## 2027-01-01 — Amendment 3 to the rule for the 800 random moments: the input standard for qualification games, and who is eligible now
+
+*Amended again the same day, before anything was opened: see the entry above. The text below is as first committed.*
 
 **Amended on 2027-01-01, before any answer or prediction was opened; 1 of 800 moments answered.** Everything not named here stays as in the rule (d480f0f7), amendment 1 (c91806d1) and amendment 2 (1e8eb341).
 
