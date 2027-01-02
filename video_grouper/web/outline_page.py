@@ -297,6 +297,12 @@ def build_router(
             field_outline.check_shape(points, *size)
         except OutlineError as exc:
             return shown(name, points, str(exc))
+        if field_outline.same_outline(points, field_outline.outline_of(group)):
+            field_outline.confirm(group)
+            token = add_flash(
+                "ok", "The outline is the same as before, so the video stays as it is."
+            )
+            return RedirectResponse(f"/?flash={token}#games", status_code=303)
         field_outline.save(group, points, *size)
         again = make_video_again(group, requested_by="dashboard:outline")
         token = add_flash(

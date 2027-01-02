@@ -37,6 +37,9 @@ QUESTION = (
     "Open the Status page to answer.",
 )
 
+#: The same for someone who looks at the recording elsewhere.
+WAITING_FOR = "the field size. Add it on the Status page in Soccer-Cam"
+
 METERS = {"yards": 0.9144, "feet": 0.3048, "meters": 1.0}
 #: In meters. Smaller or larger is a typing mistake or the wrong unit.
 LENGTHS, WIDTHS = (12.0, 130.0), (8.0, 100.0)
@@ -107,10 +110,23 @@ def in_words(size: dict) -> str:
     )
 
 
+def same_size(one: dict | None, other: dict | None) -> bool:
+    """To the nearest few centimeters, and as exactly known."""
+    if not one or not other:
+        return one == other
+    rough = [str(size.get("source")).startswith("prior:") for size in (one, other)]
+    return rough[0] == rough[1] and all(
+        abs(float(one[side]) - float(other[side])) < 0.05
+        for side in ("length", "width")
+    )
+
+
 def read_answer(group_dir: Path) -> dict[str, Any]:
     """``field_size_m`` or ``without_size``, or neither when nobody has said."""
     data = read_json(str(Path(group_dir) / SETUP_FILENAME), {})
-    return data if isinstance(data, dict) else {}
+    if not isinstance(data, dict):
+        return {}
+    return {k: data[k] for k in ("field_size_m", "without_size") if data.get(k)}
 
 
 def place_of(group_dir: Path) -> str | None:
@@ -182,7 +198,7 @@ def with_answer(spec: StepSpec, group_dir: Path, storage: Path) -> StepSpec:
     if not uses_size(spec):
         return spec
     answer = read_answer(group_dir)
-    if not answer.get("field_size_m") and not answer.get("without_size"):
+    if not answer:
         size = remembered_size(storage, place_of(group_dir))
         if size is None:
             return spec
@@ -238,5 +254,4 @@ def is_waiting(group_dir: Path) -> bool:
         for step in pipeline_state(group_dir).get("steps") or []
     ):
         return False
-    answer = read_answer(group_dir)
-    return not answer.get("field_size_m") and not answer.get("without_size")
+    return not read_answer(group_dir)

@@ -2738,7 +2738,9 @@ def create_app(
 
     @app.get("/recordings/{name}/field")
     def field_size_page(name: str) -> Response:
-        return _field_page(_recording(name), {})
+        group_dir = _recording(name)
+        size = field_setup.read_answer(group_dir).get("field_size_m")
+        return _field_page(group_dir, field_page.values_of(size))
 
     @app.post("/recordings/{name}/field")
     def save_field_size(
@@ -2749,7 +2751,7 @@ def create_app(
         field_kind: str = Form(""),
         field_remember: str = Form(""),
     ) -> Response:
-        """Keep the size, and make the video again when it was made without it."""
+        """Keep the size, and make the video again when it was made with another."""
         from video_grouper.pipeline.reprocess import make_video_again
 
         group_dir = _recording(name)
@@ -2768,18 +2770,22 @@ def create_app(
         page = _field_page(group_dir, values, error)
         if page.status_code != 200:
             return page
+        known = field_setup.read_answer(group_dir).get("field_size_m")
+        if field_setup.same_size(known, size):
+            size = known
+            then = "It's the same as before, so the video stays as it is."
+        else:
+            then = ""
         field_setup.save_answer(group_dir, storage, size, remember=bool(field_remember))
-        again = make_video_again(group_dir, requested_by="dashboard:field")
-        token = _add_flash(
-            "ok",
-            "The field size is saved. "
-            + (
+        if not then:
+            again = make_video_again(group_dir, requested_by="dashboard:field")
+            then = (
                 "The game is being processed again."
                 if again
                 else "If Soccer-Cam is working on this game, it will finish the "
                 "step it's on, then use the new size."
-            ),
-        )
+            )
+        token = _add_flash("ok", f"The field size is saved. {then}")
         return RedirectResponse(f"/?flash={token}#games", status_code=303)
 
     @app.post("/recordings/{name}/field/skip")

@@ -143,6 +143,13 @@ def outline_of(group_dir: Path) -> Outline | None:
     return (_saved(group_dir) or _found(group_dir)).get("polygon")
 
 
+def same_outline(one: Outline, other: Outline | None) -> bool:
+    """Nobody moved a dot."""
+    return other is not None and bool(
+        np.abs(np.asarray(one) - np.asarray(other)).max() < 0.5
+    )
+
+
 def state(group_dir: Path) -> str:
     """``done`` when a person confirmed or drew the outline, ``check`` when one was
     found, ``draw`` when none could be, and nothing before that was tried."""

@@ -454,13 +454,41 @@ def nudge_to_reprocess(group_dir: Path) -> bool:
     return False
 
 
+def _video_uploaded(group_dir: Path) -> bool:
+    from video_grouper.pipeline.stabilization_publication import KEY
+    from video_grouper.utils.atomic_json import read_json
+
+    state = read_json(str(Path(group_dir) / "state.json"), {})
+    return bool((state.get("uploaded_videos") or {}).get("processed") or state.get(KEY))
+
+
+def replacement_owed(group_dir: Path) -> dict[str, Any]:
+    """The fields of the recording's request that make its next video replace the
+    uploaded one, until that has happened. A run that failed or was cancelled, or a
+    restart, doesn't change that the uploaded video is out of date."""
+    from video_grouper.pipeline.stabilization_publication import read_publication
+
+    request = read_reprocess_request(group_dir)
+    if request is None or not request.replace_upload:
+        return {}
+    publication = read_publication(Path(group_dir)) or {}
+    if (
+        publication.get("request_id") == request.request_id
+        and publication.get("status") == "published"
+    ):
+        return {}
+    return {"request_id": request.request_id, "replace_upload": True}
+
+
 def make_video_again(group_dir: Path, *, requested_by: str) -> bool:
     """Process a finished recording again and upload the new video in place of the
     old one. Returns False for a recording that is not finished: it picks up what
-    changed by itself. What was asked for earlier, such as steadier video, stays."""
-    if _read_status(group_dir) not in REQUEUE_TERMINAL_STATUSES:
-        return False
+    changed by itself, and its video still replaces one that was uploaded before. What
+    was asked for earlier, such as steadier video, stays."""
+    finished = _read_status(group_dir) in REQUEUE_TERMINAL_STATUSES
     earlier = read_reprocess_request(group_dir) or ReprocessRequest()
+    if not (finished or earlier.replace_upload or _video_uploaded(group_dir)):
+        return False
     request = earlier.model_copy(
         update={
             "request_id": f"local-{uuid4().hex}",
@@ -472,7 +500,7 @@ def make_video_again(group_dir: Path, *, requested_by: str) -> bool:
     (Path(group_dir) / REPROCESS_REQUEST_FILENAME).write_text(
         request.model_dump_json(exclude_none=True), encoding="utf-8"
     )
-    return nudge_to_reprocess(group_dir)
+    return finished and nudge_to_reprocess(group_dir)
 
 
 def invalidate_pipeline_from(
@@ -522,7 +550,11 @@ def invalidate_pipeline_from(
             config_preset,
         )
 
-    local_request: dict = {"requested_at": None, "requested_by": requested_by}
+    local_request: dict = {
+        "requested_at": None,
+        "requested_by": requested_by,
+        **replacement_owed(group_dir),
+    }
     if config_preset:
         local_request["config_preset"] = config_preset
     (group_dir / REPROCESS_REQUEST_FILENAME).write_text(
@@ -888,6 +920,10 @@ def restart_progress(group_dir: Path, receipt: dict) -> dict:
     )
     if running:
         return out("running", step=running)
+    from video_grouper.pipeline import field_setup
+
+    if field_setup.is_waiting(group_dir):
+        return out("running", step="waiting for the field size")
     return out("running", step=_STEP_BY_STATUS.get(status, receipt.get("from_step")))
 
 
