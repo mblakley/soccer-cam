@@ -145,7 +145,15 @@ def _own(folder: Path, file: Path) -> None:
 #: All a page may show of a set that only a permit opens: its moments and its own numbers, the
 #: pictures up to ``NEIGHBOURS`` frames around a moment, and the answers a person gave at the moments;
 #: nothing else anybody or any model has found or said about them.
-BLIND_SET = ("set", "n_frames", "priority", "view_w", "far_cut", "review_all")
+BLIND_SET = (
+    "set",
+    "n_frames",
+    "priority",
+    "view_w",
+    "far_cut",
+    "review_all",
+    "marking",
+)
 BLIND_FRAME = ("frame_idx", "crop_x0", "crop_y0", "crop_w", "crop_h")
 BLIND_ANSWER = (
     "frame_idx",
@@ -2073,7 +2081,8 @@ async def submit_far_label(set_id: str, result: dict):
     and screen px per source px while drawing),
     "visibility": "barely"|"not_fully_clear"|"clear" (optional; absent = not said)} — all coords SOURCE pixels.
 
-    On ``out_of_play``, x/y are optional: where the dead ball is, when it was clicked.
+    On ``out_of_play``, x/y are optional: where the dead ball is, when it was clicked. Only a set whose
+    manifest has ``"marking": 2`` takes that place; any other is marked as it was before the key existed.
 
     ``obscured`` = the game ball is hidden but the annotator marks where it is
     (selector/occlusion GT). ``distractors`` = ball-like objects that are NOT the
@@ -2089,6 +2098,9 @@ async def submit_far_label(set_id: str, result: dict):
     by_permit = _by_permit_only(set_id)
     if by_permit and (source != "human" or fi not in _moments(manifest)):
         raise HTTPException(403, "The permit is for a person's marks at its moments.")
+    place = result.get("x") is not None or result.get("y") is not None
+    if result.get("action") == "out_of_play" and place and manifest.get("marking") != 2:
+        raise HTTPException(400, "This set takes no place for a ball out of play.")
     row = {
         "frame_idx": fi,
         "action": result.get("action") or "none",

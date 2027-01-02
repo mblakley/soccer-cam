@@ -68,7 +68,7 @@ def test_a_drawn_size_keeps_how_it_was_drawn_and_a_dead_ball_keeps_its_place(
     monkeypatch.setattr(srv, "FAR_LABEL_DIR", tmp_path)
     d = tmp_path / "s"
     d.mkdir()
-    (d / "manifest.json").write_text(json.dumps({"frames": []}))
+    (d / "manifest.json").write_text(json.dumps({"frames": [], "marking": 2}))
     c = TestClient(srv.app)
     drawn = {"d_px": 9.5, "size_source": "human", "drag_px": 14.25, "zoom": 3.0}
     c.post(
@@ -87,6 +87,29 @@ def test_a_drawn_size_keeps_how_it_was_drawn_and_a_dead_ball_keeps_its_place(
     assert rows[1]["drag_px"] == 14.25 and rows[1]["zoom"] == 3.0
     assert rows[2]["action"] == "out_of_play" and (rows[2]["x"], rows[2]["y"]) == (5, 6)
     assert "zoom" not in rows[3] and "drag_px" not in rows[3]
+
+
+@pytest.mark.parametrize("marking", [None, 1, "2", True, False])
+def test_a_set_that_does_not_ask_for_it_takes_no_place_of_a_dead_ball(
+    tmp_path, monkeypatch, marking
+):
+    monkeypatch.setattr(srv, "FAR_LABEL_DIR", tmp_path)
+    d = tmp_path / "s"
+    d.mkdir()
+    manifest = {"frames": []} if marking is None else {"frames": [], "marking": marking}
+    (d / "manifest.json").write_text(json.dumps(manifest))
+    c = TestClient(srv.app)
+    out = {"frame_idx": 2, "action": "out_of_play"}
+    for place in ({"x": 5.0, "y": 6.0}, {"x": 0, "y": None}, {"y": 0.0}):
+        r = c.post("/api/far-label/s/result", json={**out, **place})
+        assert r.status_code == 400 and not (d / "labels.json").exists()
+    # every answer there was before is taken as before
+    r = c.post("/api/far-label/s/result", json={**out, "x": None, "y": None})
+    assert r.status_code == 200
+    hidden = {"frame_idx": 3, "action": "obscured", "x": 5.0, "y": 6.0}
+    assert c.post("/api/far-label/s/result", json=hidden).status_code == 200
+    rows = {r["frame_idx"]: r for r in json.loads((d / "labels.json").read_text())}
+    assert rows[2]["x"] is None and rows[2]["y"] is None and rows[3]["x"] == 5.0
 
 
 def test_a_clicked_dead_ball_does_not_move_the_negative_crop():
@@ -122,5 +145,18 @@ def test_no_answer_button_can_overwrite_while_the_page_waits_for_the_place(butto
     assert f'getElementById("{button}").onclick=answer(' in _PAGE
 
 
-def test_a_drag_under_six_screen_px_is_a_plain_click():
-    assert "const SIZE_MIN=6;" in _PAGE
+def test_only_a_set_that_asks_for_it_has_the_dead_ball_key_and_the_longer_drag():
+    assert "function marking2(){ return M.marking===2; }" in _PAGE
+    assert "function sizeMin(){ return marking2() ? 6 : 4; }" in _PAGE
+    assert "if (!marking2() || !ready()) return;" in _PAGE
+    for hidden in (
+        'id="bPlace" class="warn" style="display:none"',
+        'id="placeHint" style=',
+    ):
+        assert hidden in _PAGE
+
+
+def test_a_page_open_by_a_permit_learns_how_its_set_is_marked():
+    frames = [{"frame_idx": 1}]
+    assert srv._blind({"frames": frames, "marking": 2})["marking"] == 2
+    assert "marking" not in srv._blind({"frames": frames})

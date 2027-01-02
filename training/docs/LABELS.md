@@ -135,10 +135,15 @@ reading the set's `labels.json` directly.
 not said, never "clear".
 
 **A drawn ball size** (`size_source: "human"`) also keeps how it was drawn, in the set's `labels.json`: `drag_px`
-(screen px dragged, the radius) and `zoom` (screen px per source px). A drag under 6 screen px is a plain click.
-Answers saved before these fields existed have neither, and could be drawn from 4 screen px.
+(screen px dragged, the radius) and `zoom` (screen px per source px). Answers saved before these fields existed have
+neither.
 
-**An `out_of_play` answer may name a place** (`x`, `y` in the set's `labels.json`): where the dead ball is, if the
+**How a set is marked is fixed when it is made.** A set whose `manifest.json` has `"marking": 2` has the key P (out of
+play, and where the dead ball is), and a drag under 6 screen px is a plain click. Any other set has no P, the server
+refuses a place on `out_of_play` there, and a size can be drawn from 4 screen px, as it always was. Do not add the field
+to a set that exists: its answers would then be of two kinds.
+
+**An `out_of_play` answer may name a place** in a set with `"marking": 2` (`x`, `y` in the set's `labels.json`): where the dead ball is, if the
 person clicked it. It is optional, `merge_label_sets` does not carry it into `ball_labels.jsonl`, and the frame still
 counts as no ball in play. `cli/build_human_crops` does not centre its negative crop on it.
 
