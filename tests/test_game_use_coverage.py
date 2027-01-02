@@ -744,6 +744,9 @@ def world(monkeypatch, tmp_path):
         doc |= {"game_state": [{"phase": "first_half", "source": said}]}
         answers = [{"frame_idx": 5, "action": said, "source": "human", "item": "1"}]
         answers += [{**answers[0], "frame_idx": 6, "source": "a model"}]
+        # at the moment, but with something nobody approved; and by a person, but elsewhere
+        answers[0]["note"] = "a remark"
+        answers += [{**answers[0], "frame_idx": 7}]
         for folder, names in {
             "packets": ("manifest.json", "annotation_results.json"),
             "far": ("manifest.json", "labels.json"),
@@ -779,7 +782,7 @@ def world(monkeypatch, tmp_path):
 
     def unless_kept(how):
         def read(file, *args, **kwargs):
-            if KEPT in str(file) and Path(str(file)).name != "meta.json":
+            if KEPT in str(file):
                 raise Read(file)
             return how(file, *args, **kwargs)
 
@@ -860,11 +863,19 @@ def test_a_permit_shows_the_moments_to_mark_and_nothing_found_before(world):
         "seeded": False,
     }
     assert set(shown.json()) == {"frames", "n_frames", "labels", "labeled"}
-    assert [a["source"] for a in shown.json()["labels"]] == ["human"]  # their own
+    (answer,) = shown.json()[
+        "labels"
+    ]  # their own, at the moment, in the approved fields
+    assert answer == {"frame_idx": 5, "action": SECRET, "source": "human"}
+    listed = client.get("/api/far-label").json()
+    assert [s["labeled"] for s in listed if s["set"] == KEPT] == [1]
     assert client.get(f"{page}/strip/5").status_code == 200
     assert client.get(f"{page}/strip/6").status_code == 403  # none of its moments
     mark = {"frame_idx": 5, "action": "ball", "x": 1, "y": 2}
-    assert client.post(f"{page}/result", json=mark).status_code == 200
+    answer = client.post(f"{page}/result", json=mark)
+    assert (answer.status_code, answer.json()["labeled"]) == (200, 1)
+    elsewhere = {**mark, "frame_idx": 7}
+    assert client.post(f"{page}/result", json=elsewhere).status_code == 403
     model = {**mark, "source": "a model"}
     assert client.post(f"{page}/result", json=model).status_code == 403
     for other in ("viewport-label", "player-label", "ball-pick"):
@@ -874,13 +885,24 @@ def test_a_permit_shows_the_moments_to_mark_and_nothing_found_before(world):
     assert client.get("/api/far-label/used_game").json()["frames"][0]["hint_x"] == 3
 
 
+@pytest.mark.parametrize("source", ["a model", "ai", None, ""])
+def test_an_answer_that_no_person_gave_is_not_shown_at_a_moment_either(source):
+    manifest = {"frames": [{"frame_idx": 5}]}
+    answer = {"frame_idx": 5, "action": "ball", "source": source}
+    assert srv._blind_answers(manifest, {5: answer}) == {}
+    assert srv._blind_answers(manifest, {5: {**answer, "source": "human"}})
+
+
 def test_a_permit_opens_only_the_context_pictures_of_its_own_set(world, tmp_path):
     allowed, _ = world
     allowed.add(("mark", f"far-label/{KEPT}"))
     context = tmp_path / "static" / "far_ctx" / KEPT
     context.mkdir(parents=True)
-    for name in ("index.json", "g000005.jpg", "ball.jpg", "found.json"):
-        (context / name).write_text("{}")
+    index = {"frames": [4, 6, 15, 16, 900], "found": SECRET}
+    (context / "index.json").write_text(json.dumps(index))
+    for name in ("g000004", "g000015", "g000016", "g000900", "g000003", "ball"):
+        (context / f"{name}.jpg").write_text("a picture")
+    (context / "found.json").write_text("{}")
     (tmp_path / "static" / "page.html").write_text("a page")
     pages = srv.PagesAndSetPictures(directory=tmp_path / "static", follow_symlink=True)
     client = TestClient(Starlette(routes=[Mount("/static", pages)]))
@@ -889,15 +911,21 @@ def test_a_permit_opens_only_the_context_pictures_of_its_own_set(world, tmp_path
         return client.get(f"/static/far_ctx/{game}/{name}").status_code
 
     assert client.get("/static/page.html").status_code == 200
-    assert (status("index.json"), status("g000005.jpg")) == (200, 200)
-    assert (status("ball.jpg"), status("found.json")) == (403, 403)
+    shown = client.get(f"/static/far_ctx/{KEPT}/index.json").json()
+    assert shown == {"frames": [4, 6, 15]}  # up to ten frames from the moment, 5
+    assert [status(f"g0000{n}.jpg") for n in ("04", "15")] == [200, 200]
+    # too far, farther, not in the index, no neighbour at all, no picture
+    for name in ("g000016.jpg", "g000900.jpg", "g000003.jpg", "ball.jpg", "found.json"):
+        assert status(name) == 403, name
+    (context / "index.json").rename(context / "another.json")
+    assert (status("index.json"), status("g000004.jpg")) == (404, 404)
     allowed.clear()
-    assert status("g000005.jpg") == 403
+    assert status("g000004.jpg") == 403
     try:
         context.with_name("used_game").symlink_to(context, target_is_directory=True)
     except OSError:
         pytest.skip("this computer makes no links")
-    assert status("g000005.jpg", "used_game") == 403
+    assert status("g000004.jpg", "used_game") == 403
 
 
 def test_an_input_open_by_permit_is_listed_by_its_name_only(world):

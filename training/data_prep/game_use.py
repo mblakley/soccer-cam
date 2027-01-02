@@ -100,17 +100,13 @@ MADE = frozenset(
     ".json .jsonl .txt .csv .tsv .md .yaml .yml .ini .log .lock .npy .npz .pack .db .pt .pth .onnx "
     ".jpg .jpeg .png .excluded".split()
 )
-#: The fields of a set's ``manifest.json`` that say what it was made from.
-ORIGINS = (
-    "game_id",
-    "game",
-    "games",
-    "clip",
-    "clips",
-    "video",
-    "videos",
-    "source_video",
-)
+#: The fields of a set's ``manifest.json`` that say what it was made from: those that hold one name or
+#: path, and those that hold a list of them. ``games`` may also hold a record with one entry per game.
+#: Any other shape is refused.
+ORIGIN = ("game_id", "game", "clip", "video", "source_video")
+ORIGINS = ("games", "clips", "videos")
+#: The review packets that gather tiles of many games (:func:`_gathered`).
+GATHERED = ("gold_standard", "tracking_loss")
 
 #: This computer's own folder for the guard: ``place.json`` and the last lines it has seen.
 HOME = Path.home() / ".soccer-cam" / "game-use"
@@ -483,45 +479,81 @@ class _Unplaced(Exception):
     """Something whose recording cannot be told."""
 
 
-def _origins(reg: Register, doc, folder: str, above: bool) -> set[str]:
-    """The recordings a set's ``manifest.json`` names, in any of its parts: a set can mix games. The
-    fields in :data:`ORIGINS` must name one; any other text counts when it does. ``above``: whether an
-    enclosing part already names one."""
+def _gathered(doc: dict, folder: str) -> bool:
+    """The one shape whose own ``game_id`` and ``source_video`` say nothing: a review packet of tiles
+    from many games. It is called by its folder's name, has no video, and each frame names its game."""
+    frames = doc.get("frames")
+    return (
+        doc.get("packet_type") in GATHERED
+        and doc.get("game_id") == folder
+        and doc.get("source_video", "") is None
+        and isinstance(frames, list)
+        and bool(frames)
+        and all(
+            isinstance(f, dict)
+            and isinstance(f.get("context"), dict)
+            and isinstance(f["context"].get("game_id"), str)
+            for f in frames
+        )
+    )
+
+
+def _origin(reg: Register, said, key: str, folder: Path) -> set[str]:
+    """The recordings one declared origin names, by itself and by what it leads to; empty for the
+    ordinary name of a file, which says nothing."""
+    if not isinstance(said, str) or not said.strip():
+        raise _Unplaced(f"its manifest's {key!r} holds {said!r}")
+    ordinary = key not in ("game_id", "game", "games") and reg.inside.fullmatch(said)
+    told = _told(reg, said)
+    if not told and not ordinary:
+        raise _Unplaced(f"its manifest's {key!r} names {said!r}")
+    for path in (Path(said), folder / said):
+        if os.path.lexists(path):
+            real = os.path.realpath(path)
+            leads = _told(reg, real)
+            if not leads:
+                raise _Unplaced(f"its manifest's {key!r} leads to {real!r}")
+            told |= leads
+    return told
+
+
+def _origins(
+    reg: Register, doc, folder: Path, above: bool, top: bool = True
+) -> set[str]:
+    """The recordings a set's ``manifest.json`` names, in any of its parts: a set can mix games. Each
+    declared origin must name one by itself, whatever the others say; any other text counts when it
+    names one. ``above``: whether an enclosing part already names one."""
     if isinstance(doc, str):
         return {r for p in _parts(doc) for r in _in_name(reg, p)}
     found: set[str] = set()
     if isinstance(doc, list):
-        each = [_origins(reg, part, folder, above) for part in doc]
+        each = [_origins(reg, part, folder, above, False) for part in doc]
         if any(each) and not all(each) and not above:
             raise _Unplaced("its manifest names a game for some parts only")
         return found.union(*each)
     if not isinstance(doc, dict):
         return found
     silent = False
-    for key in ORIGINS:
-        if key not in doc or (key == "source_video" and doc[key] is None):
+    passed = ("game_id", "source_video") if top and _gathered(doc, folder.name) else ()
+    for key in (*ORIGIN, *ORIGINS):
+        if key not in doc or key in passed:
             continue
-        if not doc[key] or not isinstance(doc[key], str | list | dict):
-            raise _Unplaced(f"its manifest's {key!r} is {doc[key]!r}")
-        for said in doc[key] if isinstance(doc[key], list) else [doc[key]]:
-            if said == folder:  # a packet's own name
-                continue
-            if isinstance(said, dict):
-                told = _origins(reg, said, folder, above)
-            elif isinstance(said, str):
-                told = _told(reg, said)
-            else:
-                told = set()
-            if not told and isinstance(said, str) and reg.inside.fullmatch(said):
-                silent = True  # an ordinary file name: it says nothing
-            elif not told:
-                raise _Unplaced(f"its manifest's {key!r} names {said!r}")
+        said = [doc[key]] if key in ORIGIN else doc[key]
+        if not isinstance(said, list) and not (
+            key == "games" and isinstance(said, dict)
+        ):
+            raise _Unplaced(f"its manifest's {key!r} is no list")
+        if not said:
+            raise _Unplaced(f"its manifest's {key!r} is empty")
+        for one in said:
+            told = _origin(reg, one, key, folder)
+            silent = silent or not told
             found |= told
     above = above or bool(found)
     if silent and not above:
         raise _Unplaced("its manifest names a file, but no game")
     for key, value in doc.items():
-        found |= _in_name(reg, key) | _origins(reg, value, folder, above)
+        found |= _in_name(reg, key) | _origins(reg, value, folder, above, False)
     return found
 
 
@@ -553,7 +585,7 @@ def _beside(reg: Register, path: Path) -> set[str]:
                     raise _Unplaced("its game.json names no game")
                 found |= told
             else:
-                found |= _origins(reg, doc, folder.name, False)
+                found |= _origins(reg, doc, folder, False)
     return found
 
 
@@ -708,10 +740,11 @@ def add(register: Path, rows: list[dict], *, after: str | None) -> Register:
     ``None`` starts a register where no file is. The caller has that hash from the record kept apart
     from the register, so a register that lost its tail is noticed here.
 
-    Nothing in the file is ever written again. If a write broke off, the same call with the same
-    ``rows`` appends what is missing and any other is refused, so the writer keeps them until the end;
-    if it was finished, the same call changes nothing. The name of the writer's computer guards
-    against a mistake, not against somebody who wants to write."""
+    Nothing in the file is ever written again. Before the first byte, the hash of the whole entry is
+    written down in this computer's own folder. If the write broke off, only the entry with that hash
+    is finished: the same call with the same ``rows``, which the writer keeps until the end. If it was
+    finished, the same call changes nothing. The name of the writer's computer guards against a
+    mistake, not against somebody who wants to write."""
     if not rows:
         raise RegisterError("there is nothing to add")
     new = chained(rows, after or FIRST)
@@ -742,15 +775,43 @@ def add(register: Path, rows: list[dict], *, after: str | None) -> Register:
             reg = parse(old[:kept] + new)
             if platform.node() != (writer or reg.writer):
                 raise RegisterError("this computer is not its writer")
+            begun = HOME / "writing" / (after or FIRST)
+            if len(tail) < len(new):
+                _write_down(begun, line_hash(new), broke_off=bool(tail))
             todo = memoryview(new)[len(tail) :]
             file.seek(len(old))
-            while todo:
-                todo = todo[file.write(todo) :]
+            _append(file, todo)
             os.fsync(file.fileno())
             file.seek(0)
             if file.readall() != old[:kept] + new:
                 raise RegisterError("the file does not hold what was written")
+            begun.unlink(missing_ok=True)
     return reg
+
+
+def _append(file, todo) -> None:
+    while todo:
+        todo = todo[file.write(todo) :]
+
+
+def _write_down(begun: Path, entry: str, broke_off: bool) -> None:
+    """Keep the hash of the whole entry before any of it is in the register. What is there of a write
+    that broke off can also be the beginning of another entry; only the one begun is finished."""
+    if broke_off:
+        try:
+            same = begun.read_text(encoding="ascii") == entry
+        except (OSError, ValueError):
+            raise RegisterError(
+                "a write broke off and this computer does not know which"
+            ) from None
+        if not same:
+            raise RegisterError("another entry was begun here and must be finished")
+        return
+    begun.parent.mkdir(parents=True, exist_ok=True)
+    with open(begun, "w", encoding="ascii") as file:
+        file.write(entry)
+        file.flush()
+        os.fsync(file.fileno())
 
 
 def main(argv=None) -> None:

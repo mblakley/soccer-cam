@@ -382,10 +382,59 @@ def test_a_write_that_broke_off_is_finished_by_the_same_call(register):
     rows = [USE, {**USE, "purpose": "another"}]
     whole = before + game_use.chained(rows, after)
     first_line = whole.index(b"\n", len(before)) + 1
+    begun = game_use.HOME / "writing" / after
     for cut in (len(before), len(before) + 7, first_line, len(whole) - 1, len(whole)):
         path.write_bytes(whole[:cut])
+        begun.parent.mkdir(parents=True, exist_ok=True)
+        begun.write_text(game_use.line_hash(whole[len(before) :]))
         game_use.add(path, rows, after=after)
         assert path.read_bytes() == whole
+
+
+@pytest.mark.parametrize("lost", [False, True])
+def test_another_entry_does_not_finish_a_write_that_broke_off(
+    register, monkeypatch, lost
+):
+    """Two entries can begin with the same line; what is there does not say which was meant."""
+    path = register()
+    before = path.read_bytes()
+    after = head_of(before)
+    rows = [USE, {**USE, "purpose": "what was authorized"}]
+    other = [USE, {**USE, "purpose": "something else"}]
+    written = []
+
+    def stops(file, new):
+        """The write ends after the first line."""
+        written.append(file.write(bytes(new)[: bytes(new).index(b"\n") + 1]))
+        raise OSError("the power failed")
+
+    with monkeypatch.context() as m:
+        m.setattr(game_use, "_append", stops)
+        with pytest.raises(OSError, match="power"):
+            game_use.add(path, rows, after=after)
+    broken = path.read_bytes()
+    assert len(before) < len(broken) == len(before) + written[0]
+    assert game_use.chained(other, after).startswith(broken[len(before) :])
+    if lost:
+        shutil.rmtree(game_use.HOME / "writing")
+    for entry in [other, rows] if lost else [other]:
+        with pytest.raises(game_use.RegisterError, match="begun|broke off"):
+            game_use.add(path, entry, after=after)
+        assert path.read_bytes() == broken
+    if not lost:
+        game_use.add(path, rows, after=after)
+        assert path.read_bytes() == before + game_use.chained(rows, after)
+        assert not list((game_use.HOME / "writing").iterdir())
+
+
+def test_nothing_is_written_when_the_entry_cannot_be_noted(register):
+    path = register()
+    before = path.read_bytes()
+    game_use.HOME.mkdir(exist_ok=True)
+    (game_use.HOME / "writing").write_text("no folder")
+    with pytest.raises(OSError):
+        game_use.add(path, [USE], after=head_of(before))
+    assert path.read_bytes() == before
 
 
 def test_the_writer_notices_a_lost_tail_and_an_old_record(register):
@@ -583,7 +632,8 @@ def test_a_set_that_mixes_games_is_as_closed_as_the_strictest_of_them(
 
     def made_of(*games):
         frames = [{"context": {"game_id": g}} for g in games]
-        doc = {"game_id": "packet_001", "frames": frames}
+        doc = {"game_id": "packet_001", "source_video": None, "frames": frames}
+        doc["packet_type"] = "gold_standard"
         (where / "manifest.json").write_text(json.dumps(doc))
         return game_use.refusal(where)
 
@@ -609,13 +659,20 @@ def test_every_origin_a_set_names_must_be_placed(register, tmp_path):
     assert says({"clip": "whole.mp4"})
     assert says({"frames": [{"game_id": USED}, {"frame": 2}]})
     assert says({"game_id": USED, "frames": [{"game_id": USED}, {"frame": 2}]}) is None
-    for part in ("games", "clips"):
-        assert says({part: [USED, "whole.mp4"]}) is None
+    for part in ("games", "clips", "videos"):
+        assert bool(says({part: [USED, "whole.mp4"]})) is (part == "games")
         assert says({part: [USED, "a game nobody knows"]})
         assert says({part: [USED, 7]})
     assert says({"games": {USED: {"frames": 3}}}) is None
     assert says({"games": {SEALED: {"frames": 3}}})
-    assert says({"game_id": USED, "source_video": None}) is None
+    # each origin by itself, however well the others are placed; and no other shape
+    assert says({"game_id": USED, "source_video": None})
+    assert says({"game_id": where.name, "clip": "X:/videos/Used game folder"}) is None
+    assert says({"game_id": USED, "clip": {"game_id": USED}})
+    assert says({"game_id": USED, "clips": {USED: 1}})
+    assert says({"game_id": USED, "games": [{"game_id": USED}]})
+    assert says({"game_id": [USED]})
+    assert says({"game_id": USED, "clips": USED})
     for broken in (None, "", 7, [], [USED, None], {"id": 7}):
         assert says({"game_id": broken}), broken
         assert says({"game_id": USED, "clip": broken}), broken
@@ -630,6 +687,33 @@ def test_every_origin_a_set_names_must_be_placed(register, tmp_path):
     assert game_use.refusal(where) is None
     (where / "game.json").write_text("{}")
     assert game_use.refusal(where)
+
+
+def test_only_a_packet_of_many_games_may_be_called_by_its_folder(register, tmp_path):
+    where = tmp_path / "packet_001"
+    where.mkdir()
+    frames = [{"context": {"game_id": USED}}, {"context": {"game_id": USED}}]
+    packet = {"game_id": "packet_001", "source_video": None, "frames": frames}
+    packet["packet_type"] = "tracking_loss"
+
+    def says(**other):
+        (where / "manifest.json").write_text(json.dumps({**packet, **other}))
+        return game_use.refusal(where)
+
+    assert says() is None
+    assert "SEALED" in says(frames=[*frames, {"context": {"game_id": SEALED}}])
+    for other in (
+        {"packet_type": "another"},
+        {"frames": [*frames, {"context": {}}]},
+        {"frames": [*frames, {"game_id": USED}]},
+        {"frames": []},
+        {"source_video": "X:/nobody/knows.mp4"},
+        {"source_video": ""},
+        {"game_id": "another_packet"},
+        {"clip": None},
+        {"parts": [{"game_id": "packet_001"}]},
+    ):
+        assert "manifest" in says(**other), other
 
 
 def test_a_path_is_read_as_a_path_however_short_it_is(register, tmp_path, monkeypatch):
@@ -672,6 +756,17 @@ def test_a_link_speaks_for_what_it_leads_to(register, tmp_path):
         pytest.skip("this computer makes no links")
     assert "SEALED" in game_use.refusal(used / "whole.mp4")
     assert "cannot tell" in game_use.refusal(used / "part.mp4")
+    made = tmp_path / "a_set"
+    made.mkdir()
+    (made / "whole.mp4").symlink_to(kept / "whole.mp4")
+    for clip, why in (
+        (str(used / "whole.mp4"), "SEALED"),
+        (str(used / "part.mp4"), "leads to"),
+        ("whole.mp4", "SEALED"),  # an ordinary name beside the manifest
+    ):
+        doc = {"game_id": USED, "clip": clip}
+        (made / "manifest.json").write_text(json.dumps(doc))
+        assert why in game_use.refusal(made), clip
 
 
 def test_a_register_moves_to_another_writer_by_saying_every_line_again(register):
@@ -726,6 +821,7 @@ def test_two_writers_at_once_add_one_entry(register):
     code = (
         "import json, sys; from pathlib import Path; "
         "from training.data_prep import game_use; "
+        "game_use.HOME = Path(sys.argv[4]); "
         "game_use.add(Path(sys.argv[1]), [json.loads(sys.argv[2])], after=sys.argv[3])"
     )
     writers = [
@@ -737,6 +833,7 @@ def test_two_writers_at_once_add_one_entry(register):
                 str(path),
                 json.dumps({**USE, "purpose": f"writer {n}"}),
                 head_of(before),
+                str(game_use.HOME),
             ],
             stderr=subprocess.DEVNULL,
         )

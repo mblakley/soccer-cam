@@ -142,15 +142,34 @@ def _own(folder: Path, file: Path) -> None:
         raise HTTPException(403, "This picture does not lie in its set.")
 
 
-#: All a page may show of a set that only a permit opens: its moments and its own numbers, and
-#: nothing anybody or any model has found or said about them.
+#: All a page may show of a set that only a permit opens: its moments and its own numbers, the
+#: pictures up to ``NEIGHBOURS`` frames around a moment, and the answers a person gave at the moments;
+#: nothing else anybody or any model has found or said about them.
 BLIND_SET = ("set", "n_frames", "priority", "view_w", "far_cut", "review_all")
 BLIND_FRAME = ("frame_idx", "crop_x0", "crop_y0", "crop_w", "crop_h")
-BLIND_CONTEXT = re.compile(r"index\.json|g\d+\.jpg")
+BLIND_ANSWER = (
+    "frame_idx",
+    "action",
+    "x",
+    "y",
+    "source",
+    "d_px",
+    "size_source",
+    "drag_px",
+    "zoom",
+    "visibility",
+    "distractors",
+    "submitted_at",
+)
+NEIGHBOURS = 10  # as far as the page steps
 
 
 def _by_permit_only(set_id: str) -> bool:
     return game_use.refusal(FAR_LABEL_DIR / set_id) is not None
+
+
+def _moments(manifest: dict) -> set[int]:
+    return {int(f["frame_idx"]) for f in manifest["frames"]}
 
 
 def _blind(manifest: dict) -> dict:
@@ -161,6 +180,24 @@ def _blind(manifest: dict) -> dict:
             for f in manifest["frames"]
         ]
     }
+
+
+def _blind_answers(manifest: dict, answers: dict[int, dict]) -> dict[int, dict]:
+    """A person's own answers at the set's moments, so that they can go on."""
+    moments = _moments(manifest)
+    return {
+        at: {k: a[k] for k in BLIND_ANSWER if k in a}
+        for at, a in answers.items()
+        if at in moments and a.get("source") == "human"
+    }
+
+
+def _blind_context(set_id: str, index: Path) -> list[int]:
+    """The neighbouring pictures of the set's moments, of all that its index lists."""
+    around = range(-NEIGHBOURS, NEIGHBOURS + 1)
+    near = {t + d for t in _moments(_load_far_manifest(set_id)) for d in around}
+    listed = json.loads(index.read_text(encoding="utf-8"))["frames"]
+    return [g for g in listed if g in near]
 
 
 def _one(folder: Path, name: str) -> Path:
@@ -1717,7 +1754,7 @@ async def list_field_boundaries():
     if FIELD_EDIT_DIR.exists():
         for d in sorted(FIELD_EDIT_DIR.iterdir()):
             mp = d / "meta.json"
-            if mp.exists():
+            if mp.exists() and not _closed(d):
                 gid = json.loads(mp.read_text()).get("game_id", d.name)
                 if _closed(gid):
                     continue
@@ -1983,6 +2020,8 @@ async def list_far_sets():
         with open(d / "manifest.json") as f:
             m = json.load(f)
         labels = _load_far_labels(d.name)
+        if _by_permit_only(d.name):
+            m, labels = _blind(m), _blind_answers(m, labels)
         out.append(
             {
                 "set": d.name,
@@ -2001,9 +2040,8 @@ async def get_far_set(set_id: str):
     """Manifest + existing labels + progress for a far-label set."""
     m = _load_far_manifest(set_id)
     labels = _load_far_labels(set_id)
-    if _by_permit_only(set_id):  # the person's own answers stay, so that they can go on
-        m = _blind(m)
-        labels = {k: a for k, a in labels.items() if a.get("source") == "human"}
+    if _by_permit_only(set_id):
+        m, labels = _blind(m), _blind_answers(m, labels)
     return {**m, "labels": [labels[k] for k in sorted(labels)], "labeled": len(labels)}
 
 
@@ -2013,9 +2051,9 @@ async def get_far_strip(set_id: str, frame_idx: int):
     d = _far_set_dir(set_id)
     strip = d / "strips" / f"f{frame_idx:06d}.jpg"
     _own(d, strip)
-    if _by_permit_only(set_id) and frame_idx not in {
-        f["frame_idx"] for f in _load_far_manifest(set_id)["frames"]
-    }:
+    if _by_permit_only(set_id) and frame_idx not in _moments(
+        _load_far_manifest(set_id)
+    ):
         raise HTTPException(403, "This picture is none of the set's moments.")
     if not strip.exists():
         raise HTTPException(404, f"Strip not found: {frame_idx}")
@@ -2042,14 +2080,15 @@ async def submit_far_label(set_id: str, result: dict):
     game ball (identity GT); they ride on the frame's single row alongside any
     primary action. ``none`` = only distractors marked so far, game ball unjudged.
     """
-    _load_far_manifest(set_id)  # validate set
+    manifest = _load_far_manifest(set_id)  # validate set
     labels = _load_far_labels(set_id)
     fi = int(result["frame_idx"])
     source = result.get("source", "human")
     if not isinstance(source, str) or not source.strip():
         raise HTTPException(400, "source must name who gave the answer")
-    if source != "human" and _by_permit_only(set_id):
-        raise HTTPException(403, "The permit is for a person's own marks.")
+    by_permit = _by_permit_only(set_id)
+    if by_permit and (source != "human" or fi not in _moments(manifest)):
+        raise HTTPException(403, "The permit is for a person's marks at its moments.")
     row = {
         "frame_idx": fi,
         "action": result.get("action") or "none",
@@ -2088,6 +2127,8 @@ async def submit_far_label(set_id: str, result: dict):
             row["distractors"] = clean
     labels[fi] = row
     _save_far_labels(set_id, labels)
+    if by_permit:
+        labels = _blind_answers(manifest, labels)
     return {"accepted": True, "labeled": len(labels)}
 
 
@@ -2215,7 +2256,9 @@ def _v4_store_by_game(game_id: str) -> Path | None:
         return None
     for d in sorted(FIELD_EDIT_DIR.iterdir()):
         mp = d / "meta.json"
-        if mp.exists() and json.loads(mp.read_text()).get("game_id") == game_id:
+        if not mp.exists() or _closed(d):
+            continue
+        if json.loads(mp.read_text()).get("game_id") == game_id:
             return d
     return None
 
@@ -2508,8 +2551,16 @@ class PagesAndSetPictures(StaticFiles):
             if pictures.resolve().name.lower() != set_id.lower():
                 raise HTTPException(403, "This folder leads to another set.")
             _own(pictures, pictures / name)
-            if not BLIND_CONTEXT.fullmatch(name) and _by_permit_only(set_id):
-                raise HTTPException(403, "This is not one of the set's pictures.")
+            index = pictures / "index.json"
+            if _by_permit_only(set_id) and index.is_file():
+                _own(pictures, index)
+                shown = _blind_context(set_id, index)
+                if name == "index.json":
+                    return JSONResponse({"frames": shown})
+                if name not in {f"g{g:06d}.jpg" for g in shown}:
+                    raise HTTPException(403, "This is none of the set's pictures.")
+            elif _by_permit_only(set_id):  # the page then offers no neighbours
+                raise HTTPException(404, "This set has no neighbouring pictures.")
         elif parts and (here / parts[0]).is_file():
             _own(here, here / parts[0])
         return await super().get_response(path, scope)
