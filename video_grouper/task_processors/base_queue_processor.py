@@ -108,7 +108,12 @@ class QueueProcessor(ABC):
         *,
         confirm_saved: bool = False,
     ) -> bool:
-        """Add work and report whether the queue state was saved."""
+        """Add work, unless it is waiting or being processed already, and report
+        whether the queue state was saved.
+
+        Only this logs that work was added. Callers run on a timer for work that
+        can stay queued for hours, so a message of their own would say it each time.
+        """
         # Create queue if it doesn't exist
         if self._queue is None:
             self._queue = asyncio.PriorityQueue()

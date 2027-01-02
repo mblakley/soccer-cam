@@ -109,7 +109,6 @@ class PipelineDiscoveryProcessor(PollingProcessor):
         )
         try:
             await self.pipeline_processor.add_work(task)
-            logger.info("PIPELINE_DISCOVERY: enqueued %s", group_dir.name)
         except Exception as e:
             logger.error(
                 "PIPELINE_DISCOVERY: failed to enqueue %s: %s", group_dir.name, e
@@ -175,6 +174,3 @@ class PipelineDiscoveryProcessor(PollingProcessor):
         youtube_task = YoutubeUploadTask(group_dir=relative_group_dir)
         await upload_processor.add_work(youtube_task)
         self._recovered_uploads.add(group_key)
-        logger.info(
-            "PIPELINE_DISCOVERY: recovered YouTube upload for %s", group_dir.name
-        )

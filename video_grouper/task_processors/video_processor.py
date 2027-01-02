@@ -413,7 +413,6 @@ class VideoProcessor(QueueProcessor):
                 relative_group_dir = os.path.relpath(group_dir, self.storage_path)
                 youtube_task = YoutubeUploadTask(group_dir=relative_group_dir)
                 await self.upload_processor.add_work(youtube_task)
-                logger.info(f"VIDEO: Queued YouTube upload for {group_dir}")
         except Exception as e:
             logger.error(f"VIDEO: Error in post-trim transition for {group_dir}: {e}")
 
