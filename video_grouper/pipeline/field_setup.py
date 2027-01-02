@@ -30,8 +30,8 @@ REMEMBERED_FILENAME = "field_sizes.json"
 FIELD_SIZE = "field_size"
 QUESTION = (
     "How big is the field?",
-    "Soccer-Cam needs the field size to go on with a recording. "
-    "Open its Status page to answer.",
+    "Soccer-Cam needs the field size to finish a recording. "
+    "Open the Status page to answer.",
 )
 
 METERS = {"yards": 0.9144, "feet": 0.3048, "meters": 1.0}
@@ -87,8 +87,8 @@ def size_from_form(length: str, width: str, unit: str, kind: str) -> dict | None
         long, short = short, long
     if not (LENGTHS[0] <= long <= LENGTHS[1] and WIDTHS[0] <= short <= WIDTHS[1]):
         raise SizeError(
-            f"That would be a field of {long:.0f} by {short:.0f} meters. Check the "
-            "numbers, and whether they are yards, feet or meters."
+            f"That comes out to {long:.0f} by {short:.0f} meters. Check the numbers "
+            "and whether they're in yards, feet, or meters."
         )
     return {"length": round(long, 2), "width": round(short, 2), "source": source}
 

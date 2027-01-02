@@ -203,7 +203,7 @@ def games_list(
             action = f'<a class="btn btn-sm" href="{html.escape(need.href)}">{html.escape(need.label)}</a>'
         elif g.get("without_field_size") and status not in _GONE:
             action = (
-                '<span class="hint">Made as a full-size field.</span>'
+                '<span class="hint">Processed as full size.</span>'
                 f'<a class="btn btn-sm btn-secondary" href="/recordings/{html.escape(g["name"])}/field">'
                 "Add the field size</a>"
             )

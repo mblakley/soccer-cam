@@ -369,7 +369,7 @@ def test_the_status_page_asks_until_it_has_an_answer(tmp_path):
 
         page = client.get("/").text
         assert "tell Soccer-Cam how big the field is" not in page
-        assert "Made as a full-size field." in page
+        assert "Processed as full size." in page
         assert client.get("/api/waiting-games").json()["field_size"] == []
     assert field_setup.read_answer(group) == {"without_size": True}
     assert _status(group) == "trimmed"
