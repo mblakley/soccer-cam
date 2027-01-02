@@ -1,5 +1,11 @@
 # Current Status
 
+## 2027-01-02 — An assistant's session is stopped before it opens a game kept for testing
+
+- A hook (`.claude/hooks/guard-games.sh`) asks the register of game use before a command, a read or a search and refuses a call that
+  names a path of a protected game. It works where the computer was told of the register; elsewhere it does nothing. What it does not
+  see is in `HOLDOUT-POLICY.md`, section 5.
+
 ## 2027-01-01 — A field's size from the recording: in a simulation half of fields within 10% at best
 
 - Length from the near touchline needs both corners to half a degree, and the true lens angle: 1% off is 6 to 7% of the
