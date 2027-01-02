@@ -5,6 +5,7 @@ import android.app.AlertDialog;
 import android.content.Intent;
 import android.content.SharedPreferences;
 import android.content.pm.ApplicationInfo;
+import android.graphics.drawable.GradientDrawable;
 import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
@@ -112,6 +113,8 @@ public final class MainActivity extends Activity {
     private TextView scoreHint;
     /** Ours first, then theirs. */
     private final TextView[] scoreNames = new TextView[2];
+    private final LinearLayout[] scoreTeams = new LinearLayout[2];
+    private LinearLayout scoreBoth;
     private final TextView[] scoreGoals = new TextView[2];
     private final Button[] scoreMore = new Button[2];
     private final Button[] scoreLess = new Button[2];
@@ -498,10 +501,11 @@ public final class MainActivity extends Activity {
         LinearLayout card = look.column();
         card.setBackground(look.box(look.card, look.line, 12));
         card.setPadding(look.dp(14), look.dp(10), look.dp(14), look.dp(8));
-        LinearLayout both = look.row();
+        scoreBoth = look.row();
         for (int i = 0; i < 2; i++) {
             boolean ours = i == 0;
             LinearLayout team = look.column();
+            scoreTeams[i] = team;
             scoreNames[i] = look.add(team, look.text("", 16, look.text), 0);
             scoreNames[i].setGravity(Gravity.CENTER);
             scoreNames[i].setSingleLine(true);
@@ -514,13 +518,11 @@ public final class MainActivity extends Activity {
             scoreMore[i].setMinHeight(look.dp(84));
             scoreMore[i].setMinimumHeight(look.dp(84));
             scoreLess[i] = look.add(team, held(R.string.score_less, Look.Kind.PLAIN, ours, -1), 10);
-            LinearLayout.LayoutParams half = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1);
-            half.leftMargin = ours ? 0 : look.dp(14);
-            both.addView(team, half);
         }
-        look.add(card, both, 0);
+        look.add(card, scoreBoth, 0);
         scoreHint = look.add(card, look.text("", 14, look.quiet), 8);
         scoreHint.setGravity(Gravity.CENTER);
+        look.add(card, look.button(getString(R.string.kits), Look.Kind.PLAIN, v -> askKits()), 10);
         scoreShown = look.add(card, toggle(R.string.score_show), 4);
         scoreShown.setOnCheckedChangeListener((box, on) -> {
             Score score = SendService.score(this);
@@ -548,8 +550,97 @@ public final class MainActivity extends Activity {
         return button;
     }
 
+    /** The home team on the left, as on the video. */
+    private void sides(boolean atHome) {
+        LinearLayout left = scoreTeams[atHome ? 0 : 1];
+        if (scoreBoth.getChildAt(0) == left) {
+            return;
+        }
+        scoreBoth.removeAllViews();
+        for (LinearLayout team : new LinearLayout[] {left, scoreTeams[atHome ? 1 : 0]}) {
+            LinearLayout.LayoutParams half = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1);
+            half.leftMargin = team == left ? 0 : look.dp(14);
+            scoreBoth.addView(team, half);
+        }
+    }
+
+    /** Which side our team is on and the colours of both teams' shirts. Each tap counts at once. */
+    private void askKits() {
+        Score score = SendService.score(this);
+        LinearLayout part = look.column();
+        part.setPadding(look.dp(20), look.dp(8), look.dp(20), 0);
+        look.add(part, look.text(getString(R.string.kits_side, score.name(true)), 15, look.text), 4);
+        Button[] side = new Button[2];
+        LinearLayout row = look.row();
+        for (int i = 0; i < 2; i++) {
+            boolean home = i == 0;
+            side[i] = look.button(getString(home ? R.string.kits_home : R.string.kits_away), Look.Kind.PLAIN, v -> {
+                score.atHome(home);
+                SendService.keepScore(this);
+                chosen(side, home ? 0 : 1);
+                showScore();
+            });
+            LinearLayout.LayoutParams half = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1);
+            half.leftMargin = home ? 0 : look.dp(8);
+            row.addView(side[i], half);
+        }
+        chosen(side, score.atHome() ? 0 : 1);
+        look.add(part, row, 4);
+        for (boolean ours : new boolean[] {true, false}) {
+            look.add(part, look.text(getString(R.string.kits_shirts, score.name(ours)), 15, look.text), 16);
+            swatches(part, score, ours);
+        }
+        ScrollView room = new ScrollView(this);
+        room.addView(part);
+        new AlertDialog.Builder(this).setTitle(R.string.kits).setView(room).setPositiveButton(R.string.done, null).show();
+    }
+
+    private void chosen(Button[] side, int which) {
+        for (int i = 0; i < side.length; i++) {
+            look.kind(side[i], i == which ? Look.Kind.MAIN : Look.Kind.PLAIN);
+            side[i].setSelected(i == which);
+        }
+    }
+
+    private void swatches(LinearLayout part, Score score, boolean ours) {
+        String[] names = getResources().getStringArray(R.array.kit_names);
+        Kit[] kits = Kit.values();
+        Button[] all = new Button[kits.length];
+        Runnable mark = () -> {
+            for (int i = 0; i < all.length; i++) {
+                boolean on = score.kit(ours) == kits[i];
+                all[i].setText(on ? "\u2713" : "");
+                all[i].setSelected(on);
+            }
+        };
+        LinearLayout row = null;
+        for (int i = 0; i < kits.length; i++) {
+            Kit kit = kits[i];
+            if (i % 6 == 0) {
+                row = look.add(part, look.row(), 6);
+            }
+            all[i] = look.button("", Look.Kind.PLAIN, v -> {
+                score.kit(ours, kit);
+                SendService.keepScore(this);
+                mark.run();
+                showScore();
+            });
+            all[i].setBackground(look.box(kit.color, look.quiet, 10));
+            all[i].setTextColor(kit.behind());
+            all[i].setMinWidth(0);
+            all[i].setMinimumWidth(0);
+            all[i].setPadding(0, 0, 0, 0);
+            all[i].setContentDescription(getString(R.string.kits_says, score.name(ours), names[i]));
+            LinearLayout.LayoutParams at = new LinearLayout.LayoutParams(0, look.dp(48), 1);
+            at.leftMargin = i % 6 == 0 ? 0 : look.dp(6);
+            row.addView(all[i], at);
+        }
+        mark.run();
+    }
+
     private void showScore() {
         Score score = SendService.score(this);
+        sides(score.atHome());
         for (int i = 0; i < 2; i++) {
             String name = score.name(i == 0);
             String goals = String.valueOf(score.goals(i == 0));
@@ -562,6 +653,14 @@ public final class MainActivity extends Activity {
                 scoreGoals[i].setText(goals);
             }
             scoreLess[i].setEnabled(score.goals(i == 0) > 0);
+            Kit kit = score.kit(i == 0);
+            if (scoreNames[i].getTag() != kit) {
+                scoreNames[i].setTag(kit);
+                GradientDrawable dot = look.box(kit.color, look.quiet, 9);
+                dot.setBounds(0, 0, look.dp(18), look.dp(18));
+                scoreNames[i].setCompoundDrawablesRelative(dot, null, null, null);
+                scoreNames[i].setCompoundDrawablePadding(look.dp(6));
+            }
         }
         boolean hold = android.os.SystemClock.elapsedRealtime() < holdHintUntil;
         String hint = getString(hold ? R.string.score_hold : score.refused ? R.string.score_refused : R.string.score_hint);

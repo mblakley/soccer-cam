@@ -1947,7 +1947,7 @@ final class Checks {
 
     private static String on(Score score, long pictureMs) {
         Score.Board board = score.board(pictureMs);
-        return board == null ? "" : board.us + " " + board.usGoals + "-" + board.themGoals + " " + board.them;
+        return board == null ? "" : board.home.name + " " + board.home.goals + "-" + board.away.goals + " " + board.away.name;
     }
 
     /** Counting goals, and which pictures show them. */
@@ -2005,6 +2005,29 @@ final class Checks {
         check(on(kept, 2).equals("Flash 2-1 Fairport"), "unknown names don't replace known ones");
         kept.begin(false, "g2", "s4", null, null, day);
         check(on(kept, 3).isEmpty() && kept.goals(true) == 0 && kept.name(true).equals("Us") && !kept.shown(), "a new game starts at nothing");
+
+        // Television's order and the colours of the shirts.
+        score.atHome(false);
+        score.kit(true, Kit.NAVY);
+        score.kit(false, Kit.YELLOW);
+        Score.Board away = score.board(100_001);
+        check(on(score, 100_001).equals("Fairport 1-2 Flash") && away.home.kit == Kit.YELLOW && away.away.kit == Kit.NAVY,
+                "away: on the right, with the goals and the colour");
+        score.goal(true, 1, 110_000, day);
+        check(on(score, 112_000).equals("Fairport 1-3 Flash"), "our goal still counts for us");
+        kept.restore(score.text());
+        check(on(kept, 4).equals("Fairport 1-3 Flash") && kept.kit(true) == Kit.NAVY && kept.kit(false) == Kit.YELLOW, "kept with the score");
+        kept.begin(true, "g1", "s5", null, null, day);
+        check(!kept.atHome() && kept.kit(false) == Kit.YELLOW, "the same game keeps them");
+        kept.begin(false, "g3", "s6", null, null, day);
+        check(kept.atHome() && kept.kit(true) == Kit.NAVY && kept.kit(false) == Kit.WHITE, "a new game keeps only our own shirts");
+        Score before = new Score();
+        before.restore("{\"game\":\"g\",\"stream\":\"\",\"us\":\"Flash\",\"them\":\"Them\",\"goals\":\"1 0\",\"show\":\"ON\",\"touched\":\"1\"}");
+        check(on(before, 1).equals("Flash 1-0 Them") && before.kit(true) == Kit.WHITE, "a score that an earlier version kept");
+        for (Kit kit : Kit.values()) {
+            check(Kit.contrast(kit.color, kit.behind()) >= 4.5, kit + " can be read on the video");
+        }
+
         Score none = new Score();
         for (String bad : new String[] {"", "{}", "[1]", "{\"goals\":\"1 x\"}", "{\"goals\":\"3 1\",\"show\":\"ON\"}"}) {
             none.restore(bad);

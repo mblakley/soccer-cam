@@ -97,6 +97,9 @@ While a stream runs, "+1" and "−1" count the goals of both teams. The buttons 
 The score is part of the video, top left, so the replay has it too. It appears with the first goal; "Show the score on the video"
 shows or hides it at any time. The names come from the Team Tech Tools game, shortened to 16 letters; otherwise they are "Us" and "Them".
 
+- As on television the home team is on the left, on the phone too, and each name has the colour of the team's shirts (`Kit`, 12 to pick
+  from). What is behind a name is dark or white, whichever is easier to read. "Colours and sides" sets them during a stream and
+  acts at once. Until then both names are white and our team is at home. A new game keeps only our own shirts.
 - A goal shows on pictures that reached the phone 2 seconds or more after the button was held, however long the video is held back
   (`Score`). So viewers see the goal first. One taken back before it was on the video never gets there.
 - The score stays when the stream is started again or the app is closed. A new stream of the same Team Tech Tools game keeps it, another
