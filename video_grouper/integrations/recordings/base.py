@@ -7,6 +7,7 @@ checkpoint before the pipeline can reclaim a recording's files.
 from __future__ import annotations
 
 from abc import ABC, abstractmethod
+from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
@@ -79,6 +80,19 @@ class RegisteredPart:
     game_id: str | None
 
 
+@dataclass(frozen=True)
+class FieldLook:
+    """Where the field is in a recording: ``check`` when it was found, ``draw`` when it wasn't,
+    ``done`` when a person answered. *points* are in pixels of a picture of *width* x *height*."""
+
+    state: str
+    points: list[list[float]] | None
+    width: int
+    height: int
+    #: Someone at the sink asked for the picture.
+    asked: bool = False
+
+
 class SplitConflict(Exception):
     """The sink knows other games for this recording: read them again."""
 
@@ -140,6 +154,15 @@ class IRecordingSink(Provider, ABC):
         it again changes nothing. Raises SplitConflict when the games have changed,
         and anything else when it could not be reported."""
         raise NotImplementedError
+
+    async def field(
+        self, group_dir: str, look: FieldLook, picture: Callable[[], bytes] | None
+    ) -> int | None:
+        """Show the field to the team's camera managers. *picture* makes the JPEG to show,
+        and is called only when the sink can take it; None: no picture is needed. Returns how
+        many seconds to wait for their answer before the video is made (0: don't), or None
+        when the sink didn't get it. Not supported by default."""
+        return None
 
     async def team_game(self, group_dir: str) -> bool:
         """True when this recording is linked to a scheduled game of the

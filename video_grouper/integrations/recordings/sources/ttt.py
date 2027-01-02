@@ -6,6 +6,8 @@
 - ``published`` auto-attaches the video to the TTT game (the matched game's id
   from match_info.ini when the schedule match came from TTT). If the scheduled
   game is unavailable, the upload stays in Camera Manager for review.
+- ``field`` sends the field's outline, and a picture of it through an address that
+  TTT signs for that one file. TTT deletes the picture after a day at most.
 - ``phases`` / ``phase_verified`` write the game session found by the group
   directory name.
 
@@ -19,15 +21,19 @@ import asyncio
 import json
 import logging
 import os
+from collections.abc import Callable
 from datetime import datetime
 from hashlib import sha256
 from pathlib import Path
 from typing import Any
 
+import httpx
+
 from video_grouper.api_integrations.ttt_api import (
     TTTApiError,
     managed_team_choices,
     select_recording_team,
+    send_picture,
 )
 from video_grouper.integrations.registry import provides
 from video_grouper.integrations.ttt_recording_time import (
@@ -41,6 +47,7 @@ from video_grouper.utils.recording_timeline import CameraSpan, PlaybackSpan, Upl
 from ..base import (
     ConfirmedGame,
     ConfirmedGames,
+    FieldLook,
     IRecordingSink,
     PublicationSaveError,
     RecordingPart,
@@ -50,6 +57,10 @@ from ..base import (
 )
 
 logger = logging.getLogger(__name__)
+
+#: Seconds before a report about the field is sent again. It is sent once a game, so a server that
+#: is away for a moment must not lose it.
+_FIELD_REPORT_PAUSES = (5, 30)
 
 _UNSET = object()
 
@@ -846,6 +857,72 @@ class TTTRecordingSink(IRecordingSink):
                 ) from e
             logger.warning("TTT: attaching %s failed: %s", group_dir, e)
             return False
+
+    async def field(
+        self, group_dir: str, look: FieldLook, picture: Callable[[], bytes] | None
+    ) -> int | None:
+        from video_grouper.models import DirectoryState
+
+        state = DirectoryState(group_dir)
+        scope = state.ttt_recording_scope
+        if (
+            not state.ttt_recording_id
+            or (scope and scope.get("endpoint") != self._endpoint())
+            or not await self._signed_in()
+        ):
+            return None
+        recording_id = state.ttt_recording_id
+
+        async def report(size: int | None, asked: bool) -> dict[str, Any]:
+            for pause in (*_FIELD_REPORT_PAUSES, None):
+                try:
+                    return await asyncio.to_thread(
+                        lambda: self._client.report_recording_field(
+                            recording_id,
+                            state=look.state,
+                            points=look.points,
+                            width=look.width,
+                            height=look.height,
+                            picture_bytes=size,
+                            asked=asked,
+                        )
+                    )
+                except (TTTApiError, httpx.HTTPError) as e:
+                    refused = getattr(e, "status_code", None) or 500
+                    if pause is None or refused < 500:
+                        raise
+                    await asyncio.sleep(pause)
+            raise AssertionError("unreachable")
+
+        jpeg = None
+        try:
+            if picture:
+                try:
+                    jpeg = await asyncio.to_thread(picture)
+                except Exception as e:
+                    logger.warning("no picture of the field in %s: %s", group_dir, e)
+                    if look.asked:
+                        return None
+            # Also without a picture: someone has to hear that no field was found.
+            answer = await report(len(jpeg) if jpeg else None, look.asked)
+            if not jpeg:
+                return int(answer.get("wait_seconds") or 0)
+            url = answer.get("upload_url")
+            if not url:
+                return None  # nobody can look at one there
+            try:
+                await asyncio.to_thread(
+                    send_picture, url, answer.get("upload_headers") or {}, jpeg
+                )
+            except Exception as e:
+                logger.warning("TTT: the picture of %s was not sent: %s", group_dir, e)
+                # So nobody is offered a picture that isn't there, or told that we wait.
+                await report(None, True)
+                return None
+            return int(answer.get("wait_seconds") or 0)
+        except Exception as e:
+            logger.warning("TTT: the field of %s was not sent: %s", group_dir, e)
+            return None
 
     async def team_game(self, group_dir: str) -> bool:
         from video_grouper.models import DirectoryState

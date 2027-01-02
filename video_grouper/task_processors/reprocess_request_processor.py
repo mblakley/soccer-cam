@@ -29,7 +29,8 @@ from pathlib import Path
 
 from ..integrations.work import REPROCESS, IWorkSource, WorkItem
 from ..integrations.work.sources.null import NullWorkSource
-from ..models import MatchInfo
+from ..models import DirectoryState, MatchInfo
+from ..pipeline import field_outline, field_review, field_setup
 from ..pipeline.reprocess import (
     apply_restart,
     nudge_to_reprocess,
@@ -173,6 +174,10 @@ class ReprocessRequestProcessor(QueueProcessor):
                 await self._handle_restart(request, group_dir, recording or {})
                 return
 
+            if kind == "field_setup":
+                await self._handle_field_setup(request, group_dir)
+                return
+
             local_request = {
                 "request_id": str(ttt_id),
                 "stabilization_strength": claimed["stabilization_strength"],
@@ -193,11 +198,105 @@ class ReprocessRequestProcessor(QueueProcessor):
                 claimed["skip_detect"],
             )
 
-        if self.resource_manager is not None:
+        # An answer about the field is light, and has to reach a game that is being processed.
+        light = item.payload.get("kind") == "field_setup"
+        if self.resource_manager is not None and not light:
             async with self.resource_manager.acquire(("ram_heavy",)):
                 await _do_work()
         else:
             await _do_work()
+
+    # ------------------------------------------------------------------
+    # What someone said about the field (kind="field_setup")
+    # ------------------------------------------------------------------
+
+    async def _handle_field_setup(self, request: WorkItem, group_dir: Path) -> None:
+        """Keep what someone said about the field, as the pages here do.
+
+        It rides in the request's ``phases``, any of: ``{"size": {"length", "width", "unit",
+        "kind", "remember"}, "outline": {"points", "width", "height"}, "picture": true}``, the
+        last one to see the field. Applying it twice changes nothing more, so a request left
+        ``claimed`` is simply handled again. A failure is shown to the person who asked, in
+        Team Tech Tools."""
+        if request.payload.get("cancel_requested"):
+            await self.work.cancelled(request)
+            return
+        said = request.payload.get("phases") or {}
+        try:
+            await self._keep_field_answer(
+                group_dir, said, f"ttt:{request.payload.get('requested_by', '')}"
+            )
+        except (field_setup.SizeError, field_outline.OutlineError) as exc:
+            await self._report_failure(request, str(exc))
+            return
+        logger.info("field_setup: %s has its %s", group_dir.name, sorted(said))
+        try:
+            await self.work.complete(request, {})
+        except Exception as exc:  # noqa: BLE001
+            # Still in flight there: the poller hands it over again.
+            logger.warning("field_setup: could not report completion (%s)", exc)
+
+    async def _keep_field_answer(self, group_dir: Path, said: dict, by: str) -> None:
+        """Raises what is wrong with it, in words for the person, before anything is kept."""
+        from video_grouper.integrations import active
+
+        if not said or not set(said) <= {"size", "outline", "picture"}:
+            raise field_setup.SizeError("This needs a newer version of Soccer-Cam.")
+        status = DirectoryState(str(group_dir), self.storage_path).status
+        if status in field_setup.CLOSED_STATUSES:
+            raise field_setup.SizeError(
+                "This recording can't be processed anymore, so nothing about its "
+                "field can be changed."
+            )
+        size = points = None
+        if "size" in said:
+            size = field_setup.size_from_request(said["size"])
+            if size is None:
+                raise field_setup.SizeError(
+                    "Enter a length or a width, or choose the kind."
+                )
+        picture = (0, 0)
+        show = "picture" in said
+        if "outline" in said or show:
+            video = field_outline.video_of(group_dir)
+            if video is not None and field_outline.state(group_dir):
+                picture = await asyncio.to_thread(field_review.video_size, video)
+            elif size is not None and "outline" not in said:
+                show = False  # the size is good all the same
+            else:
+                raise field_outline.OutlineError(
+                    "You can check the field once Soccer-Cam has looked for it, while "
+                    "the video is still on the computer."
+                )
+        if "outline" in said:
+            drawn = said["outline"]
+            if (drawn.get("width"), drawn.get("height")) != picture:
+                raise field_outline.OutlineError(
+                    "The video has changed since that picture. Get a new picture."
+                )
+            points = field_outline.checked(drawn.get("points"), *picture)
+            await asyncio.to_thread(field_outline.check_shape, points, *picture)
+
+        if size is not None:
+            await asyncio.to_thread(
+                field_setup.set_size,
+                group_dir,
+                Path(self.storage_path),
+                size,
+                remember=bool(said["size"].get("remember")),
+                requested_by=by,
+            )
+        sink = active().recordings
+        if points is not None:
+            await asyncio.to_thread(
+                field_outline.set_outline, group_dir, points, *picture, requested_by=by
+            )
+            await field_review.show(group_dir, sink, settled=True)
+        sent = not show or await field_review.show(group_dir, sink, asked=True)
+        if not sent and size is None and points is None:
+            raise field_outline.OutlineError(
+                "Soccer-Cam couldn't send a picture of the field. Try again."
+            )
 
     # ------------------------------------------------------------------
     # S4: phase-correction handler

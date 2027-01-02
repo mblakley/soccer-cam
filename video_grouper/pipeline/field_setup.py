@@ -8,6 +8,7 @@ other bookkeeping. See ``docs/FIELD_AND_GAMES.md``.
 """
 
 import logging
+from dataclasses import dataclass
 from hashlib import sha256
 from math import isfinite
 from pathlib import Path
@@ -17,6 +18,7 @@ from video_grouper.inference.field_size import FORMATS, NO_SIZE_GIVEN
 from video_grouper.models.match_info import MatchInfo
 from video_grouper.pipeline.base import StepSpec
 from video_grouper.pipeline.manifest import MANIFEST_FILENAME
+from video_grouper.pipeline.reprocess import make_video_again
 from video_grouper.utils.atomic_json import read_json, update_json
 
 logger = logging.getLogger(__name__)
@@ -31,6 +33,8 @@ REMEMBERED_FILENAME = "field_sizes.json"
 PLAN_FILENAME = "clip-framer-diagnostics.json"
 
 METERS = {"yards": 0.9144, "feet": 0.3048, "meters": 1.0}
+#: A recording in one of these is not processed anymore.
+CLOSED_STATUSES = ("archived", "skipped", "not_a_game")
 #: In meters. Smaller or larger is a typing mistake or the wrong unit.
 LENGTHS, WIDTHS = (12.0, 130.0), (8.0, 100.0)
 
@@ -89,6 +93,15 @@ def size_from_form(length: str, width: str, unit: str, kind: str) -> dict | None
     return {"length": round(long, 2), "width": round(short, 2), "source": source}
 
 
+def size_from_request(said: dict) -> dict | None:
+    """The same for a size sent by Team Tech Tools, in the words it was given there."""
+    length, width, unit, kind = (
+        "" if said.get(key) is None else str(said[key])
+        for key in ("length", "width", "unit", "kind")
+    )
+    return size_from_form(length, width, unit, kind)
+
+
 def in_words(size: dict) -> str:
     """ "27 x 18 meters (30 x 20 yards)", with "about" when it is a rough kind."""
     long, short = float(size["length"]), float(size["width"])
@@ -145,18 +158,55 @@ def save_answer(
     group_dir: Path, storage: Path, size: dict, *, remember: bool = False
 ) -> None:
     """Keep the size for this recording."""
-    update_json(
-        str(Path(group_dir) / SETUP_FILENAME),
-        lambda data: data.__setitem__("field_size_m", size),
-        strict=True,
-    )
     place = place_of(group_dir) if remember else None
+
+    def keep(data: dict) -> None:
+        data["field_size_m"] = size
+        data.pop("remember_later", None)
+        if remember and not place:
+            # Its game may not be known yet: with_answer looks again.
+            data["remember_later"] = True
+
+    update_json(str(Path(group_dir) / SETUP_FILENAME), keep, strict=True)
     if place:
         update_json(
             str(Path(storage) / REMEMBERED_FILENAME),
             lambda sizes: sizes.__setitem__(place, size),
             strict=True,
         )
+
+
+@dataclass(frozen=True)
+class Saved:
+    """What keeping a size or an outline meant for the video."""
+
+    #: The recording had it already, so its video stays as it is.
+    same: bool
+    #: The game is being processed again.
+    again: bool
+
+
+def set_size(
+    group_dir: Path, storage: Path, size: dict, *, remember: bool, requested_by: str
+) -> Saved:
+    """Keep the size someone gave, and make the video again when it was made with another."""
+    from video_grouper.models import DirectoryState
+
+    known = read_answer(group_dir).get("field_size_m")
+    status = DirectoryState(str(group_dir), str(storage)).status
+    same = same_size(known, size)
+    if known and same:
+        size = known
+    # A run with this size that failed or was cancelled made no video with it.
+    same = same and status not in ("pipeline_failed", "pipeline_cancelled")
+    # First, so that stopping in between never leaves the old video with the new size. A run
+    # that has begun by then notices the size. The field is where it was, so the ball is not
+    # searched for again.
+    again = not same and make_video_again(
+        group_dir, requested_by=requested_by, reuse_detections=True
+    )
+    save_answer(group_dir, storage, size, remember=remember)
+    return Saved(same, again)
 
 
 def uses_size(spec: StepSpec) -> bool:
@@ -190,6 +240,10 @@ def with_answer(spec: StepSpec, group_dir: Path, storage: Path) -> StepSpec:
         # not alter a game that is already processed.
         save_answer(group_dir, storage, size)
         logger.info("field size of %s: the one kept for its place", group_dir)
+    elif read_json(str(Path(group_dir) / SETUP_FILENAME), {}).get(
+        "remember_later"
+    ) and place_of(group_dir):
+        save_answer(group_dir, storage, size, remember=True)
     return StepSpec(
         spec.step_id, spec.type, {**spec.config, "select_field_size_m": size}
     )

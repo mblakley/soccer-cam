@@ -58,6 +58,19 @@ That the new video replaces the old one holds until it has: also when the run fa
 is started again, and when the size was given during another run of an uploaded game. The same size
 given again changes nothing, except that a game that failed or was cancelled is tried again.
 
+**From Team Tech Tools.** A camera manager or admin of the team can also give the size on the
+recording's page there, from a phone. The check-in's `p_health` carries `"can_set_field_size": true`
+when this computer processes games in a way that uses the size; without it the page doesn't ask. What
+was said arrives as a reprocess request of kind `field_setup`, with `phases` like this:
+
+```json
+{"size": {"kind": "9v9", "length": 75, "width": 50, "unit": "yards", "remember": false}}
+```
+
+It goes through the same check and the same saving as the page here (`field_setup.set_size`). A size
+that can't be is answered with the reason, which the person sees. An idle computer makes no extra
+requests for this: the request comes with the others that are waiting.
+
 **Remembering it.** Only when the person ticks the box, and only for a named place or for home
 games. "Away" is not a place. A place can have fields of several sizes, so this is never done unasked.
 
@@ -104,6 +117,37 @@ Saving it without having moved a dot only confirms it.
 **While the game is being processed**, a size or an outline can still be saved. After the step it is
 on, the pipeline notices that an earlier step would now run with other settings and goes back to it.
 When the game was uploaded before, the new video replaces that one.
+
+**From Team Tech Tools.** The team's camera managers and admins can do the same there, from a phone.
+Once `field_detect` ends, whether it found a field or not, Soccer-Cam reports the outline with one
+request, and sends one picture of the field to the address in the answer (`field_review.py`). The
+address is good for that one file. Soccer-Cam holds no key of the storage, and Team Tech Tools keeps
+the picture for a day at most.
+
+The picture is put together from 15 moments through the whole video: each pixel has its middle value,
+so whoever moves drops out and the lines stay. People who sit in one place can still be in it. It is at most 2560 pixels wide. An outline is always
+in pixels of the video, and its `width` and `height` come with it, so an answer about another video
+is refused.
+
+The answer comes as a `field_setup` request too, next to `size`:
+
+```json
+{"outline": {"points": [[x, y], ...], "width": 7680, "height": 2160}}
+{"picture": true}
+```
+
+The same outline confirms it, another one is saved and the game is processed again, both as on the
+page here (`field_outline.set_outline`). `picture` asks for a new picture, when the old one is gone.
+The check-in says `"can_set_field_outline": true` when the pipeline has a `field_detect` step. An
+answer given on the page here is reported as well, so nobody is asked twice.
+
+**Waiting for an answer** is off unless the team turns it on in Team Tech Tools. The answer to the
+report then says how long to wait (two hours). Until then, or until someone answers on either side,
+the pipeline stops before the next step and looks again every half minute, like one that waits for
+the other runtime. When the picture could not be sent, nobody could answer, so nothing waits, and Soccer-Cam reports
+again without one. A new picture that someone asks for doesn't end the wait.
+`field_setup.json` holds the end of the wait as `wait_until`, and `to_show` until the field was shown,
+so a restart doesn't skip it.
 
 **Corners outside the picture.** The point goes where the line leaves the picture, as with outlines
 the model finds. What the planner makes of a field that is cut off like that was not measured.

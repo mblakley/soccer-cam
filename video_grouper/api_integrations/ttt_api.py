@@ -298,6 +298,23 @@ def _render_params(machine_id: str | None, claim_id: str | None) -> dict[str, st
     return params
 
 
+def send_picture(url: str, headers: dict[str, str], jpeg: bytes) -> None:
+    """To the storage, at the address TTT signed for this one file: without the account's token.
+    Errors don't name the address, since whoever has it can use it until it expires."""
+    try:
+        status = httpx.put(
+            url,
+            content=jpeg,
+            headers=headers,
+            timeout=60.0,
+            verify=_shared_ssl_context(),
+        ).status_code
+    except httpx.HTTPError as exc:
+        raise TTTApiError(f"the picture was not sent ({type(exc).__name__})") from None
+    if status >= 400:
+        raise TTTApiError(f"the picture was refused (HTTP {status})")
+
+
 class TTTApiClient:
     """Client for the Team Tech Tools API.
 
@@ -1643,6 +1660,34 @@ class TTTApiClient:
             params["machine_id"] = machine_id
         logger.debug("Registering %d recording(s) for camera %s", len(files), camera_id)
         return self._request("POST", url, params=params, json=files)
+
+    def report_recording_field(
+        self,
+        recording_id: str,
+        *,
+        state: str,
+        points: list[list[float]] | None,
+        width: int,
+        height: int,
+        picture_bytes: int | None,
+        asked: bool,
+    ) -> dict[str, Any]:
+        """Where the field is in a recording. The answer says where to send a picture of it
+        (``upload_url``, ``upload_headers``), if it is wanted, and how long to wait for a
+        person's answer (``wait_seconds``).
+
+        PUT {api_base_url}/api/internal/camera-recordings/{recording_id}/field
+        """
+        url = f"{self.api_base_url}/api/internal/camera-recordings/{recording_id}/field"
+        body: dict[str, Any] = {
+            "state": state,
+            "points": points,
+            "width": width,
+            "height": height,
+            "picture_bytes": picture_bytes,
+            "asked": asked,
+        }
+        return self._request("PUT", url, json=body)
 
     def update_recording_step(
         self,

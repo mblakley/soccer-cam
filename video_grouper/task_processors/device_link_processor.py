@@ -160,6 +160,9 @@ class DeviceLinkProcessor(PollingProcessor):
 
     # Set by the app when this install follows the games confirmed at the other end.
     can_split_recordings = False
+    # And when it takes the size of a field from there.
+    can_set_field_size = False
+    can_set_field_outline = False
 
     def _health(self) -> DeviceHealth:
         """This install's health for the check-in (blocking: psutil samples)."""
@@ -177,6 +180,8 @@ class DeviceLinkProcessor(PollingProcessor):
             last_error=tracker.get_last_error() if tracker else None,
             error_count_24h=tracker.get_error_count_24h() if tracker else None,
             can_split_recordings=self.can_split_recordings or None,
+            can_set_field_size=self.can_set_field_size or None,
+            can_set_field_outline=self.can_set_field_outline or None,
         )
 
     # Cadence (seconds); see the module docstring.

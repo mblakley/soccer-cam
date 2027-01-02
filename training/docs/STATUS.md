@@ -1,5 +1,19 @@
 # Current Status
 
+## 2027-01-02 — The field outline can be checked and corrected in Team Tech Tools
+
+- After the field is looked for, Soccer-Cam reports its outline and sends one picture of it, put together from 15 moments so
+  that players drop out. Camera managers can agree with it or correct it there; both do the same as the page here
+  (`docs/FIELD_AND_GAMES.md`, part 2). Processing waits for that only in a team that turned it on, for two hours at most.
+- A corrected outline always searches for the ball again, also in a game whose video was made steadier before.
+
+## 2027-01-02 — The field size can come from Team Tech Tools
+
+- A camera manager can give the size of a recording's field there, and Soccer-Cam keeps it and makes the video again as it
+  does for its own page (`docs/FIELD_AND_GAMES.md`, part 1). The check-in says whether this install can (`can_set_field_size`).
+- A new size no longer searches for the ball again in a game whose video was made steadier before. The detector still checks
+  that what it reuses was found with the same video, model and outline.
+
 ## 2027-01-01 — A field's size from the recording: in a simulation half of fields within 10% at best
 
 - Length from the near touchline needs both corners to half a degree, and the true lens angle: 1% off is 6 to 7% of the

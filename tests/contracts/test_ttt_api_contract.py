@@ -56,6 +56,10 @@ KNOWN_MISSING: dict[tuple[str, str], str] = {
     ("POST", "/api/pipeline-questions"): _PIPELINE_QUESTIONS,
     ("GET", "/api/pipeline-questions/{}"): _PIPELINE_QUESTIONS,
     ("PATCH", "/api/pipeline-questions/{}/respond"): _PIPELINE_QUESTIONS,
+    ("PUT", "/api/internal/camera-recordings/{}/field"): (
+        "newer than ttt_api_subset.json; without it nobody is shown the field there "
+        "and the game is processed as before"
+    ),
     ("GET", "/api/internal/sync-anchors/whistles"): (
         "newer than ttt_api_subset.json; without it the client asks "
         "GET /api/sync-anchors instead (TTTPhaseHintSource)"

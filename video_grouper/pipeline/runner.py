@@ -34,7 +34,13 @@ from typing import TYPE_CHECKING, Any
 from pydantic import TypeAdapter, ValidationError
 
 from video_grouper.integrations.recordings import StepReport
-from video_grouper.pipeline import create_step, field_setup, get_step_meta
+from video_grouper.pipeline import (
+    create_step,
+    field_outline,
+    field_review,
+    field_setup,
+    get_step_meta,
+)
 from video_grouper.pipeline.base import StepContext, StepSpec
 from video_grouper.pipeline.manifest import PipelineManifest
 
@@ -71,8 +77,9 @@ class PipelineResult:
 
     - ``complete``: every step finished and the final output exists.
     - ``awaiting``: stopped at a step that must run in ``awaiting_runtime``
-      (cross-session handoff), or that came back to use an answer given
-      meanwhile (``new_answer``); not an error.
+      (cross-session handoff), that came back to use an answer given
+      meanwhile (``new_answer``), or while someone checks the field
+      (``field_check``); not an error.
     - ``cancelled``: a ``cancel_request.json`` marker was observed
       between steps; the in-flight step completed but no further steps
       ran. The pipeline_processor reports this back to the dashboard.
@@ -158,6 +165,28 @@ class PipelineRunner:
     async def run(
         self, input_path: str, output_path: str, ctx: StepContext
     ) -> PipelineResult:
+        drawn = field_outline.given(ctx.group_dir)
+        result = await self._run(input_path, output_path, ctx)
+        failed = [s.type for s in self.specs if s.step_id == result.failed_step]
+        if (
+            result.status == "failed"
+            and "field_detect" in failed
+            and not result.error_kind
+        ):
+            await self._show_field(ctx)
+            if field_outline.given(ctx.group_dir) != drawn:
+                logger.info("pipeline: the field was drawn meanwhile; using that")
+                return PipelineResult("awaiting", awaiting_runtime="new_answer")
+        return result
+
+    async def _show_field(self, ctx: StepContext) -> None:
+        if self._recordings is not None:
+            await field_review.show(ctx.group_dir, self._recordings)
+            field_review.set_to_show(ctx.group_dir, False)
+
+    async def _run(
+        self, input_path: str, output_path: str, ctx: StepContext
+    ) -> PipelineResult:
         self._group_dir = str(ctx.group_dir)
         manifest = PipelineManifest.load_or_init(ctx.group_dir, input_path, output_path)
         # Rebuild the working artifact map from the immutable source; skipped
@@ -231,6 +260,9 @@ class PipelineRunner:
             if answered_since():
                 logger.info("pipeline: a new answer came in; going back to its step")
                 return start_over
+            if field_review.waits(ctx.group_dir):
+                logger.info("pipeline: waiting for someone to check the field")
+                return PipelineResult("awaiting", awaiting_runtime="field_check")
             # Looked up here, not before the first step, so a size given while the
             # ball was being searched for still counts.
             asked_for = spec
@@ -246,6 +278,10 @@ class PipelineRunner:
             ):
                 manifest.replay_step(spec.step_id)
                 logger.info("pipeline: skipping completed step %s", spec.step_id)
+                if spec.type == "field_detect" and field_review.still_to_show(
+                    ctx.group_dir
+                ):
+                    await self._show_field(ctx)
                 continue
 
             try:
@@ -386,9 +422,13 @@ class PipelineRunner:
             }
             produced = {k: after[k] for k in produced_keys if after.get(k)}
 
+            if spec.type == "field_detect" and self._recordings is not None:
+                field_review.set_to_show(ctx.group_dir, True)
             manifest.mark_complete(spec.step_id, produced, step_type=spec.type)
             await self._report_step(spec.step_id, spec.type, "complete")
             logger.info("pipeline: step %s complete", spec.step_id)
+            if spec.type == "field_detect":
+                await self._show_field(ctx)
 
         if answered_since():
             logger.info("pipeline: a new answer came in; going back to its step")

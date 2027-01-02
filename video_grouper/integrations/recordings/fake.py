@@ -2,12 +2,13 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from datetime import datetime
 from typing import Any
 
 from video_grouper.utils.recording_timeline import UploadSpans
 
-from .base import IRecordingSink, StepReport
+from .base import FieldLook, IRecordingSink, StepReport
 
 
 class FakeRecordingSink(IRecordingSink):
@@ -27,6 +28,9 @@ class FakeRecordingSink(IRecordingSink):
         self.refs: dict[str, str] = {}
         # (group_dir, video_url, recording_ref) per video_available().
         self.available: list[tuple[str, str, str | None]] = []
+        # (look, picture) per field(), and what it answers.
+        self.fields: list[tuple[FieldLook, bytes | None]] = []
+        self.field_wait: int | None = 0
         self._accept_phases = accept_phases
         # Groups team_game() answers True for.
         self.team_games: set[str] = set()
@@ -59,6 +63,12 @@ class FakeRecordingSink(IRecordingSink):
         self.published_videos.append((group_dir, video_url, recorded_at))
         self.full_field_videos.append(full_field_video_url)
         return True
+
+    async def field(
+        self, group_dir: str, look: FieldLook, picture: Callable[[], bytes] | None
+    ) -> int | None:
+        self.fields.append((look, picture() if picture else None))
+        return self.field_wait
 
     async def team_game(self, group_dir: str) -> bool:
         return group_dir in self.team_games

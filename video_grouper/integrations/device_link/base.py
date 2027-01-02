@@ -95,6 +95,9 @@ class DeviceHealth:
     # It makes a video of each game confirmed at the other end, and follows a
     # single confirmed game.
     can_split_recordings: bool | None = None
+    # It takes the size of a recording's field from the other end, and uses it.
+    can_set_field_size: bool | None = None
+    can_set_field_outline: bool | None = None
 
 
 @dataclass(frozen=True)
