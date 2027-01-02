@@ -20,6 +20,11 @@ import socket
 import time
 from pathlib import Path
 
+try:
+    from training.data_prep import game_use
+except ImportError:  # standalone deploy: game_use.py is copied beside this file
+    import game_use  # type: ignore[no-redef]
+
 logging.basicConfig(
     level=logging.INFO,
     format="%(asctime)s %(levelname)s [%(name)s] %(message)s",
@@ -255,6 +260,7 @@ def do_tile(game_id: str, video_path: Path, frame_interval: int = 4):
     except ImportError:
         from label_job import NUM_COLS, NUM_ROWS, STEP_X, STEP_Y, TILE_SIZE
 
+    game_use.check([game_id, video_path])
     seg_id = video_path.stem
     tiles_dir = Path(TILES_DIR) / game_id
     tiles_dir.mkdir(parents=True, exist_ok=True)
@@ -336,6 +342,8 @@ def do_tile(game_id: str, video_path: Path, frame_interval: int = 4):
 def execute_job(job: dict):
     """Execute a job based on its type."""
     job_type = job["type"]
+    if job_type in ("label", "tile"):
+        game_use.check(job["game_id"])
 
     if job_type == "label":
         do_label(job["game_id"], Path(job["video_path"]))

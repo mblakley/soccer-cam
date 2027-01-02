@@ -32,6 +32,11 @@ import sys
 import numpy as np
 
 try:
+    from training.data_prep import game_use
+except ImportError:  # run from a copied folder: game_use.py lies beside this file
+    import game_use  # type: ignore[no-redef]
+
+try:
     from video_grouper.inference.event_tap_anchors import (
         REACTION_LAG_S,
         build_anchors,
@@ -196,6 +201,9 @@ def main():
     agg: dict = {s: {t: [] for t in TRANSITIONS} for s in SCENARIOS}
     n_games = 0
     for g in sorted(reg, key=lambda g: g["game_id"]):
+        if why := game_use.refusal(g["game_id"]):
+            print("SKIP %s" % why)
+            continue
         gid = g["game_id"]
         d = vd(g)
         gjp = os.path.join(d, "game.json") if d else None

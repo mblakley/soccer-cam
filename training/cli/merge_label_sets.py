@@ -26,6 +26,7 @@ import json
 from datetime import UTC, datetime
 from pathlib import Path
 
+from training.data_prep import game_use
 from training.data_prep.game_sidecars import (
     FAR_LABEL_DIR,
     LABELS_FILE,
@@ -234,7 +235,11 @@ def plan(
     for set_dir in set_dirs:
         name = set_dir.name
         try:
+            if why := game_use.refusal(set_dir):  # before its answers are read
+                raise Refused(why)
             game, game_dir, rows, frames, bad = set_rows(set_dir, registry, inputs)
+            if why := game_use.refusal([game["game_id"], set_dir]):
+                raise Refused(why)
             path = game_dir / LABELS_FILE
             sha = sha256_of(path)
             in_file = read_label_rows(path) if sha else []

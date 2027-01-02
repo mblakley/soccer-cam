@@ -12,6 +12,11 @@ import cv2
 import numpy as np
 
 try:
+    from training.data_prep import game_use
+except ImportError:  # standalone deploy: game_use.py is copied beside this file
+    import game_use  # type: ignore[no-redef]
+
+try:
     from video_grouper.utils.video_rotation import (
         RotatedVideoError,
         apply_display_rotation,
@@ -58,6 +63,7 @@ def extract_frames(
     registry's ``needs_flip`` is not used: it is stale and would invert upright recordings
     (DECISIONS 2026-06-26, 2026-12-06).
     """
+    game_use.require(video_path)
     if HAS_AV:
         return _extract_frames_av(
             video_path,

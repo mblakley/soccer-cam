@@ -248,49 +248,6 @@ def run_label(
     }
 
 
-def _prescan_segment(
-    video_path: Path,
-    session,
-    conf_threshold: float,
-    cv2,
-    video_rotation: int | None = None,
-) -> bool:
-    """Sample 5 frames from a segment to check for game footage.
-
-    Returns True if any sampled frame produces a detection — meaning
-    the segment likely contains soccer. Returns False for indoor,
-    transport, or backyard footage where the model finds nothing.
-    """
-    from training.distributed.label_job import detect_balls
-
-    cap = cv2.VideoCapture(str(video_path))
-    if not cap.isOpened():
-        return False
-    extra_rot = cv2_extra_rotation(cap, video_rotation)
-
-    total = int(cap.get(cv2.CAP_PROP_FRAME_COUNT))
-    if total < 10:
-        cap.release()
-        return False
-
-    # Sample 5 evenly-spaced frames
-    sample_positions = [int(total * i / 6) for i in range(1, 6)]
-    found = False
-    for pos in sample_positions:
-        cap.set(cv2.CAP_PROP_POS_FRAMES, pos)
-        ret, frame = cap.read()
-        if not ret:
-            continue
-        frame = apply_display_rotation(frame, extra_rot)
-        dets = detect_balls(frame, session, conf_threshold)
-        if dets:
-            found = True
-            break
-
-    cap.release()
-    return found
-
-
 def _find_model(model_name: str, local_models_dir: Path | None) -> Path | None:
     """Find the ONNX model file."""
     if local_models_dir:

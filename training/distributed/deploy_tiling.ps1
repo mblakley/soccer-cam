@@ -19,7 +19,7 @@ Invoke-Command -ComputerName $LaptopHost -Credential $cred -ScriptBlock {
     net use V: $VideoShare /persistent:no 2>&1 | Out-Null
 
     # Copy tiling scripts from share
-    $files = @("mass_tile.py", "extract_frames.py", "tile_frames.py", "game_registry.py", "video_rotation.py")  # video_rotation.py = copy of video_grouper/utils/video_rotation.py
+    $files = @("mass_tile.py", "extract_frames.py", "tile_frames.py", "game_registry.py", "video_rotation.py", "game_use.py")  # copies of video_grouper/utils/video_rotation.py and training/data_prep/game_use.py
     foreach ($f in $files) {
         Copy-Item "T:\_deploy\$f" "$dst\" -Force
         Write-Host "Copied $f"

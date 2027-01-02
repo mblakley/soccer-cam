@@ -5,8 +5,11 @@ from pathlib import Path
 import cv2
 import numpy as np
 
+from training.data_prep import game_use
+
 video_dir = Path("F:/Heat_2012s/05.31.2024 - vs Fairport (home)")
 seg = next(f for f in video_dir.iterdir() if f.suffix == ".mp4" and "[F]" in f.name)
+game_use.require(seg)
 cap = cv2.VideoCapture(str(seg))
 total = int(cap.get(cv2.CAP_PROP_FRAME_COUNT))
 w = int(cap.get(cv2.CAP_PROP_FRAME_WIDTH))

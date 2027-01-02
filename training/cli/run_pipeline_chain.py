@@ -28,6 +28,8 @@ import shutil
 import time
 from pathlib import Path
 
+from training.data_prep import game_use
+
 
 def _sha256(path: Path) -> str:
     with path.open("rb") as source:
@@ -229,6 +231,7 @@ def main() -> None:
         help="use candidates whose frame times were estimated (a damaged file)",
     )
     args = ap.parse_args()
+    game_use.require(args.input)
     asyncio.run(_run(args))
 
 

@@ -135,27 +135,27 @@ reading the set's `labels.json` directly.
 not said, never "clear".
 
 **A drawn ball size** (`size_source: "human"`) also keeps how it was drawn, in the set's `labels.json`: `drag_px`
-(screen px dragged, the radius) and `zoom` (screen px per source px). A drag under 6 screen px is a plain click.
-Answers saved before these fields existed have neither, and could be drawn from 4 screen px.
+(screen px dragged, the radius) and `zoom` (screen px per source px). Answers saved before these fields existed have
+neither.
 
-**An `out_of_play` answer may name a place** (`x`, `y` in the set's `labels.json`): where the dead ball is, if the
+**How a set is marked is fixed when it is made.** A set whose `manifest.json` has `"marking": 2` has the key P (out of
+play, and where the dead ball is), and a drag under 6 screen px is a plain click. Any other set has no P, the server
+refuses a place on `out_of_play` there, and a size can be drawn from 4 screen px, as it always was. Do not add the field
+to a set that exists: its answers would then be of two kinds.
+
+**An `out_of_play` answer may name a place** in a set with `"marking": 2` (`x`, `y` in the set's `labels.json`): where the dead ball is, if the
 person clicked it. It is optional, `merge_label_sets` does not carry it into `ball_labels.jsonl`, and the frame still
 counts as no ball in play. `cli/build_human_crops` does not centre its negative crop on it.
 
 ## Holding labels out
 
-**Which held-out games earlier models had already seen (traced from the run records, 2026-12-30).**
-The shipped Detector B was trained on Pittsford 05.07 (533 ball boxes) and picked its checkpoint on
-Cleveland 05.09, so neither is a clean test of it, and Pittsford 05.07 left the locked test set. The
-locked test set is now Lakefront 07.08, West Seneca 05.31 and Fairport 06.06. West Seneca 05.31 and
-Fairport 06.06 are clean for the shipped models by the records; earlier unshipped runs used the game.
-The shipped small search model was trained on no held-out game, but the scorer shipped beside it was
-fitted on Fairport 05.30, a judged game. Before that date these far-labeler answers on held-out games
-were loaded by unshipped runs: Pittsford 05.07, Cleveland 05.09, Fairport 06.06 and Sullivan 06.06 (a
-July crop store). For West Seneca 05.31 and Fairport 2025.07.22 the game was used in training, and
-whether their answers were loaded cannot be shown.
+**Which games may be trained on is not an experiment's choice.** `HOLDOUT-POLICY.md` is the rule, and the
+private register of game use holds each game's status. `load_holdout` adds every game the register keeps
+from training to the experiment's own list, and the readers refuse a game without a line.
+Which games earlier models had already seen is in the register too; the list that stood here until 2027-01-01 is
+superseded.
 
-**Holding labels out is the training process's job, not labelling's.** Each experiment keeps its own
+**Holding further labels out is the training process's job, not labelling's.** Each experiment keeps its own
 list in a committed file and passes it to the reader:
 
 ```json
@@ -184,7 +184,7 @@ Both lists are required; empty is fine. `training/holdouts/` is the place for th
 
 A new training tool that reads labels must do the same. Exclusions already written into code
 (name tokens in `train_v4_heatmap`, `--exclude` in `build_human_crops`, the game lists in
-`cli/ball_box_measure` and `cli/candidate_chooser`) still apply on top.
+`cli/ball_box_measure`) still apply on top of the register; none of them allows a game it protects.
 
 ## Exceptions: tools that still read a set's answers
 

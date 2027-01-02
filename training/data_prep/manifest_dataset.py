@@ -40,6 +40,11 @@ from ultralytics.models.yolo.detect.train import DetectionTrainer
 from ultralytics.utils import LOGGER, colorstr
 from ultralytics.utils.torch_utils import unwrap_model
 
+try:
+    from training.data_prep import game_use
+except ImportError:  # run from a copied folder: game_use.py lies beside this file
+    import game_use  # type: ignore[no-redef]
+
 _logger = logging.getLogger(__name__)
 
 
@@ -366,6 +371,8 @@ class ManifestTrainer(DetectionTrainer):
 
         game_key = "manifest_train_games" if mode == "train" else "manifest_val_games"
         game_ids = self.data.get(game_key, [])
+        for game in game_ids:
+            game_use.require(game, "train" if mode == "train" else "develop")
         db_path = self.data.get("manifest_db")
         neg_ratio = self.data.get("manifest_neg_ratio", 1.0)
 
@@ -438,6 +445,11 @@ def build_training_set(
         camera_neg_games: optional list of unlabeled games for additional negatives
         neg_per_camera_game: how many random negatives per camera game
     """
+
+    for game in [*train_games, *(camera_neg_games or [])]:
+        game_use.require(game, "train")
+    for game in val_games:
+        game_use.require(game)
 
     random.seed(seed)
     output_dir = Path(output_dir)

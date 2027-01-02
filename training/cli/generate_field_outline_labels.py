@@ -46,6 +46,7 @@ from pathlib import Path
 import cv2
 import numpy as np
 
+from training.data_prep import game_use
 from training.field_outline import (
     HUMAN_LABEL_SOURCES,
     LABEL_SCHEMA_VERSION,
@@ -114,6 +115,8 @@ def _camera_of(fmt: str | None, width: int | None) -> str:
 
 def _exclusion(reg: dict, gj: dict) -> str | None:
     """Reason this game is not used, or ``None`` if it is."""
+    if why := game_use.refusal(reg["game_id"], "train"):
+        return why
     if reg["game_id"].startswith("camera__"):
         return "raw camera capture"
     if reg.get("exclude"):
@@ -219,6 +222,7 @@ def sample_frames(videos: list[Path], n_frames: int):
 
     if not videos:
         return
+    game_use.require(list(videos), "train")
     per_video = max(1, math.ceil(n_frames / len(videos)))
     step = max(1, len(videos) // n_frames) if len(videos) > n_frames else 1
     emitted = 0
@@ -426,6 +430,7 @@ def process_game(game: HumanGame, args) -> dict:
 
 def process_negative(reg: dict, args) -> dict:
     """Write all-zero "no field" labels for a recording with no pitch in view."""
+    game_use.require(reg["game_id"], "train")
     gid = reg["game_id"]
     vd = Path(reg["path"])
     if vd.is_file():  # one reviewed recording: never its neighbours

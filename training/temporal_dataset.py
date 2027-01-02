@@ -14,6 +14,8 @@ import numpy as np
 import torch
 from torch.utils.data import Dataset
 
+from training.data_prep import game_use
+
 logger = logging.getLogger(__name__)
 
 DEFAULT_SIGMA = 2.0  # Gaussian heatmap sigma in pixels
@@ -82,6 +84,10 @@ class TemporalBallDataset(Dataset):
                 line = line.strip()
                 if line:
                     self.samples.append(json.loads(line))
+
+        pictures = (Path(s[k]) for s in self.samples for k in ("prev", "curr", "next"))
+        folders = sorted({str(picture.parent) for picture in pictures})
+        game_use.require(folders, "train" if augment else "develop")
 
         logger.info(
             "Loaded %d samples from %s (%d positive, %d negative)",

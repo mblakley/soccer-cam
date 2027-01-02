@@ -24,6 +24,7 @@ import shutil
 from pathlib import Path
 
 from training.cli.add_game import write_json
+from training.data_prep import game_use
 from video_grouper.utils.locking import FileLock
 
 SOURCE = "ai_review"
@@ -128,6 +129,7 @@ def main(argv=None) -> None:
     target = Path(os.path.abspath(a.dir)) / "game.json"
     if not target.exists():
         raise SystemExit(f"refused: {target} does not exist")
+    game_use.require(target)
     answers = json.loads(a.answers.read_text(encoding="utf-8"))
     now = dt.datetime.now()
     with FileLock(str(target), timeout=30):
