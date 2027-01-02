@@ -38,7 +38,7 @@ QUESTION = (
 )
 
 #: The same for someone who looks at the recording elsewhere.
-WAITING_FOR = "the field size. Add it on the Status page in Soccer-Cam"
+WAITING_FOR = "the field size. Add it on the Status page in Soccer-Cam."
 
 METERS = {"yards": 0.9144, "feet": 0.3048, "meters": 1.0}
 #: In meters. Smaller or larger is a typing mistake or the wrong unit.
