@@ -119,8 +119,13 @@ folder can then be archived or deleted without touching the other.
 The further games' `state.json` names the recording's folder in `part_of` and lists the camera files
 from that game's time, which date its video. The files themselves stay with the recording: the camera
 poller never adds to a game that was split off, and a repair or a new start takes the files or the
-joined video from the recording. A new folder has no `state.json` until all games are saved, so if
-Soccer-Cam stops halfway, the recording still waits for its details and no game is processed twice.
+joined video from the recording. A new folder has no `state.json` until all games are saved, and the
+recording's own details come last. If Soccer-Cam stops halfway, the recording still waits for its
+details and no game is lost. Only a stop in the moment between the last two saves leaves games that
+are made already, and that entering them again makes a second time.
+
+Only a recording that waits for its details can hold several games. One that was cut as one game
+stays one game.
 
 **The form.** "Say who played" gets *Add another game*. Each game has its opponent, and a start and
 an end set on a timeline with a still of that moment. Times typed by hand work too. Games may not
@@ -129,6 +134,8 @@ overlap. What is between them is not in any game's video and is not processed.
 **The end.** `[PROCESSING] trim_end_enabled` is off by default, and details given on the page ignored
 the end altogether, so today a first game would run to the end of the recording. An end a person set
 is saved as `end_entered` in `match_info.ini` and always cuts the video, whatever the setting says.
+"Already started" and "ended early" from Team Tech Tools are refused for such a game: they are about
+the first and last picture of the joined video, which can belong to another game.
 
 **The suggested break** is the middle, and the page says so. A pause of the camera cannot suggest it:
 after more than 5 seconds without a file, Soccer-Cam starts a new recording anyway. Finding the break
