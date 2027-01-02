@@ -5,7 +5,7 @@
 - Players give the camera's tilt and a known height gives metres. On three games with hand-read points the near
   touchline hardly depends on the tilt (1% for half a degree); the width does (12 to 23%).
 - The detected outline misses near corners by up to 7.7 degrees, which makes two of three touchlines 30 and 79% longer.
-- Three rulers put the camera at 12-14, 9-10 and 11-12 ft in these games, not at the tripod's normal 16 ft.
+- Players, centre circle and goal height agree within 14% on how high the camera stood.
 - Not connected to the product, and no accuracy claimed: no field has been measured. `FIELD_SIZE_ESTIMATE.md`.
 
 ## 2027-01-01 — Games confirmed in Team Tech Tools are followed

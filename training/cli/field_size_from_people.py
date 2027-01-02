@@ -9,7 +9,7 @@ Points read by hand (corners, halfway line, centre circle, goals) give the same 
 outline, and say how high the camera stood by three rulers that don't depend on people's height.
 
 usage: python -m training.cli.field_size_from_people <detections.json> <field_polygon.json>
-       [--points training/docs/field_size_points.json --game 05.28] [--camera-height 4.88]
+       [--points points.json --game A] [--camera-height METRES]
 """
 
 import argparse
