@@ -116,8 +116,9 @@ def why_held(group: Path, *, following: bool) -> str:
     if mark.get("why") == CONFIRMED and following:
         return (
             "The games in this recording are already in Team Tech Tools, but Soccer-Cam "
-            "couldn't make their videos yet. It keeps trying. Check that Soccer-Cam is "
-            "signed in to Team Tech Tools, and that the drive with your videos has room."
+            "hasn't been able to make the videos yet. It will keep trying. Make sure "
+            "Soccer-Cam is signed in to Team Tech Tools and the drive with your videos "
+            "has enough free space."
         )
     if mark.get("why") == SEVERAL:
         return (
