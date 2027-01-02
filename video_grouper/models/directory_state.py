@@ -9,6 +9,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime
 
+from ..utils.atomic_json import replace_file
 from ..utils.locking import FileLock
 from ..utils.paths import get_state_file_path
 from ..utils.recording_timeline import CameraSpan
@@ -315,7 +316,7 @@ class DirectoryState:
                 temp_path = self.state_file_path + ".tmp"
                 with open(temp_path, "w") as f:
                     json.dump(state_data, f, indent=4)
-                os.replace(temp_path, self.state_file_path)
+                replace_file(temp_path, self.state_file_path)
                 self._files_on_load = {
                     fp: _snapshot(fs) for fp, fs in self.files.items()
                 }
@@ -354,6 +355,7 @@ class DirectoryState:
         for field, value in self._group_on_load.items():
             if getattr(self, field) == value:
                 setattr(self, field, disk_group[field])
+                self._group_on_load[field] = disk_group[field]
 
         disk_files = state_data.get("files")
         for fp, entry in (disk_files if isinstance(disk_files, dict) else {}).items():
@@ -390,21 +392,28 @@ class DirectoryState:
         watermark again, ten minutes after the person clicked Skip.
         """
         on_disk = RecordingFile.from_dict({**entry, "file_path": file_path})
+        theirs = _snapshot(on_disk)
         mine = self.files.get(file_path)
         loaded = self._files_on_load.get(file_path)
-        if mine is None or loaded is None:
-            return on_disk  # found by another copy; it may be further along
-        if on_disk.status == SKIPPED_FILE_STATUS and mine.status != SKIPPED_FILE_STATUS:
-            return on_disk
-        theirs = on_disk.to_dict()
-        if theirs == loaded:
-            return mine
-        changed = {
-            key: value
-            for key, value in mine.to_dict().items()
-            if key not in loaded or value != loaded[key]
+        changed: dict = {}
+        if (
+            mine is not None
+            and loaded is not None  # else another copy found it; it may be further on
+            and (on_disk.status != SKIPPED_FILE_STATUS or mine.status == on_disk.status)
+        ):
+            if theirs == loaded:
+                return mine
+            changed = {
+                key: value
+                for key, value in mine.to_dict().items()
+                if key not in loaded or value != loaded[key]
+            }
+        # Noted now, not after the write: if the write fails, what was taken
+        # over here must not count as changed here in the next save.
+        self._files_on_load[file_path] = {
+            key: value for key, value in theirs.items() if key not in changed
         }
-        return RecordingFile.from_dict({**theirs, **changed})
+        return RecordingFile.from_dict({**on_disk.to_dict(), **changed})
 
     async def save_state(self):
         """Asynchronously saves the current state to the JSON file."""
@@ -595,7 +604,7 @@ class DirectoryState:
                 temp_path = self.state_file_path + ".tmp"
                 with open(temp_path, "w") as f:
                     json.dump(state_data, f, indent=4)
-                os.replace(temp_path, self.state_file_path)
+                replace_file(temp_path, self.state_file_path)
         except TimeoutError as e:
             logger.error(
                 f"Timeout setting playlist name for {self.directory_path}: {e}"
@@ -634,7 +643,7 @@ class DirectoryState:
                 temp_path = self.state_file_path + ".tmp"
                 with open(temp_path, "w") as f:
                     json.dump(state_data, f, indent=4)
-                os.replace(temp_path, self.state_file_path)
+                replace_file(temp_path, self.state_file_path)
         except TimeoutError as e:
             logger.error(f"Timeout setting video_loss for {self.directory_path}: {e}")
         logger.warning(
@@ -1185,7 +1194,7 @@ class DirectoryState:
                 temp_path = self.state_file_path + ".tmp"
                 with open(temp_path, "w") as f:
                     json.dump(state_data, f, indent=4)
-                os.replace(temp_path, self.state_file_path)
+                replace_file(temp_path, self.state_file_path)
                 return result
         except TimeoutError as e:
             if strict:
@@ -1406,7 +1415,7 @@ def skip_download(
         temp_path = state_path + ".tmp"
         with open(temp_path, "w", encoding="utf-8") as f:
             json.dump(state_data, f, indent=4)
-        os.replace(temp_path, state_path)
+        replace_file(temp_path, state_path)
 
     logger.warning(
         "DOWNLOAD: %s/%s SKIPPED by %s (was %s, %s failed round(s)%s). It will "

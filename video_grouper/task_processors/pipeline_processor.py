@@ -29,10 +29,10 @@ import asyncio
 import configparser
 import json
 import logging
-import os
 from pathlib import Path
 from typing import TYPE_CHECKING
 
+from video_grouper.utils.atomic_json import replace_file
 from video_grouper.utils.config import Config, sanitize_ttt_conn
 from video_grouper.utils.locking import FileLock
 
@@ -597,7 +597,7 @@ def _edit_state(state_file: Path, mutate) -> None:
         tmp = state_file.with_name(state_file.name + ".tmp")
         with open(tmp, "w") as f:
             json.dump(state_data, f, indent=4)
-        os.replace(tmp, state_file)
+        replace_file(str(tmp), str(state_file))
 
 
 def _trusted_signing_keys(config) -> list[str]:

@@ -9,6 +9,10 @@
 - A save now merges with the file under the lock, field by field: what this copy changed is written, and everything
   else, including the group's status and error, stays as it is on disk. A person's skip still wins.
 - Files Team Tech Tools has already accepted are not sent again.
+- Windows refuses to replace a file while a reader has it open, and that save was lost. It is now tried again for up to
+  a second, and a save that still fails no longer makes the next one undo newer changes.
+- A "not a game" answer, a restart and a reprocess now change `state.json` under its lock and replace it whole. A restart
+  that could not open the file used to start it over without its files.
 
 ## 2027-01-01 — A recording made close to the near line can be planned
 

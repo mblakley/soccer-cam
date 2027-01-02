@@ -1,13 +1,20 @@
 """Two copies of one group's state: a save keeps what the other copy wrote."""
 
+import asyncio
 import json
+import threading
 from datetime import datetime, timedelta
 from pathlib import Path
+from unittest.mock import MagicMock, patch
 
 import pytest
 
 from video_grouper.models import DirectoryState, RecordingFile
 from video_grouper.pipeline.reprocess import write_group_status
+from video_grouper.task_processors.tasks.ntfy.was_there_a_match_task import (
+    WasThereAMatchTask,
+)
+from video_grouper.utils.locking import FileLock
 
 START = datetime(2026, 12, 31, 18, 45, 50)
 
@@ -150,3 +157,75 @@ async def test_group_is_not_ready_while_a_file_found_meanwhile_is_missing(tmp_pa
 
     assert not downloader.is_ready_for_combining()
     assert downloader.files[late].status == "pending"
+
+
+@pytest.mark.asyncio
+async def test_a_failed_save_does_not_make_other_changes_this_copys_own(tmp_path):
+    group, first, second = await _group_of_two(tmp_path)
+    downloader = DirectoryState(group)
+    other = DirectoryState(group)
+    await other.update_file_state(second, status="download_failed")
+    await other.update_group_status("combine_failed", "disk full")
+    with (
+        patch("os.replace", side_effect=PermissionError("in use")),
+        patch("video_grouper.utils.atomic_json.time.sleep"),
+    ):
+        await downloader.update_file_state(first, status="downloading")
+
+    await DirectoryState(group).update_file_state(second, status="downloaded")
+    write_group_status(Path(group), "downloaded")
+    await downloader.update_file_state(first, failed_attempts=1)
+
+    saved = DirectoryState(group)
+    assert saved.files[second].status == "downloaded"
+    assert (saved.status, saved.error_message) == ("downloaded", None)
+    first_saved = saved.files[first]
+    assert (first_saved.status, first_saved.failed_attempts) == ("downloading", 1)
+
+
+@pytest.mark.asyncio
+async def test_a_restart_keeps_the_files_when_the_state_cannot_be_opened(tmp_path):
+    group, first, second = await _group_of_two(tmp_path)
+    with (
+        patch("builtins.open", side_effect=PermissionError("in use")),
+        patch.object(Path, "read_text", side_effect=PermissionError("in use")),
+    ):
+        write_group_status(Path(group), "downloaded")
+
+    assert set(DirectoryState(group).files) == {first, second}
+
+
+@pytest.mark.asyncio
+async def test_not_a_game_waits_for_a_file_being_added(tmp_path):
+    group, first, second = await _group_of_two(tmp_path)
+    task = WasThereAMatchTask(group, MagicMock(), MagicMock(), "combined.mp4")
+    state_file = Path(group) / "state.json"
+
+    with FileLock(str(state_file)):
+        data = json.loads(state_file.read_text())
+        answer = threading.Thread(
+            target=asyncio.run, args=(task._mark_as_not_a_game(),)
+        )
+        answer.start()
+        answer.join(0.5)
+        late = f"{group}/clip2.mp4"
+        data["files"][late] = {**data["files"][first], "file_path": late}
+        state_file.write_text(json.dumps(data))
+    answer.join(10)
+
+    saved = DirectoryState(group)
+    assert saved.status == "not_a_game"
+    assert set(saved.files) == {first, second, late}
+
+
+@pytest.mark.asyncio
+async def test_a_save_waits_for_a_reader_to_close_the_file(tmp_path):
+    """Windows refuses to replace a file that a reader has open."""
+    group, first, _ = await _group_of_two(tmp_path)
+    reader = (Path(group) / "state.json").open()
+    closing = threading.Timer(0.2, reader.close)
+    closing.start()
+    await DirectoryState(group).update_file_state(first, status="downloaded")
+    closing.join()
+
+    assert DirectoryState(group).files[first].status == "downloaded"

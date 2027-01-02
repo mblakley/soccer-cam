@@ -403,23 +403,18 @@ def write_group_status(group_dir: Path, status: str) -> None:
     status, so a restart can move the group back to an earlier lifecycle stage
     (``combined`` for a re-trim, ``downloaded`` for a re-combine).
     """
-    from video_grouper.utils.locking import FileLock
+    from video_grouper.utils.atomic_json import update_json
 
     state_path = Path(group_dir) / "state.json"
+
+    def assign(state: dict) -> None:
+        state["status"] = status
+        state.pop("error_message", None)
+
     try:
-        # Under the state.json lock: an upload may be saving a receipt now.
-        with FileLock(str(state_path)):
-            try:
-                state = (
-                    json.loads(state_path.read_text(encoding="utf-8"))
-                    if state_path.exists()
-                    else {}
-                )
-            except (OSError, json.JSONDecodeError):
-                state = {}
-            state["status"] = status
-            state.pop("error_message", None)
-            state_path.write_text(json.dumps(state), encoding="utf-8")
+        # Under the state.json lock: an upload may be saving a receipt now. A
+        # file that can't be opened right now is left alone, not started over.
+        update_json(str(state_path), assign)
     except OSError as exc:
         logger.warning(
             "restart: could not write state.json at %s (%s)", state_path, exc
@@ -433,6 +428,7 @@ def nudge_to_reprocess(group_dir: Path) -> bool:
     still moving through the lifecycle is left alone. Returns True when the
     status was changed.
     """
+    from video_grouper.utils.atomic_json import _write_atomic
     from video_grouper.utils.locking import FileLock
 
     state_path = Path(group_dir) / "state.json"
@@ -445,7 +441,7 @@ def nudge_to_reprocess(group_dir: Path) -> bool:
             if state.get("status") in REQUEUE_TERMINAL_STATUSES:
                 state["status"] = QUEUED_REPROCESS_STATUS
                 state.pop("error_message", None)
-                state_path.write_text(json.dumps(state), encoding="utf-8")
+                _write_atomic(str(state_path), state)
                 return True
     except (OSError, json.JSONDecodeError) as exc:
         logger.warning(

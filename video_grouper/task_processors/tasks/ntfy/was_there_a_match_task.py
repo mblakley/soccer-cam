@@ -4,7 +4,6 @@ Was there a match NTFY task.
 This task asks users if there was actually a match during the recording period.
 """
 
-import json
 import logging
 import os
 from datetime import datetime
@@ -12,6 +11,7 @@ from typing import Any
 
 from video_grouper.models import DirectoryState
 from video_grouper.task_processors.services.ntfy_service import NtfyService
+from video_grouper.utils.atomic_json import update_json
 from video_grouper.utils.config import Config
 
 from .base_ntfy_task import BaseNtfyTask, NtfyTaskResult
@@ -231,14 +231,13 @@ class WasThereAMatchTask(BaseNtfyTask):
             state_file = os.path.join(self.group_dir, "state.json")
 
             if os.path.exists(state_file):
-                with open(state_file) as f:
-                    state_data = json.load(f)
 
-                state_data["status"] = "not_a_game"
-                state_data["marked_not_a_game_at"] = datetime.now().isoformat()
+                def mark(state_data: dict) -> None:
+                    state_data["status"] = "not_a_game"
+                    state_data["marked_not_a_game_at"] = datetime.now().isoformat()
 
-                with open(state_file, "w") as f:
-                    json.dump(state_data, f, indent=4)
+                # Under the state.json lock: the poller may be adding a file now.
+                update_json(state_file, mark, strict=True)
 
                 logger.info(f"Successfully marked {self.group_dir} as not_a_game")
             else:
