@@ -143,6 +143,10 @@ class ReprocessRequest(BaseModel):
     # Reuse candidates when the detector can prove their source and geometry.
     skip_detect: bool = False
 
+    # The same on the Homegrown pipeline only, where the detector checks that they were
+    # found with the same video, model and field outline.
+    reuse_detections: bool = False
+
     # Provider switch (e.g. autocam -> homegrown) uses the named preset. A
     # Homegrown re-selection on the same configured layout keeps local settings.
     # None keeps the global config.
@@ -313,7 +317,7 @@ def _with_homegrown_motion(
     request_key = request.request_id or request.requested_at
     detector = specs[detector_index]
     detector_config = detector.config | {
-        "reuse_raw_detections": request.skip_detect,
+        "reuse_raw_detections": request.skip_detect or request.reuse_detections,
         "reprocess_key": request_key,
     }
     if request.stabilization_strength == "standard":
@@ -480,7 +484,9 @@ def replacement_owed(group_dir: Path) -> dict[str, Any]:
     return {"request_id": request.request_id, "replace_upload": True}
 
 
-def make_video_again(group_dir: Path, *, requested_by: str) -> bool:
+def make_video_again(
+    group_dir: Path, *, requested_by: str, reuse_detections: bool = False
+) -> bool:
     """Process a finished recording again and upload the new video in place of the
     old one. Returns False for a recording that is not finished: it picks up what
     changed by itself, and its video still replaces one that was uploaded before. What
@@ -493,6 +499,7 @@ def make_video_again(group_dir: Path, *, requested_by: str) -> bool:
         update={
             "request_id": f"local-{uuid4().hex}",
             "replace_upload": True,
+            "reuse_detections": reuse_detections,
             "requested_at": _now_iso(),
             "requested_by": requested_by,
         }

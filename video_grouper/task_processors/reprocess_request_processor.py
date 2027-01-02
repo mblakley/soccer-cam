@@ -29,7 +29,8 @@ from pathlib import Path
 
 from ..integrations.work import REPROCESS, IWorkSource, WorkItem
 from ..integrations.work.sources.null import NullWorkSource
-from ..models import MatchInfo
+from ..models import DirectoryState, MatchInfo
+from ..pipeline import field_setup
 from ..pipeline.reprocess import (
     apply_restart,
     nudge_to_reprocess,
@@ -173,6 +174,10 @@ class ReprocessRequestProcessor(QueueProcessor):
                 await self._handle_restart(request, group_dir, recording or {})
                 return
 
+            if kind == "field_setup":
+                await self._handle_field_setup(request, group_dir)
+                return
+
             local_request = {
                 "request_id": str(ttt_id),
                 "stabilization_strength": claimed["stabilization_strength"],
@@ -198,6 +203,58 @@ class ReprocessRequestProcessor(QueueProcessor):
                 await _do_work()
         else:
             await _do_work()
+
+    # ------------------------------------------------------------------
+    # What someone said about the field (kind="field_setup")
+    # ------------------------------------------------------------------
+
+    async def _handle_field_setup(self, request: WorkItem, group_dir: Path) -> None:
+        """Keep the size of the field with the recording, as its own page here does.
+
+        What was said rides in the request's ``phases``: ``{"size": {"length",
+        "width", "unit", "kind", "remember"}}``. Applying it twice changes nothing
+        more, so a request left ``claimed`` is simply handled again. A failure is
+        shown to the person who asked, in Team Tech Tools."""
+        if request.payload.get("cancel_requested"):
+            await self.work.cancelled(request)
+            return
+        said = request.payload.get("phases") or {}
+        if set(said) != {"size"}:
+            await self._report_failure(
+                request, "This needs a newer version of Soccer-Cam."
+            )
+            return
+        status = DirectoryState(str(group_dir), self.storage_path).status
+        if status in field_setup.CLOSED_STATUSES:
+            await self._report_failure(
+                request,
+                "This recording can't be processed anymore, so its field size "
+                "can't be changed.",
+            )
+            return
+        try:
+            size = field_setup.size_from_request(said["size"])
+            if size is None:
+                raise field_setup.SizeError(
+                    "Enter a length or a width, or choose the kind."
+                )
+        except field_setup.SizeError as exc:
+            await self._report_failure(request, str(exc))
+            return
+        saved = await asyncio.to_thread(
+            field_setup.set_size,
+            group_dir,
+            Path(self.storage_path),
+            size,
+            remember=bool(said["size"].get("remember")),
+            requested_by=f"ttt:{request.payload.get('requested_by', '')}",
+        )
+        logger.info("field_setup: %s has its size (%s)", group_dir.name, saved)
+        try:
+            await self.work.complete(request, {})
+        except Exception as exc:  # noqa: BLE001
+            # Still in flight there: the poller hands it over again.
+            logger.warning("field_setup: could not report completion (%s)", exc)
 
     # ------------------------------------------------------------------
     # S4: phase-correction handler

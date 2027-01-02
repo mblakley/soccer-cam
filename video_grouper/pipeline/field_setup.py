@@ -8,6 +8,7 @@ other bookkeeping. See ``docs/FIELD_AND_GAMES.md``.
 """
 
 import logging
+from dataclasses import dataclass
 from hashlib import sha256
 from math import isfinite
 from pathlib import Path
@@ -17,6 +18,7 @@ from video_grouper.inference.field_size import FORMATS, NO_SIZE_GIVEN
 from video_grouper.models.match_info import MatchInfo
 from video_grouper.pipeline.base import StepSpec
 from video_grouper.pipeline.manifest import MANIFEST_FILENAME
+from video_grouper.pipeline.reprocess import make_video_again
 from video_grouper.utils.atomic_json import read_json, update_json
 
 logger = logging.getLogger(__name__)
@@ -31,6 +33,8 @@ REMEMBERED_FILENAME = "field_sizes.json"
 PLAN_FILENAME = "clip-framer-diagnostics.json"
 
 METERS = {"yards": 0.9144, "feet": 0.3048, "meters": 1.0}
+#: A recording in one of these is not processed anymore.
+CLOSED_STATUSES = ("archived", "skipped", "not_a_game")
 #: In meters. Smaller or larger is a typing mistake or the wrong unit.
 LENGTHS, WIDTHS = (12.0, 130.0), (8.0, 100.0)
 
@@ -87,6 +91,15 @@ def size_from_form(length: str, width: str, unit: str, kind: str) -> dict | None
             "and whether they're in yards, feet, or meters."
         )
     return {"length": round(long, 2), "width": round(short, 2), "source": source}
+
+
+def size_from_request(said: dict) -> dict | None:
+    """The same for a size sent by Team Tech Tools, in the words it was given there."""
+    length, width, unit, kind = (
+        "" if said.get(key) is None else str(said[key])
+        for key in ("length", "width", "unit", "kind")
+    )
+    return size_from_form(length, width, unit, kind)
 
 
 def in_words(size: dict) -> str:
@@ -157,6 +170,35 @@ def save_answer(
             lambda sizes: sizes.__setitem__(place, size),
             strict=True,
         )
+
+
+@dataclass(frozen=True)
+class Saved:
+    #: The recording had it already, so its video stays as it is.
+    same: bool
+    #: The game is being processed again.
+    again: bool
+
+
+def set_size(
+    group_dir: Path, storage: Path, size: dict, *, remember: bool, requested_by: str
+) -> Saved:
+    """Keep the size someone gave, and make the video again when it was made with another."""
+    from video_grouper.models import DirectoryState
+
+    known = read_answer(group_dir).get("field_size_m")
+    status = DirectoryState(str(group_dir), str(storage)).status
+    same = same_size(known, size)
+    if known and same:
+        size = known
+    # A run with this size that failed or was cancelled made no video with it.
+    same = same and status not in ("pipeline_failed", "pipeline_cancelled")
+    save_answer(group_dir, storage, size, remember=remember)
+    # The field is where it was, so the ball is not searched for again.
+    again = not same and make_video_again(
+        group_dir, requested_by=requested_by, reuse_detections=True
+    )
+    return Saved(same, again)
 
 
 def uses_size(spec: StepSpec) -> bool:
