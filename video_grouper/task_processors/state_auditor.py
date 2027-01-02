@@ -358,9 +358,6 @@ class StateAuditor(PollingProcessor):
                     if os.path.exists(match_info_path):
                         match_info = MatchInfo.from_file(match_info_path)
                         if match_info and match_info.is_populated():
-                            logger.info(
-                                f"STATE_AUDITOR: Match info already populated for {group_dir}, queuing trim task"
-                            )
                             # Queue trim task
                             if self.video_processor:
                                 trim_end = getattr(
@@ -561,7 +558,6 @@ class StateAuditor(PollingProcessor):
             relative_group_dir = os.path.relpath(group_dir, self.storage_path)
             youtube_task = YoutubeUploadTask(group_dir=relative_group_dir)
             await self.video_processor.upload_processor.add_work(youtube_task)
-            logger.info(f"STATE_AUDITOR: Queued YouTube upload for {group_dir}")
         else:
             logger.warning(
                 "STATE_AUDITOR: skipping YouTube upload for %s "

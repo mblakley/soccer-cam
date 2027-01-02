@@ -568,9 +568,6 @@ class PipelineProcessor(QueueProcessor):
 
             if self.upload_processor:
                 await self.upload_processor.add_work(youtube_task)
-                logger.info(
-                    "PIPELINE: queued YouTube upload for group %s", group_dir.name
-                )
             else:
                 logger.warning(
                     "PIPELINE: no upload processor available for group %s",

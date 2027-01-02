@@ -18,7 +18,9 @@ import pytest
 from video_grouper.task_processors.pipeline_discovery_processor import (
     PipelineDiscoveryProcessor,
 )
+from video_grouper.task_processors.pipeline_processor import PipelineProcessor
 from video_grouper.task_processors.tasks.pipeline import PipelineTask
+from video_grouper.task_processors.upload_processor import UploadProcessor
 
 
 @pytest.fixture
@@ -86,6 +88,35 @@ async def test_pipeline_queued_reprocess_enqueues_pipeline_task(storage_path):
     enqueued = pipeline_processor.add_work.await_args.args[0]
     assert isinstance(enqueued, PipelineTask)
     assert enqueued.input_path.endswith("-raw.mp4")
+
+
+@pytest.mark.asyncio
+async def test_a_game_is_added_and_logged_once(storage_path, caplog):
+    """Each scan finds the game again until its processing ends."""
+    _make_group(storage_path, "flash__2024.06.01_vs_IYSA_home", "trimmed")
+    _make_group(storage_path, "heat__2024.05.31_vs_Fairport_home", "pipeline_complete")
+    config = _make_config()
+    upload = UploadProcessor(str(storage_path), config)
+    pipeline = PipelineProcessor(
+        str(storage_path),
+        config,
+        upload_processor=upload,
+        resource_manager=MagicMock(),
+        integrations=MagicMock(),
+    )
+    proc = PipelineDiscoveryProcessor(str(storage_path), config, pipeline)
+
+    with caplog.at_level("INFO"):
+        await proc.discover_work()
+        await proc.discover_work()
+        assert pipeline._queue is not None and upload._queue is not None
+        pipeline._queue.get_nowait()  # being processed
+        await proc.discover_work()
+
+    added = [m for m in caplog.messages if "Added item to queue" in m]
+    assert len(added) == 2
+    assert not [m for m in caplog.messages if "enqueued" in m or "recovered" in m]
+    assert pipeline._queue.qsize() == 0 and upload._queue.qsize() == 1
 
 
 @pytest.mark.asyncio
