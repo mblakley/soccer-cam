@@ -22,6 +22,7 @@ import cv2
 import numpy as np
 import psutil
 
+from training.data_prep import game_use
 from video_grouper.utils.video_rotation import (
     RotatedVideoError,
     apply_display_rotation,
@@ -161,6 +162,7 @@ def tile_frame_to_zip(frame, seg_id, frame_idx, gid, zf):
 
 def process_video_av(video_path, seg_id, gid, zf, video_rotation=None):
     """Decode with PyAV, tile in memory, write to zip."""
+    game_use.require(gid)
     container = av.open(str(video_path))
     stream = container.streams.video[0]
     total_frames = stream.frames or 0
@@ -230,6 +232,7 @@ def process_video_av(video_path, seg_id, gid, zf, video_rotation=None):
 
 def process_video_cv2(video_path, seg_id, gid, zf, video_rotation=None):
     """Decode with cv2 fallback, tile in memory, write to zip."""
+    game_use.require(gid)
     cap = cv2.VideoCapture(str(video_path))
     extra_rot = cv2_extra_rotation(cap, video_rotation)  # cv2 applied the tag already
     if not cap.isOpened():

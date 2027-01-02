@@ -22,6 +22,8 @@ from pathlib import Path
 
 import numpy as np
 
+from training.data_prep import game_use
+
 
 def find_segments(
     cx: np.ndarray,
@@ -128,6 +130,7 @@ def main() -> None:
     from training.data_prep.warped_dataset import resolve_video_rotation
 
     gd = Path(args.game_dir)
+    game_use.require(gd)
     gj = json.loads((gd / "game.json").read_text(encoding="utf-8", errors="ignore"))
     offs = dd.seg_offsets(gj["segments"])
     balls, _ = (

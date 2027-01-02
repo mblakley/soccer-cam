@@ -274,6 +274,30 @@ def readable_full_field_videos(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def game_use_allows_made_up_games(request):
+    """Tests use made-up games that stand in no register, and never read the real one. A test of
+    the guard itself takes ``real_game_use_guard``.
+
+    Not with ``monkeypatch``: asking for it here would start it before the mocks below and so undo it
+    after them, and a test's own patch of ``av.open`` would then put the mock back for good."""
+    if "real_game_use_guard" in request.fixturenames:
+        yield
+        return
+    from training.data_prep import game_use
+
+    with (
+        patch.object(game_use, "refusal", lambda what, use="develop": None),
+        patch.object(game_use, "held_out", frozenset),
+    ):
+        yield
+
+
+@pytest.fixture
+def real_game_use_guard():
+    """Leave the guard over the games kept for testing as it is."""
+
+
+@pytest.fixture(autouse=True)
 def mock_file_system():
     """Mock file system operations for all tests."""
     with (

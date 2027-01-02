@@ -8,6 +8,7 @@ from pathlib import Path
 
 import numpy as np
 
+from training.data_prep import game_use
 from training.world_model.geometry import game_field_size
 from video_grouper.inference.camera_planner import save_camera_path
 from video_grouper.inference.experiment_framer import (
@@ -222,6 +223,7 @@ def main():
     args = p.parse_args()
     if args.dense_half and not args.game_id:
         p.error("--dense-half needs --game-id (it names the game for its field size)")
+    game_use.require(args.game_id or args.observations)
     track_cfg, path_cfg = config_from_overrides(
         json.loads(args.config.read_bytes()) if args.config else {}
     )

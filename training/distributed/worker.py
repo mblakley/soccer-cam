@@ -20,6 +20,8 @@ import socket
 import time
 from pathlib import Path
 
+from training.data_prep import game_use
+
 logging.basicConfig(
     level=logging.INFO,
     format="%(asctime)s %(levelname)s [%(name)s] %(message)s",
@@ -239,6 +241,7 @@ def do_label(game_id: str, video_path: Path):
 
 def do_tile(game_id: str, video_path: Path, frame_interval: int = 4):
     """Tile one segment."""
+    game_use.require(game_id)
     import queue
     import threading
 

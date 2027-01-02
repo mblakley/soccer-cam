@@ -14,6 +14,7 @@ import os
 import time
 from pathlib import Path
 
+from training.data_prep import game_use
 from training.data_prep.organize_dataset import parse_tile_filename, parse_tile_position
 
 logger = logging.getLogger(__name__)
@@ -53,6 +54,7 @@ def _parse_label_index(
     entries = []
     for game_dir in sorted(d for d in labels_dir.iterdir() if d.is_dir()):
         game_id = game_dir.name
+        game_use.require(game_id, "train")
         for entry in os.scandir(game_dir):
             if not entry.name.endswith(".txt"):
                 continue

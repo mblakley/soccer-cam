@@ -28,6 +28,7 @@ from dataclasses import dataclass
 
 import numpy as np
 
+from training.data_prep import game_use
 from training.data_prep.field_warp import build_field_warp
 from training.data_prep.field_warp import warp_frame as _aniso_frame
 from training.data_prep.field_warp import warp_points as _aniso_points
@@ -218,6 +219,8 @@ def generate_yolo_dataset(
     out_shape = None
 
     for g in games:
+        game_use.require(g.game_id, "train")
+        game_use.require(g.video_path, "train")
         warp = make_warp(
             warp_kind,
             rows,

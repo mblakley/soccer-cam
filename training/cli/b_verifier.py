@@ -38,6 +38,7 @@ import torch
 from torch import nn
 
 from training.cli.b_candidate_crops import CROP, crop_at, read_blocks
+from training.data_prep import game_use
 from training.data_prep.game_sidecars import held_global_frames
 from training.data_prep.holdout_args import add_holdout_args, holdout_from_args
 from video_grouper.inference.world_geometry import build_field_geometry
@@ -320,6 +321,8 @@ def _sha256(path):
 
 def check_holdout(holdout, game_id, tile_games, crops):
     """Refuse a held-out game, and label crops cut under another hold-out list."""
+    for game in sorted({str(game_id)} | tile_games):
+        game_use.require(game, "train")
     held = sorted(holdout.games & ({game_id} | tile_games))
     if held:
         raise SystemExit(f"held-out games in the training data: {held}")

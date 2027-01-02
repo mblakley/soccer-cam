@@ -122,12 +122,17 @@ def main() -> None:
     # sort this block (first-party or not), so it is left as written
     # isort: off
     import onnxruntime as ort
+    from training.data_prep import game_use
     from training.data_prep.reference_label_dataset import held_out_digest
 
     import video_grouper.pipeline.steps.ball_detect as bd_step
     from video_grouper.pipeline.steps.ball_detect import BallDetectStepConfig
 
     # isort: on
+
+    # a pinned checkout from before the guard stops at the import above
+    game_use.require(gj["game_id"])
+    game_use.require(inp)
 
     seen: dict = {}
     orig = bd_step.create_session

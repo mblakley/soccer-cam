@@ -21,6 +21,7 @@ from hashlib import file_digest, sha256
 from pathlib import Path, PurePath, PurePosixPath, PureWindowsPath
 from tempfile import TemporaryDirectory
 
+from training.data_prep import game_use
 from training.data_prep.game_sidecars import active_play_ranges
 from video_grouper.pipeline.steps.render_motion import RenderMotion
 from video_grouper.utils.ffmpeg_utils import av_open_read
@@ -380,6 +381,7 @@ def bind_service_clock(
         input_path, output_path = Path(recorded_input), Path(recorded_output)
 
     game, game_sha = _read_json(game_path, game_sha256)
+    game_use.require(game["game_id"], "count")
     h1, h2 = _reviewed_halves(game)
     sample, sample_sha = _read_json(sample_path, sample_sha256)
     human, marks_sha = _read_json(human_path, human_sha256)

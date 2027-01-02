@@ -22,6 +22,8 @@ import shutil
 import time
 from pathlib import Path
 
+from training.data_prep import game_use
+
 logger = logging.getLogger(__name__)
 
 DEFAULT_VAL_SPLIT = 0.15
@@ -153,6 +155,7 @@ def organize_dataset(
                 if has_label:
                     labeled += 1
         if pairs:
+            game_use.require(game_id, "train")
             games[game_id] = pairs
             total_tiles += len(pairs)
             total_labeled += labeled

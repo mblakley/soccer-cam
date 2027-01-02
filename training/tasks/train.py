@@ -12,6 +12,7 @@ import shutil
 import time
 from pathlib import Path
 
+from training.data_prep import game_use
 from training.tasks import register_task
 
 logger = logging.getLogger(__name__)
@@ -40,6 +41,11 @@ def run_train(
 
     if not train_games:
         raise ValueError("No train_games specified in payload")
+    for game, use in [(g, "train") for g in train_games] + [
+        (g, "develop") for g in val_games
+    ]:
+        if why := game_use.refusal(game, use):
+            raise PermissionError(why)
 
     # Local directories
     local_dataset = local_work_dir / "training" / version

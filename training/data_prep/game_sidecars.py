@@ -13,6 +13,8 @@ import json
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from training.data_prep import game_use
+
 LABELS_FILE = "ball_labels.jsonl"
 HUMAN_SRC = "human"
 ACTIONS = ("ball", "not_visible", "out_of_play", "obscured")
@@ -121,6 +123,7 @@ def label_verdicts(
             return {}
         held = set(holdout.frames.get(gid, ()))
         held |= _frames_of_sets(rows, holdout.sets)
+    game_use.require(game_id or jsonl_path, "develop" if holdout is None else "train")
     verdicts: dict[tuple[str, int], dict] = {}
     for row in rows:
         if row.get("src") not in sources or row.get("seg") is None:
@@ -217,6 +220,7 @@ def append_label_rows(jsonl_path, rows: list[dict], *, game_id: str) -> None:
             raise ValueError(f"ball row without p: {row}")
     if not rows:
         return
+    game_use.require(game_id)
     path = Path(jsonl_path)
     old = path.read_bytes() if path.exists() else b""
     if not old:
@@ -497,7 +501,7 @@ def copy_origin(
 @dataclass(frozen=True)
 class HoldOut:
     """What one experiment keeps out of training. Build it with :func:`load_holdout`, which
-    checks the names; an empty one holds nothing out."""
+    checks the names and adds every game the register of game use keeps from training."""
 
     sets: frozenset[str] = frozenset()
     games: frozenset[str] = frozenset()
@@ -581,8 +585,9 @@ def load_holdout(
     path, *, registry_path=REGISTRY, far_label_dir=FAR_LABEL_DIR
 ) -> HoldOut:
     """An experiment's committed hold-out file: ``{"sets": [...], "games": [...]}``, both lists
-    given even when empty. An unknown set or game name raises, and so does a held set whose frames
-    cannot all be placed. The registry and the labelling sets are read only when something is held
+    given even when empty, and every game the register of game use keeps from training
+    (``training/docs/HOLDOUT-POLICY.md``): the file can only leave out more. An unknown set or game
+    name in the file raises, and so does a held set whose frames cannot all be placed. The registry and the labelling sets are read only when something is held
     out."""
     raw = Path(path).read_bytes()
     doc = json.loads(raw)
@@ -594,8 +599,9 @@ def load_holdout(
         raise ValueError(f"{path}: unknown keys {sorted(unknown_keys)}")
     sets, games = frozenset(doc["sets"]), frozenset(doc["games"])
     base = {"file": str(path), "sha256": hashlib.sha256(raw).hexdigest()}
+    protected = game_use.held_out()
     if not sets and not games:
-        return HoldOut(**base)
+        return HoldOut(games=protected, **base)
 
     registry = json.loads(Path(registry_path).read_text(encoding="utf-8-sig"))
     unknown = games - {g["game_id"] for g in registry}
@@ -646,7 +652,7 @@ def load_holdout(
         )
     return HoldOut(
         sets=sets,
-        games=games,
+        games=games | protected,
         frames={k: frozenset(v) for k, v in frames.items()},
         **base,
     )
@@ -698,7 +704,9 @@ def held_set_frames(
     manifest = json.loads((set_dir / "manifest.json").read_text(encoding="utf-8-sig"))
     try:
         game = find_game(manifest, registry)
-        if game["game_id"] in holdout.games:
+        if game["game_id"] in holdout.games or game_use.refusal(
+            game["game_id"], "train"
+        ):
             return None
         copies = any(
             answer.get("copied_from")

@@ -43,6 +43,8 @@ from pathlib import Path
 
 import numpy as np
 
+from training.data_prep import game_use
+
 SAMPLE_SECONDS = 1.0
 _NVSMI_FIELDS = (
     "utilization.gpu",
@@ -506,6 +508,7 @@ def open_session(model: Path, *, cpu: bool, cuda_options: dict[str, str]):
 
 
 def cmd_detect(a) -> None:
+    game_use.require(a.video)
     import onnxruntime as ort  # noqa: PLC0415
 
     payload = json.loads(Path(a.polygon or a.game_json).read_text(encoding="utf-8"))

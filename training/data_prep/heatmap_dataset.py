@@ -28,6 +28,7 @@ from pathlib import Path
 
 import numpy as np
 
+from training.data_prep import game_use
 from training.data_prep.segment_decode import iter_frames_from_segments
 from training.data_prep.warped_dataset import (
     CropIsoWarp,  # noqa: F401  (re-export for existing callers)
@@ -170,6 +171,8 @@ def build_heatmap_crops(
         # PyAV ignores the container's display-rotation; resolve it (explicit else game.json).
         # Rotation is applied INSIDE iter_frames_from_segments — frames arrive corrected.
         vrot = resolve_video_rotation(str(g["video"]), g.get("video_rotation"))
+        game_use.require(gid, "train")
+        game_use.require(g["video"], "train")
         with av.open(str(g["video"])) as _probe:
             _vs = _probe.streams.video[0]
             sw = _vs.codec_context.width

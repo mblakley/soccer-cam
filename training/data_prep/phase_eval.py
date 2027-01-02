@@ -18,6 +18,8 @@ import os
 import statistics
 import sys
 
+from training.data_prep import game_use
+
 REG = os.environ.get("GAME_REGISTRY", "")
 CACHE = os.environ.get("PHASE_CACHE", "")
 HUMAN_ONLY = "--human-only" in sys.argv
@@ -96,6 +98,8 @@ errs: dict[str, list[float]] = {t: [] for t in TRANSITIONS}
 # restricted to video_format=reolink* so we can read the reolink accuracy that the gate cares about.
 errs_reo: dict[str, list[float]] = {t: [] for t in TRANSITIONS}
 for g in sorted(reg, key=lambda g: g["game_id"]):
+    if game_use.refusal(g["game_id"]):
+        continue
     gid = g["game_id"]
     is_reo = str(g.get("video_format", "")).startswith("reolink")
     d = vd(g)

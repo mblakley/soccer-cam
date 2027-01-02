@@ -15,6 +15,7 @@ import subprocess
 import time
 from pathlib import Path
 
+from training.data_prep import game_use
 from training.pipeline.client import PipelineClient
 from training.pipeline.config import load_config
 from training.pipeline.state_machine import (
@@ -309,6 +310,8 @@ class Orchestrator:
 
         for game in games:
             game_id = game["game_id"]
+            if game_use.refusal(game_id):
+                continue  # kept for testing, or not registered: no work is made from it
             state = game["pipeline_state"]
 
             attempts = game.get("pipeline_attempts", 0)
@@ -429,6 +432,8 @@ class Orchestrator:
                 pass  # last game no longer eligible, start from top
 
         for game in eligible:
+            if game_use.refusal(game["game_id"]):
+                continue
             if self.api.has_active_item("sonnet_qa", game["game_id"]):
                 continue
 
@@ -541,6 +546,9 @@ class Orchestrator:
         """Build and enqueue a training task from trainable games."""
         self._last_train_time = time.time()
 
+        trainable = [
+            g for g in trainable if not game_use.refusal(g["game_id"], "train")
+        ]
         game_ids = [g["game_id"] for g in trainable]
         val_games = game_ids[:1]
         train_games = game_ids[1:]

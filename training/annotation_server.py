@@ -16,13 +16,14 @@ import time
 from datetime import UTC, datetime
 from pathlib import Path
 
-from fastapi import FastAPI, HTTPException, Request
+from fastapi import Depends, FastAPI, HTTPException, Request
 from fastapi.responses import FileResponse, JSONResponse, RedirectResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 from starlette.middleware.base import BaseHTTPMiddleware
 
 from training import field_edit_v2  # field-polygon editor mount
+from training.data_prep import game_use
 from video_grouper.web import chrome as _web_chrome
 
 logger = logging.getLogger(__name__)
@@ -31,14 +32,57 @@ logger = logging.getLogger(__name__)
 REVIEW_PACKETS_DIR = Path("D:/training_data/review_packets")
 LABELS_OUTPUT_DIR = Path("training_data/labels/annotations")
 
-app = FastAPI(title="Ball Tracking Annotation Server", version="0.1.0")
+
+#: Where the sets of each labelling page lie, by the name of the page's directory setting.
+SET_PAGES = {
+    "far-label": "FAR_LABEL_DIR",
+    "viewport-label": "VIEWPORT_LABEL_DIR",
+    "player-label": "PLAYER_LABEL_DIR",
+    "ball-pick": "BALL_PICK_DIR",
+}
+#: The pages that set playing times and the field outline.
+INPUT_PAGES = {"fieldv2", "phasesv2", "game-phases", "field-boundary"}
+
+
+def _refuse(what, use: str) -> None:
+    if why := game_use.refusal(what, use):
+        raise HTTPException(403, f"Kept for testing: {why}")
+
+
+def keep_sealed_games_closed(request: Request) -> None:
+    """Every route that serves or saves something of one game asks the register of game use first
+    (``training/docs/HOLDOUT-POLICY.md``)."""
+    page = request.url.path.removeprefix("/api/").split("/")[0]
+    asked = request.path_params
+    if game := asked.get("gid") or asked.get("game_id"):
+        _refuse(game, "prepare" if page in INPUT_PAGES else "develop")
+    elif name := asked.get("set_id"):
+        _refuse(globals()[SET_PAGES[page]] / name, "count")
+    elif name := asked.get("packet_id"):
+        _refuse(REVIEW_PACKETS_DIR / name, "develop")
+    elif page == "tracking-lab":
+        _refuse(TRACKING_LAB_DIR / "manifest.json", "develop")
+    elif page == "ball-verify":
+        _refuse(BALL_VERIFY_DIR / "manifest.json", "develop")
+
+
+app = FastAPI(
+    title="Ball Tracking Annotation Server",
+    version="0.1.0",
+    dependencies=[Depends(keep_sealed_games_closed)],
+)
 app.include_router(field_edit_v2.router)
 
 
 class NoCacheStaticMiddleware(BaseHTTPMiddleware):
-    """Prevent browsers from caching static assets (HTML/JS/CSS)."""
+    """Prevent browsers from caching static assets (HTML/JS/CSS), and keep the picture sets of
+    sealed games closed: they are static files, which no route checks."""
 
     async def dispatch(self, request: Request, call_next):
+        parts = [p for p in request.url.path.split("/") if p]
+        if parts[:2] == ["static", "far_ctx"] and len(parts) > 2:
+            if why := game_use.refusal(FAR_LABEL_DIR / parts[2], "count"):
+                return JSONResponse({"detail": f"Kept for testing: {why}"}, 403)
         response = await call_next(request)
         if request.url.path.startswith("/static") or request.url.path == "/sw.js":
             response.headers["Cache-Control"] = "no-cache, no-store, must-revalidate"

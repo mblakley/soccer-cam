@@ -31,6 +31,8 @@ import sys
 
 import numpy as np
 
+from training.data_prep import game_use
+
 try:
     from video_grouper.inference.event_tap_anchors import (
         REACTION_LAG_S,
@@ -196,6 +198,8 @@ def main():
     agg: dict = {s: {t: [] for t in TRANSITIONS} for s in SCENARIOS}
     n_games = 0
     for g in sorted(reg, key=lambda g: g["game_id"]):
+        if game_use.refusal(g["game_id"]):
+            continue
         gid = g["game_id"]
         d = vd(g)
         gjp = os.path.join(d, "game.json") if d else None

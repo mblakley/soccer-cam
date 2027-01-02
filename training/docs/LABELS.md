@@ -155,7 +155,11 @@ were loaded by unshipped runs: Pittsford 05.07, Cleveland 05.09, Fairport 06.06 
 July crop store). For West Seneca 05.31 and Fairport 2025.07.22 the game was used in training, and
 whether their answers were loaded cannot be shown.
 
-**Holding labels out is the training process's job, not labelling's.** Each experiment keeps its own
+**Which games may be trained on is not an experiment's choice.** `HOLDOUT-POLICY.md` is the rule, and the
+private register of game use holds each game's status. `load_holdout` adds every game the register keeps
+from training to the experiment's own list, and the readers refuse a game without a line.
+
+**Holding further labels out is the training process's job, not labelling's.** Each experiment keeps its own
 list in a committed file and passes it to the reader:
 
 ```json
@@ -184,7 +188,7 @@ Both lists are required; empty is fine. `training/holdouts/` is the place for th
 
 A new training tool that reads labels must do the same. Exclusions already written into code
 (name tokens in `train_v4_heatmap`, `--exclude` in `build_human_crops`, the game lists in
-`cli/ball_box_measure` and `cli/candidate_chooser`) still apply on top.
+`cli/ball_box_measure`) still apply on top of the register; none of them allows a game it protects.
 
 ## Exceptions: tools that still read a set's answers
 

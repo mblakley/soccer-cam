@@ -39,6 +39,8 @@ from pathlib import Path
 import cv2
 import numpy as np
 
+from training.data_prep import game_use
+
 try:
     import onnxruntime as ort
 except ImportError:
@@ -328,6 +330,7 @@ def process_segment(
     Flushes labels to DB periodically so progress is never lost.
     Yields to games — if a game is detected mid-segment, flushes and returns.
     """
+    game_use.require(game_id)
     seg_name = video_path.stem
     cap = cv2.VideoCapture(str(video_path))
     if not cap.isOpened():
@@ -404,6 +407,7 @@ def run_label_job(
     use_gpu=True,
 ):
     """Run labeling on all segments in a video directory."""
+    game_use.require(game_id)
     from video_grouper.utils.video_rotation import require_unrotated_game
 
     # This path decodes with cv2 and applies no game.json rotation: refuse rotated games and

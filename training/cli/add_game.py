@@ -9,7 +9,10 @@ starts excluded and not trainable, with no halves: a person checks the outline a
 ``/static/field-edit.html``, sets the halves at ``/static/phase-edit.html``, and decides separately
 whether the game may be trained on.
 
-Look at a picture first: a camera hung upside down does not always say so in the file. If the picture is
+A new game is sealed (``training/docs/HOLDOUT-POLICY.md``): nobody looks at it or marks it, so
+``--outline`` is refused until the register of game use allows it. The rest is file facts only.
+
+Look at a picture first, once that is allowed: a camera hung upside down does not always say so in the file. If the picture is
 upside down and the file has no rotation tag, give ``--rotation -180``. Pictures are not all decoded, so
 damage inside a segment is not looked for, and the record has no ``corrupt`` field.
 
@@ -27,6 +30,7 @@ import re
 import shutil
 from pathlib import Path, PureWindowsPath
 
+from training.data_prep import game_use
 from training.data_prep.game_registry import (
     REGISTRY_PATH,
     _detect_video_format,
@@ -225,6 +229,8 @@ def main(argv=None) -> None:
     registry = json.loads(a.registry.read_text(encoding="utf-8"))
     if find_known(registry, game_id, a.dir):
         raise SystemExit(f"refused: {game_id} or its folder is in the registry")
+    if a.outline:
+        game_use.require(game_id)
     outline = read_outline(a.outline) if a.outline else None
     record, files, kind = build_record(a.dir, a.team, outline, a.rotation)
     save(target, a.registry, record, registry_line(record, files, kind))
