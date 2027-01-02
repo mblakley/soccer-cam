@@ -1,5 +1,15 @@
 # Current Status
 
+## 2027-01-01 — A save of a recording's state no longer undoes what another part wrote
+
+- The downloader keeps its copy of a recording's `state.json` for a whole download, and its saves wrote that copy back
+  whole. Files the camera poller had added meanwhile were erased, so they were found, queued and reported to Team Tech
+  Tools again: 305 files were reported 6,145 times in one night. Nothing was lost that night, but a recording could be
+  joined before all its files were there.
+- A save now merges with the file under the lock, field by field: what this copy changed is written, and everything
+  else, including the group's status and error, stays as it is on disk. A person's skip still wins.
+- Files Team Tech Tools has already accepted are not sent again.
+
 ## 2027-01-01 — A recording made close to the near line can be planned
 
 - The camera planner refused a field outline that fails the planar fit ("Invalid field geometry"), and the recording
