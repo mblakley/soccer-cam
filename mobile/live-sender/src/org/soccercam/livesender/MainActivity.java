@@ -115,6 +115,11 @@ public final class MainActivity extends Activity {
     private final TextView[] scoreNames = new TextView[2];
     private final LinearLayout[] scoreTeams = new LinearLayout[2];
     private LinearLayout scoreBoth;
+    private TextView scoreMinute;
+    private Button scoreClock;
+    /** Yellow and red of our team, then of the other. */
+    private final Button[] scoreCards = new Button[4];
+    private Button scoreBack;
     private final TextView[] scoreGoals = new TextView[2];
     private final Button[] scoreMore = new Button[2];
     private final Button[] scoreLess = new Button[2];
@@ -494,13 +499,21 @@ public final class MainActivity extends Activity {
     }
 
     /**
-     * The goals of both teams, a large button for each. They must be held, so that a brush or a pocket counts nothing; a hold
-     * also feels: the phone vibrates.
+     * The game's clock, and the goals and cards of both teams, a button for each. They must be held, so that a brush or a pocket
+     * counts nothing; a hold also feels: the phone vibrates.
      */
     private void scoreCard() {
         LinearLayout card = look.column();
         card.setBackground(look.box(look.card, look.line, 12));
         card.setPadding(look.dp(14), look.dp(10), look.dp(14), look.dp(8));
+        LinearLayout clock = look.row();
+        scoreMinute = look.head("", 30, look.text);
+        scoreMinute.setMinWidth(look.dp(72));
+        scoreMinute.setGravity(Gravity.CENTER);
+        clock.addView(scoreMinute);
+        scoreClock = held("", Look.Kind.OUTLINE, (score, date) -> score.clock(date));
+        clock.addView(scoreClock, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1));
+        look.add(card, clock, 0);
         scoreBoth = look.row();
         for (int i = 0; i < 2; i++) {
             boolean ours = i == 0;
@@ -516,20 +529,34 @@ public final class MainActivity extends Activity {
             scoreGoals[i] = look.add(team, look.head("", 48, look.text), 0);
             scoreGoals[i].setGravity(Gravity.CENTER);
             scoreGoals[i].setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
-            scoreMore[i] = look.add(team, held(R.string.score_more, Look.Kind.MAIN, ours, 1), 4);
+            scoreMore[i] = look.add(team, goal(R.string.score_more, Look.Kind.MAIN, ours, 1), 4);
             scoreMore[i].setTextSize(30);
             scoreMore[i].setMinHeight(look.dp(84));
             scoreMore[i].setMinimumHeight(look.dp(84));
-            scoreLess[i] = look.add(team, held(R.string.score_less, Look.Kind.PLAIN, ours, -1), 10);
+            scoreLess[i] = look.add(team, goal(R.string.score_less, Look.Kind.PLAIN, ours, -1), 10);
+            LinearLayout cards = look.row();
+            for (int c = 0; c < 2; c++) {
+                boolean red = c == 1;
+                Button one = held("", Look.Kind.PLAIN, (score, date) -> score.card(ours, red, date));
+                one.setForeground(look.card(red));
+                one.setMinWidth(0);
+                one.setMinimumWidth(0);
+                LinearLayout.LayoutParams half = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1);
+                half.leftMargin = red ? look.dp(8) : 0;
+                cards.addView(one, half);
+                scoreCards[2 * i + c] = one;
+            }
+            look.add(team, cards, 10);
         }
-        look.add(card, scoreBoth, 0);
+        look.add(card, scoreBoth, 10);
         scoreHint = look.add(card, look.text("", 14, look.quiet), 8);
         scoreHint.setGravity(Gravity.CENTER);
+        scoreBack = look.add(card, held("", Look.Kind.PLAIN, (score, date) -> score.takeBack(date)), 10);
         look.add(card, look.button(getString(R.string.kits), Look.Kind.PLAIN, v -> askKits()), 10);
         scoreShown = look.add(card, toggle(R.string.score_show), 4);
         scoreShown.setOnCheckedChangeListener((box, on) -> {
             Score score = SendService.score(this);
-            // Also called when the first goal turns it on.
+            // Also called when the kick-off or the first goal turns it on.
             if (on != score.shown()) {
                 score.show(on);
                 SendService.keepScore(this);
@@ -538,13 +565,17 @@ public final class MainActivity extends Activity {
         look.add(live, card, 10);
     }
 
-    private Button held(int label, Look.Kind kind, boolean ours, int by) {
-        Button button = look.button(getString(label), kind, v -> {
+    private Button goal(int label, Look.Kind kind, boolean ours, int by) {
+        return held(getString(label), kind, (score, date) -> score.goal(ours, by, System.nanoTime() / 1_000_000, date));
+    }
+
+    private Button held(String label, Look.Kind kind, java.util.function.ObjLongConsumer<Score> does) {
+        Button button = look.button(label, kind, v -> {
             holdHintUntil = android.os.SystemClock.elapsedRealtime() + 2_500;
             showScore();
         });
         button.setOnLongClickListener(v -> {
-            SendService.score(this).goal(ours, by, System.nanoTime() / 1_000_000, System.currentTimeMillis());
+            does.accept(SendService.score(this), System.currentTimeMillis());
             SendService.keepScore(this);
             holdHintUntil = 0;
             showScore();
@@ -651,6 +682,8 @@ public final class MainActivity extends Activity {
                 scoreNames[i].setText(name);
                 scoreMore[i].setContentDescription(getString(R.string.score_more_says, name));
                 scoreLess[i].setContentDescription(getString(R.string.score_less_says, name));
+                scoreCards[2 * i].setContentDescription(getString(R.string.card_yellow_says, name));
+                scoreCards[2 * i + 1].setContentDescription(getString(R.string.card_red_says, name));
             }
             if (!goals.contentEquals(scoreGoals[i].getText())) {
                 scoreGoals[i].setText(goals);
@@ -665,6 +698,7 @@ public final class MainActivity extends Activity {
                 scoreNames[i].setCompoundDrawablePadding(look.dp(6));
             }
         }
+        showClock(score);
         boolean hold = android.os.SystemClock.elapsedRealtime() < holdHintUntil;
         String hint = getString(hold ? R.string.score_hold : score.refused ? R.string.score_refused : R.string.score_hint);
         if (!hint.contentEquals(scoreHint.getText())) {
@@ -672,6 +706,36 @@ public final class MainActivity extends Activity {
             scoreHint.setTextColor(hold || score.refused ? look.warn : look.quiet);
         }
         scoreShown.setChecked(score.shown());
+    }
+
+    /** The minute, what the clock's button does next, and what "Take back" would undo. */
+    private void showClock(Score score) {
+        String minute = score.minute(System.currentTimeMillis());
+        if (!minute.contentEquals(scoreMinute.getText())) {
+            scoreMinute.setText(minute);
+        }
+        Score.Clock next = score.clock();
+        scoreMinute.setVisibility(minute.isEmpty() ? View.GONE : View.VISIBLE);
+        scoreClock.setEnabled(next != Score.Clock.OVER);
+        say(scoreClock, getString(clockName(next)));
+        Score.Event newest = score.newest();
+        scoreBack.setVisibility(newest == null ? View.GONE : View.VISIBLE);
+        if (newest != null) {
+            say(scoreBack, newest.clock != null ? getString(R.string.back, getString(clockName(newest.clock)))
+                    : getString(newest.red ? R.string.back_red : R.string.back_yellow, score.name(newest.ours), newest.minute).trim());
+        }
+    }
+
+    private static int clockName(Score.Clock clock) {
+        return clock == Score.Clock.KICK_OFF ? R.string.clock_kick_off : clock == Score.Clock.HALF_TIME ? R.string.clock_half_time
+                : clock == Score.Clock.SECOND_HALF ? R.string.clock_second_half : clock == Score.Clock.FULL_TIME ? R.string.clock_full_time
+                : R.string.clock_over;
+    }
+
+    private static void say(Button button, String text) {
+        if (!text.contentEquals(button.getText())) {
+            button.setText(text);
+        }
     }
 
     /**

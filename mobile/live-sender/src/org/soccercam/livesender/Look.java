@@ -99,6 +99,19 @@ final class Look {
         return Math.round(dp * context.getResources().getDisplayMetrics().density);
     }
 
+    /** The two cards, on the video and on their buttons. */
+    static final int YELLOW_CARD = 0xffffd600;
+    static final int RED_CARD = 0xffe31b23;
+
+    /** A yellow or red card in the middle of a button. */
+    android.graphics.drawable.Drawable card(boolean red) {
+        android.graphics.drawable.LayerDrawable card = new android.graphics.drawable.LayerDrawable(
+                new android.graphics.drawable.Drawable[] {box(red ? RED_CARD : YELLOW_CARD, quiet, 3)});
+        card.setLayerSize(0, dp(20), dp(28));
+        card.setLayerGravity(0, android.view.Gravity.CENTER);
+        return card;
+    }
+
     GradientDrawable box(int fill, int stroke, float radius) {
         GradientDrawable box = new GradientDrawable();
         box.setColor(fill);

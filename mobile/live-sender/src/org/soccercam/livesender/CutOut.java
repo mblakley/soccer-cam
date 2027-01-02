@@ -312,7 +312,7 @@ final class CutOut implements Relay.VideoStage {
         } else {
             drawFlat(box);
         }
-        Score.Board board = settings.score.board(nanos / 1_000_000);
+        Score.Board board = settings.score.board(nanos / 1_000_000, Score.ahead());
         if (board != null && !settings.score.refused) {
             try {
                 scoreboard.draw(board);

@@ -11,6 +11,7 @@ import android.opengl.GLUtils;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.nio.FloatBuffer;
+import java.util.List;
 
 /**
  * Draws the score over the top left corner of a picture that is being encoded. Its picture is made only when the score
@@ -31,6 +32,11 @@ final class Scoreboard {
     private static final int ROOM = 22;
     private static final int CELL = 64;
     private static final int RULE = 3;
+    /** The clock's letters, and the cards below the score. */
+    private static final int CLOCK = 36;
+    private static final int CARD_HIGH = 46;
+    private static final int CARD_LETTERS = 30;
+    private static final int GAP = 8;
     private static final int LINE = 0xff0f0f12;
 
     private final int width;
@@ -82,7 +88,10 @@ final class Scoreboard {
         GLES20.glDisable(GLES20.GL_BLEND);
     }
 
-    /** "FLASH 2 1 FAIRPORT" in one row, home first: each name in the colour of its shirts, the goals dark on white. */
+    /**
+     * "34' FLASH 2 1 FAIRPORT" in one row, home first: each name in the colour of its shirts, the goals dark on white. Each team's
+     * cards are in a row below, the home team's from the left and the other's from the right.
+     */
     private static Bitmap picture(Score.Board board, int videoWidth) {
         float s = (float) videoWidth / WIDE;
         Paint letters = ink(LETTERS * s, 0xffffffff);
@@ -92,13 +101,21 @@ final class Scoreboard {
         String homeGoals = String.valueOf(board.home.goals);
         String awayGoals = String.valueOf(board.away.goals);
         float line = Math.max(1, Math.round(RULE * s));
-        float first = Math.round(letters.measureText(home) + 2 * ROOM * s);
+        Paint clock = ink(CLOCK * s, 0xffffffff);
+        // As wide for 9' as for 34', so that nothing moves.
+        float start = board.minute.isEmpty() ? 0 : Math.round(Math.max(clock.measureText(board.minute), clock.measureText("00'")) + 2 * ROOM * s);
+        float first = start + Math.round(letters.measureText(home) + 2 * ROOM * s);
         float cell = Math.round(Math.max(CELL * s, Math.max(digits.measureText(homeGoals), digits.measureText(awayGoals)) + ROOM * s));
         float second = first + line + cell;
         float after = second + line + cell;
         int wide = (int) Math.ceil(after + line + letters.measureText(away) + 2 * ROOM * s);
         int high = Math.round(HIGH * s);
-        Bitmap bitmap = Bitmap.createBitmap(wide, high, Bitmap.Config.ARGB_8888);
+        Paint small = ink(CARD_LETTERS * s, 0xffffffff);
+        float homeCards = cards(null, board.home.cards, 0, 0, s, small);
+        float awayCards = cards(null, board.away.cards, 0, 0, s, small);
+        float all = Math.max(wide, homeCards + awayCards);
+        int below = homeCards + awayCards > 0 ? Math.round((GAP + CARD_HIGH) * s) : 0;
+        Bitmap bitmap = Bitmap.createBitmap((int) Math.ceil(all), high + below, Bitmap.Config.ARGB_8888);
         Canvas canvas = new Canvas(bitmap);
         Paint fill = new Paint(Paint.ANTI_ALIAS_FLAG);
         // What shows between the parts is the line around the goals. The rest is painted only inside this shape.
@@ -106,20 +123,44 @@ final class Scoreboard {
         canvas.drawRoundRect(new RectF(0, 0, wide, high), 10 * s, 10 * s, fill);
         fill.setXfermode(new PorterDuffXfermode(PorterDuff.Mode.SRC_ATOP));
         fill.setColor(board.home.kit.behind());
-        canvas.drawRect(0, 0, first, high, fill);
+        canvas.drawRect(start, 0, first, high, fill);
         fill.setColor(board.away.kit.behind());
         canvas.drawRect(after + line, 0, wide, high, fill);
         fill.setColor(0xffffffff);
         canvas.drawRect(first + line, 0, first + line + cell, high, fill);
         canvas.drawRect(second + line, 0, second + line + cell, high, fill);
         letters.setColor(board.home.kit.color);
-        canvas.drawText(home, ROOM * s, middle(letters, high), letters);
+        canvas.drawText(home, start + ROOM * s, middle(letters, high), letters);
         letters.setColor(board.away.kit.color);
         canvas.drawText(away, after + line + ROOM * s, middle(letters, high), letters);
+        clock.setTextAlign(Paint.Align.CENTER);
+        canvas.drawText(board.minute, start / 2, middle(clock, high), clock);
         digits.setTextAlign(Paint.Align.CENTER);
         canvas.drawText(homeGoals, first + line + cell / 2, middle(digits, high), digits);
         canvas.drawText(awayGoals, second + line + cell / 2, middle(digits, high), digits);
+        cards(canvas, board.home.cards, 0, high + GAP * s, s, small);
+        cards(canvas, board.away.cards, all - awayCards + (awayCards > 0 ? GAP * s : 0), high + GAP * s, s, small);
         return bitmap;
+    }
+
+    /** Draws a team's cards, each with its minute, and says how wide they are with the room after them. Without a canvas only that. */
+    private static float cards(Canvas canvas, List<Score.Event> cards, float left, float top, float s, Paint small) {
+        float at = left;
+        float high = CARD_HIGH * s;
+        for (Score.Event card : cards) {
+            float minute = card.minute.isEmpty() ? 0 : small.measureText(card.minute) + 8 * s;
+            float wide = 38 * s + minute;
+            if (canvas != null) {
+                Paint fill = new Paint(Paint.ANTI_ALIAS_FLAG);
+                fill.setColor(0xe60f0f12);
+                canvas.drawRoundRect(new RectF(at, top, at + wide, top + high), 7 * s, 7 * s, fill);
+                fill.setColor(card.red ? Look.RED_CARD : Look.YELLOW_CARD);
+                canvas.drawRoundRect(new RectF(at + 9 * s, top + 9 * s, at + 29 * s, top + high - 9 * s), 3 * s, 3 * s, fill);
+                canvas.drawText(card.minute, at + 37 * s, top + middle(small, Math.round(high)), small);
+            }
+            at += wide + GAP * s;
+        }
+        return at - left;
     }
 
     private static Paint ink(float size, int color) {
