@@ -1604,6 +1604,38 @@ class TTTApiClient:
         logger.debug("Fetching camera config for %s", camera_id)
         return self._request("GET", url, params={"camera_id": camera_id})
 
+    # Camera passwords TTT keeps for a camera's camera managers. Neither the
+    # password nor these answers may be logged. Short timeouts: pages wait on them.
+    _PAGE_TIMEOUT_SECONDS = 10.0
+
+    def get_live_stream_setup(self) -> dict[str, Any]:
+        """The camera manager's cameras (with serial and ``has_password``).
+
+        GET {api_base_url}/api/live-streams/setup (404 unless the account has it)
+        """
+        url = f"{self.api_base_url}/api/live-streams/setup"
+        return self._request("GET", url, timeout=self._PAGE_TIMEOUT_SECONDS)
+
+    def get_camera_password(self, camera_id: str) -> dict[str, str]:
+        """GET {api_base_url}/api/live-streams/cameras/{camera_id}/password"""
+        url = f"{self.api_base_url}/api/live-streams/cameras/{camera_id}/password"
+        return self._request("GET", url, timeout=self._PAGE_TIMEOUT_SECONDS)
+
+    def save_camera_password(self, camera_id: str, password: str) -> None:
+        """PUT {api_base_url}/api/live-streams/cameras/{camera_id}/password"""
+        url = f"{self.api_base_url}/api/live-streams/cameras/{camera_id}/password"
+        self._request(
+            "PUT",
+            url,
+            json={"password": password},
+            timeout=self._PAGE_TIMEOUT_SECONDS,
+        )
+
+    def delete_camera_password(self, camera_id: str) -> None:
+        """DELETE {api_base_url}/api/live-streams/cameras/{camera_id}/password"""
+        url = f"{self.api_base_url}/api/live-streams/cameras/{camera_id}/password"
+        self._request("DELETE", url, timeout=self._PAGE_TIMEOUT_SECONDS)
+
     def push_camera_config(
         self, camera_id: str, config: dict[str, Any]
     ) -> dict[str, Any] | None:

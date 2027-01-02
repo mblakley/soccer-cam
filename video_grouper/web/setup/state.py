@@ -33,6 +33,13 @@ class WizardState:
     camera_ip: str = ""
     camera_username: str = "admin"
     camera_password: str = ""
+    # The password above was filled in from Team Tech Tools.
+    password_from_ttt: bool = False
+    # The password above was typed in this setup.
+    password_typed: bool = False
+    # Set when the camera accepted a typed password: its serial number, under
+    # which Team Tech Tools is given the password when setup is saved.
+    share_serial: str = ""
     # Connecting the camera is part of normal onboarding, but the step can be
     # skipped (no camera to hand yet). A skipped step writes no camera; one is
     # added later from the dashboard, which re-enters the wizard here.

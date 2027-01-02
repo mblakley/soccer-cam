@@ -45,7 +45,7 @@ def _where_to_watch(config: Config) -> str:
     return _ON_YOUTUBE
 
 
-def render_getting_started(config: Config) -> str:
+def render_getting_started(config: Config, *, warning: str = "") -> str:
     minutes = max(3, (config.recording.min_duration + 59) // 60 + 1)
     destination = _where_to_watch(config)
 
@@ -99,6 +99,7 @@ def render_getting_started(config: Config) -> str:
             '<a href="/setup/camera?add=true">connect a camera in Setup</a>.</p>'
         )
 
+    banner = f'<div class="banner banner--warn">{warning}</div>' if warning else ""
     return chrome.page(
         "Getting started",
         '<main class="shell shell--narrow">'
@@ -106,6 +107,7 @@ def render_getting_started(config: Config) -> str:
         '<p class="lede">Make a short recording at home and follow it through '
         "Soccer Cam before you take the camera to the field.</p></div></header>"
         f"{readiness}"
+        f"{banner}"
         '<p class="panel">Before you start, check that a microSD card is in the '
         "camera and that it records as soon as it has power. For a Reolink camera "
         "on stock firmware, setup turns this on when you apply its camera "

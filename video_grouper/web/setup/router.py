@@ -7,6 +7,8 @@ import html
 import json
 import logging
 import os
+from collections.abc import Iterator
+from contextlib import contextmanager
 from dataclasses import replace
 from pathlib import Path
 
@@ -25,6 +27,7 @@ from video_grouper.api_integrations.ttt_api import (
     saved_session_path,
     select_recording_team,
 )
+from video_grouper.cameras.relocate import known_serial
 from video_grouper.pipeline import tracking_choice
 from video_grouper.utils import video_folder
 from video_grouper.utils.config import (
@@ -37,7 +40,7 @@ from video_grouper.utils.config import (
 from video_grouper.utils.older_recordings import remember_setup
 from video_grouper.utils.private_files import write_private
 from video_grouper.utils.storage_move import move_ttt_session
-from video_grouper.web import camera_names, chrome, folder_list
+from video_grouper.web import camera_names, camera_password, chrome, folder_list
 from video_grouper.web.setup.getting_started import render_getting_started
 from video_grouper.web.setup.state import (
     cookie_name,
@@ -1053,10 +1056,19 @@ def _camera_page(body: str) -> str:
     )
 
 
-def _camera_body(state, message: str = "", *, can_continue: bool = False) -> str:
+def _camera_body(
+    state,
+    message: str = "",
+    *,
+    can_continue: bool = False,
+    offered: bool = False,
+    sharing: bool = False,
+) -> str:
     """Return the camera step's form markup for a wizard state.
 
     ``can_continue`` offers to go on although the camera test failed.
+    ``sharing``: signed in to Team Tech Tools, which keeps camera passwords;
+    ``offered``: it has one for a camera already set up here.
 
     Split out from the route so it can be rendered without a request --
     the preview harness and tests both build this page directly.
@@ -1072,6 +1084,22 @@ def _camera_body(state, message: str = "", *, can_continue: bool = False) -> str
         if kept
         else ""
     )
+    if kept and state.password_from_ttt:
+        password_hint = (
+            f'<span class="hint">{camera_password.USING} Leave blank to keep it.</span>'
+        )
+    shared = ""
+    if offered:
+        shared = (
+            '<label class="row"><input type="checkbox" name="use_ttt_password" '
+            f'value="true"{"" if kept else " checked"}>'
+            "Use the password saved in Team Tech Tools</label>"
+        )
+    if sharing:
+        shared += (
+            '<p class="hint">If this camera is in Team Tech Tools, a password you '
+            "type here is also saved there once the camera accepts it.</p>"
+        )
     alert = f'<p class="warn">{html.escape(message)}</p>' if message else ""
     if can_continue:
         alert += (
@@ -1098,8 +1126,9 @@ def _camera_body(state, message: str = "", *, can_continue: bool = False) -> str
         "<label>Password"
         '<input name="camera_password" id="camera-password" type="password" value="" '
         'placeholder="The password you set in the camera&#x27;s own app"'
-        f"{'' if kept else ' required'}>{password_hint}"
+        f"{'' if kept or offered else ' required'}>{password_hint}"
         "</label>"
+        f"{shared}"
         f'<details class="panel"{manual_open}>'
         "<summary>Enter the camera manually</summary>"
         '<p class="hint">For a camera on a different network, or one with '
@@ -1226,11 +1255,12 @@ def build_router(
         return resp
 
     @router.get("/getting-started", response_class=HTMLResponse)
-    def getting_started() -> Response:
+    def getting_started(ttt_password: str = "") -> Response:
         config = _finished_config()
         if config is None:
             return RedirectResponse(url="/setup/welcome", status_code=303)
-        return HTMLResponse(render_getting_started(config))
+        warning = camera_password.SAID["failed"] if ttt_password == "failed" else ""
+        return HTMLResponse(render_getting_started(config, warning=warning))
 
     @router.get("/storage", response_class=HTMLResponse)
     def storage_get(request: Request) -> HTMLResponse:
@@ -1293,6 +1323,56 @@ def build_router(
         state.storage_in_settings = _folder_in_settings()
         return _redirect_with_cookie("/setup/camera", token)
 
+    @contextmanager
+    def _ttt_api(storage: str | None) -> Iterator[TTTApiClient | None]:
+        """A client for the sign-in kept under *storage*; None without one."""
+        if not storage or not _ttt_status(storage).get("authenticated"):
+            yield None
+        elif ttt_client is not None and storage == service_storage:
+            yield ttt_client
+        else:
+            api = TTTApiClient(api_base_url, storage)
+            try:
+                yield api
+            finally:
+                api.close()
+
+    def _serial_at(address: str) -> str:
+        """The serial number of the camera set up at *address*, or ""."""
+        existing = _existing_config()
+        for cam in existing.cameras if existing else []:
+            if cam.device_ip == address:
+                return known_serial(cam, existing.storage.path)
+        return ""
+
+    def _camera_step(state, message: str = "", *, can_continue: bool = False) -> str:
+        with _ttt_api(_ttt_storage_for_wizard(state.storage_path)) as api:
+            found = camera_password.cameras(api)
+        existing = _existing_config()
+        offered = False
+        for cam in existing.cameras if existing else []:
+            serial = known_serial(cam, existing.storage.path)
+            shared = camera_password.match(found, serial)
+            offered = offered or (shared is not None and shared.has_password)
+        return _camera_page(
+            _camera_body(
+                state,
+                message,
+                can_continue=can_continue,
+                offered=offered,
+                sharing=found is not None,
+            )
+        )
+
+    def _saved_in_ttt(state, address: str) -> str:
+        """The password Team Tech Tools has for the camera at *address*, or ""."""
+        serial = _serial_at(address)
+        if not serial:
+            return ""
+        storage = _ttt_storage_for_wizard(state.storage_path if state else "")
+        with _ttt_api(storage) as api:
+            return camera_password.fetch(api, camera_password.find(api, serial))
+
     @router.get("/camera", response_class=HTMLResponse)
     def camera_get(request: Request, add: bool = Query(False)) -> HTMLResponse:
         token, state = _get_or_create(request)
@@ -1305,7 +1385,7 @@ def build_router(
             if state.camera_name.lower() in taken:
                 state.camera_name = _free_camera_name(taken)
         # No password echo on render (sensitive)
-        resp = HTMLResponse(_camera_page(_camera_body(state)))
+        resp = HTMLResponse(_camera_step(state))
         resp.set_cookie(
             key=cookie_name(),
             value=token,
@@ -1419,7 +1499,8 @@ def build_router(
         request: Request,
         camera_ip: str = Form(""),
         camera_username: str = Form(""),
-        camera_password: str = Form(""),
+        camera_password_typed: str = Form("", alias="camera_password"),
+        use_ttt_password: bool = Form(False),
     ) -> dict:
         """Confirm what the device at this address is, using credentials.
 
@@ -1429,15 +1510,23 @@ def build_router(
         """
         ip = camera_ip.strip()
         username = camera_username.strip() or "admin"
-        password = camera_password or _kept_password(
-            get(request.cookies.get(cookie_name())), ip, username
-        )
         if not ip:
             return {"ok": False, "message": "Enter the camera's address first."}
+        state = get(request.cookies.get(cookie_name()))
+        fetched = ""
+        if use_ttt_password and not camera_password_typed:
+            fetched = await asyncio.to_thread(_saved_in_ttt, state, ip)
+        password = (
+            camera_password_typed or fetched or _kept_password(state, ip, username)
+        )
         if not password:
             return {"ok": False, "message": _PASSWORD_FIRST}
         result = await test_connection(ip, username, password)
         logger.info("SETUP: connection test of %r: %s", ip, result["message"])
+        if fetched:
+            result["message"] = f"{result['message']}. {camera_password.USING}".replace(
+                "..", "."
+            )
         return result
 
     @router.post("/camera/test")
@@ -1509,7 +1598,8 @@ def build_router(
         camera_name: str = Form(...),
         camera_ip: str = Form(...),
         camera_username: str = Form(...),
-        camera_password: str = Form(""),
+        camera_password_typed: str = Form("", alias="camera_password"),
+        use_ttt_password: bool = Form(False),
         anyway: bool = Form(False),
     ) -> Response:
         token = request.cookies.get(cookie_name())
@@ -1523,30 +1613,45 @@ def build_router(
             "camera_ip": camera_ip.strip(),
             "camera_username": camera_username.strip() or "admin",
         }
-        password = camera_password or _kept_password(
-            state, entered["camera_ip"], entered["camera_username"]
+        fetched = ""
+        if use_ttt_password and not camera_password_typed:
+            fetched = await asyncio.to_thread(
+                _saved_in_ttt, state, entered["camera_ip"]
+            )
+        kept = _kept_password(state, entered["camera_ip"], entered["camera_username"])
+        password = camera_password_typed or fetched or kept
+        # A typed password stays typed when the kept copy of it is sent again.
+        typed = bool(camera_password_typed) or (
+            not fetched and password == kept and state.password_typed
         )
+        from_ttt = bool(fetched) or (password == kept and state.password_from_ttt)
         if not password:
             # What was typed is shown again but not remembered: the kept password
             # belongs to the address and user name it was entered with.
             shown = replace(state, **entered, camera_password="")
-            return HTMLResponse(
-                _camera_page(_camera_body(shown, _PASSWORD_FIRST)), status_code=422
-            )
+            page = await asyncio.to_thread(_camera_step, shown, _PASSWORD_FIRST)
+            return HTMLResponse(page, status_code=422)
         for name, value in entered.items():
             setattr(state, name, value)
         state.camera_password = password
+        state.password_from_ttt = from_ttt and not camera_password_typed
+        state.password_typed = typed
+        state.share_serial = ""
         if not anyway:
             result = await test_connection(
                 state.camera_ip, state.camera_username, password
             )
             if not result["ok"]:
-                return HTMLResponse(
-                    _camera_page(
-                        _camera_body(state, result["message"], can_continue=True)
-                    ),
-                    status_code=422,
+                message = result["message"]
+                if fetched:
+                    message = f"{message} ({camera_password.USING})"
+                page = await asyncio.to_thread(
+                    _camera_step, state, message, can_continue=True
                 )
+                return HTMLResponse(page, status_code=422)
+            if typed:
+                # The camera took it: saved to TTT when setup is saved.
+                state.share_serial = result.get("serial") or ""
             # The camera knows its own make better than the form does.
             state.camera_type = result["camera_type"]
         state.camera_skipped = False
@@ -1714,6 +1819,8 @@ def build_router(
         state.camera_skipped = True
         state.camera_ip = ""
         state.camera_password = ""
+        state.password_from_ttt = False
+        state.share_serial = ""
         return _redirect_with_cookie("/setup/tracking", token)
 
     def _tracking_page(state, message: str = "", status_code: int = 200):
@@ -2172,6 +2279,16 @@ def build_router(
                 for s in state.camera_settings
             )
             settings_line = f"<dt>Camera settings</dt><dd>{html.escape(items)}</dd>"
+        password_line = ""
+        if state.share_serial and not state.camera_skipped:
+            with _ttt_api(_ttt_storage_for_wizard(state.storage_path)) as api:
+                if camera_password.find(api, state.share_serial) is not None:
+                    password_line = (
+                        "<dt>Camera password</dt>"
+                        "<dd>Saved to Team Tech Tools when you save</dd>"
+                    )
+        elif state.password_from_ttt and not state.camera_skipped:
+            password_line = f"<dt>Camera password</dt><dd>{camera_password.USING}</dd>"
         team_line = (
             f"<dt>Recording team</dt><dd>{html.escape(state.ttt_team_name or state.ttt_team_id)}</dd>"
             if state.ttt_team_id
@@ -2181,6 +2298,7 @@ def build_router(
             '<div class="summary"><dl>'
             f"<dt>Videos are saved in</dt><dd><code>{html.escape(state.storage_path)}</code></dd>"
             f"{camera_line}"
+            f"{password_line}"
             f"{settings_line}"
             f"{team_line}"
             f"<dt>Ball tracking</dt><dd>{tracking}</dd>"
@@ -2239,6 +2357,15 @@ def build_router(
                 status_code=500,
                 detail=f"Could not write {config_path}: {exc}",
             ) from exc
+        # Before the sign-in moves: this is where it still is.
+        unshared = False
+        if state.share_serial and not state.camera_skipped:
+            with _ttt_api(ttt_storage) as api:
+                shared = camera_password.find(api, state.share_serial)
+                if shared is not None:
+                    unshared = not camera_password.save(
+                        api, shared, state.camera_password
+                    )
         if service_storage and state.storage_path:
             # The TTT step signed in through the running service, which keeps the
             # session under its own storage folder.
@@ -2250,6 +2377,9 @@ def build_router(
             if existing is not None and existing.setup.onboarding_completed
             else "/setup/getting-started"
         )
+        if unshared:
+            target += "&" if "?" in target else "?"
+            target += "ttt_password=failed"
         resp = RedirectResponse(url=target, status_code=303)
         resp.delete_cookie(cookie_name())
         return resp
