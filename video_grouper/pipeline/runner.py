@@ -71,8 +71,7 @@ class PipelineResult:
 
     - ``complete``: every step finished and the final output exists.
     - ``awaiting``: stopped at a step that must run in ``awaiting_runtime``
-      (cross-session handoff), or that needs an answer from the person
-      (``field_size``, see :mod:`video_grouper.pipeline.field_setup`); not an error.
+      (cross-session handoff); not an error.
     - ``cancelled``: a ``cancel_request.json`` marker was observed
       between steps; the in-flight step completed but no further steps
       ran. The pipeline_processor reports this back to the dashboard.
@@ -217,8 +216,8 @@ class PipelineRunner:
                     failed_step=spec.step_id,
                     error="cancelled by user request",
                 )
-            # Looked up here, not before the first step, so an answer given while
-            # the ball was being searched for still counts.
+            # Looked up here, not before the first step, so a size given while the
+            # ball was being searched for still counts.
             spec = field_setup.with_answer(spec, ctx.group_dir, ctx.storage_path)
             fp = fingerprint(spec)
 
@@ -290,25 +289,6 @@ class PipelineRunner:
                     spec.step_id,
                     f"step {spec.type!r} unavailable in this bundle (needs {missing})",
                     spec.type,
-                )
-
-            if field_setup.size_missing(spec, manifest.get("field_polygon_path")):
-                waiting = field_setup.is_waiting(ctx.group_dir)
-                manifest.mark_awaiting(spec.step_id, spec.type, field_setup.FIELD_SIZE)
-                logger.info("pipeline: step %s needs the field size", spec.step_id)
-                if not waiting:
-                    await self._report_step(
-                        spec.step_id,
-                        spec.type,
-                        "pending",
-                        config={"Waiting for": field_setup.WAITING_FOR},
-                    )
-                if ctx.notify is not None and manifest.question_due(spec.step_id):
-                    manifest.question_asked(
-                        spec.step_id, bool(await ctx.notify(*field_setup.QUESTION))
-                    )
-                return PipelineResult(
-                    "awaiting", awaiting_runtime=field_setup.FIELD_SIZE
                 )
 
             # From here on every step re-runs (an upstream artifact changed).
@@ -449,7 +429,6 @@ class PipelineRunner:
         step_type: str,
         status: str,
         error: str | None = None,
-        config: dict[str, str] | None = None,
     ) -> None:
         """Best-effort step report. Never raises; never blocks the pipeline."""
         if self._recordings is None or self._group_dir is None:
@@ -464,7 +443,6 @@ class PipelineRunner:
                     label=label,
                     status=status,
                     error=error,
-                    config=config,
                     pipeline_preset=self._pipeline_preset,
                 ),
             )

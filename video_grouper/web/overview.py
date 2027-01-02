@@ -179,8 +179,6 @@ def label(game: dict, labels: dict[str, str]) -> str:
     """The game's status in words. A joined recording whose details are known waits
     for nobody: it is being cut to the game."""
     status = str(game["status"])
-    if game.get("needs_field_size"):
-        return "Waiting for the field size"
     cutting = status == "combined" and game.get("match_info_populated")
     if game.get("running") or cutting:
         return "Working on it"
@@ -201,11 +199,11 @@ def games_list(
         action = ""
         if need:
             action = f'<a class="btn btn-sm" href="{html.escape(need.href)}">{html.escape(need.label)}</a>'
-        elif g.get("without_field_size") and status not in _GONE:
+        elif g.get("taken_as_full_size") and status not in _GONE:
             action = (
-                '<span class="hint">Processed as full size.</span>'
+                '<span class="hint">Field taken as full size.</span>'
                 f'<a class="btn btn-sm btn-secondary" href="/recordings/{html.escape(g["name"])}/field">'
-                "Add the field size</a>"
+                "Add the real size</a>"
             )
         elif status in _FAILED or status == "pipeline_cancelled":
             action = '<a class="btn btn-sm btn-secondary" href="#game-controls">Try again</a>'

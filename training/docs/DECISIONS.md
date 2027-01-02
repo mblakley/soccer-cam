@@ -6,16 +6,18 @@ Append-only. Never delete entries — if a decision is reversed, add a new entry
 third-party detector file names use the generic `ball_detector` name. Text-only rename; no entry's
 content or decision changed.*
 
-## 2027-01-01: The field size is never assumed
+## 2027-01-01: The field size is never required, and can always be corrected
 
 **Decided (Mark).** "We should NOT be assuming a field size, and we should be able to roughly detect the field size
-from the image. If we can't do that, we need to ask the user questions before we process, or accept that they will
-need to reprocess after providing the correct info." `select_framer_field_format` has no default any more. `ball_select`
-waits until a person gave the size or chose to go on without it. The design is in `docs/FIELD_AND_GAMES.md`.
+from the image", and then: "The field size should not be required information for soccer-cam to function."
+`select_framer_field_format` has no default any more. What a person gave comes first; with no size from anywhere the
+field is still taken as 95 x 60 m, the plan says so (`prior:11v11 (no size given)`), and the Status page shows it with
+a way to correct it. The design is in `docs/FIELD_AND_GAMES.md`. Working the size out from the picture is a change of
+its own.
 
-**Chosen.** The wait is before `ball_select`, not before the first step: the steps before it do not use the size, and
-the ball search takes hours. A size is used again for other games only when the person asks for that, because one
-place can have fields of several sizes. 3v3 to 5v5 is a kind of its own.
+**Chosen.** A size given later plans the camera again and replaces the uploaded video; the ball search is not repeated.
+A size is used again for other games only when the person asks for that, because one place can have fields of several
+sizes. 3v3 to 5v5 is a kind of its own.
 
 **Not covered.** `ball_detect`, the confirmation of weak finds, the recovery of lost stretches and the older selector
 still build the field at 95 x 60 m. Their limits were tuned at that size; the real size has to be measured there first.

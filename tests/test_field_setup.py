@@ -1,7 +1,6 @@
-"""The field size comes from a person: asked for, kept, and never assumed."""
+"""The size of the field: never waited for, given by a person at any time, and kept."""
 
 import json
-from datetime import timedelta
 from pathlib import Path
 from unittest.mock import AsyncMock
 
@@ -10,10 +9,9 @@ from fastapi.testclient import TestClient
 from pydantic import BaseModel
 
 from video_grouper import pipeline
-from video_grouper.inference.field_size import FORMATS
-from video_grouper.integrations.recordings.fake import FakeRecordingSink
+from video_grouper.inference.field_size import FORMATS, NO_SIZE_GIVEN
 from video_grouper.models import MatchInfo
-from video_grouper.pipeline import field_setup, manifest
+from video_grouper.pipeline import field_setup
 from video_grouper.pipeline.base import PipelineStep, StepContext, StepSpec
 from video_grouper.pipeline.config import PipelineConfig, PipelineStepSpec
 from video_grouper.pipeline.field_setup import SizeError, size_from_form
@@ -22,7 +20,6 @@ from video_grouper.pipeline.reprocess import (
     invalidate_pipeline_from,
     make_video_again,
     read_reprocess_request,
-    restart_progress,
 )
 from video_grouper.pipeline.runner import PipelineRunner
 from video_grouper.pipeline.steps.clip_framer import (
@@ -31,7 +28,6 @@ from video_grouper.pipeline.steps.clip_framer import (
 )
 from video_grouper.task_processors.pipeline_processor import PipelineProcessor
 from video_grouper.task_processors.tasks.pipeline.pipeline_task import PipelineTask
-from video_grouper.tray import waiting_games
 from video_grouper.utils.config import Config, StorageConfig, TTTConfig, save_config
 from video_grouper.web.auth_server import create_app
 
@@ -87,6 +83,19 @@ def _client(storage: Path, preset: str = "homegrown", resume=None) -> TestClient
         resume_recording=resume,
     )
     return TestClient(app, base_url=LOCAL, headers={"origin": LOCAL})
+
+
+def _planned(group: Path, source: str = NO_SIZE_GIVEN) -> None:
+    """The camera planner has run, and wrote down the size it used."""
+    _reached(group, ball_select="complete")
+    data = json.loads((group / "pipeline_state.json").read_text())
+    folder = group / "game"
+    folder.mkdir(exist_ok=True)
+    data["artifacts"]["trajectory_path"] = str(folder / "trajectory.json")
+    (group / "pipeline_state.json").write_text(json.dumps(data))
+    (folder / field_setup.PLAN_FILENAME).write_text(
+        json.dumps({"field_size_m": {"length": 95.0, "width": 60.0, "source": source}})
+    )
 
 
 def _status(group: Path) -> str:
@@ -185,11 +194,6 @@ def test_a_size_is_only_used_again_when_asked_and_at_the_same_place(tmp_path):
 # ---- The camera planner ---------------------------------------------------------
 
 
-def test_the_planner_refuses_an_unknown_size():
-    with pytest.raises(ValueError, match="size of the field is not known"):
-        field_size_for_clip({}, ClipFramerSettings())
-
-
 def test_what_a_person_said_comes_before_the_outline_and_the_settings():
     said = ClipFramerSettings(
         select_field_size_m=SIZE, select_framer_field_format="11v11"
@@ -199,13 +203,13 @@ def test_what_a_person_said_comes_before_the_outline_and_the_settings():
     assert field_size_for_clip(outline, ClipFramerSettings()).length_m == 68.0
 
 
-def test_going_on_without_a_size_says_what_was_taken():
-    size = field_size_for_clip({}, ClipFramerSettings(select_without_field_size=True))
+def test_without_a_size_the_plan_says_what_it_took():
+    size = field_size_for_clip({}, ClipFramerSettings())
     assert size.length_m == FORMATS["11v11"].nominal[0]
-    assert size.source == "prior:11v11 (no size given)" and not size.measured
+    assert size.source == NO_SIZE_GIVEN and not size.measured
 
 
-# ---- The pipeline waits ---------------------------------------------------------
+# ---- The pipeline never waits ---------------------------------------------------
 
 
 class _Cfg(BaseModel):
@@ -246,10 +250,8 @@ def steps(monkeypatch):
     RUNS.clear()
 
 
-async def _run(group: Path, notify=None, recordings=None):
-    runner = PipelineRunner(
-        [StepSpec("search", "t_search", {}), SELECT], recordings=recordings
-    )
+async def _run(group: Path, notify=None):
+    runner = PipelineRunner([StepSpec("search", "t_search", {}), SELECT])
     ctx = StepContext(
         group_dir=group, team_name=None, storage_path=group.parent, notify=notify
     )
@@ -257,65 +259,26 @@ async def _run(group: Path, notify=None, recordings=None):
 
 
 @pytest.mark.asyncio
-async def test_it_waits_after_the_search_asks_once_and_goes_on_with_the_answer(
+async def test_a_game_is_finished_without_a_size_and_planned_again_with_one(
     tmp_path, steps
 ):
     group, notify = _recording(tmp_path), AsyncMock(return_value=True)
-
-    for _ in range(2):
-        result = await _run(group, notify)
-        assert (result.status, result.awaiting_runtime) == ("awaiting", "field_size")
-    assert [name for name, _ in RUNS] == ["search"]
-    notify.assert_awaited_once()
-    assert field_setup.is_waiting(group)
-
-    field_setup.save_answer(group, tmp_path, SIZE)
-    assert not field_setup.is_waiting(group)
-    assert (await _run(group)).ok
+    assert (await _run(group, notify)).ok
     assert [name for name, _ in RUNS] == ["search", "plan"]
-    assert RUNS[-1][1]["select_field_size_m"] == SIZE
-
-
-@pytest.mark.asyncio
-async def test_a_size_given_later_plans_again_without_searching_again(tmp_path, steps):
-    group = _recording(tmp_path)
-    field_setup.save_answer(group, tmp_path, None)
-    assert (await _run(group)).ok
-    assert RUNS[-1][1]["select_without_field_size"] is True
+    assert "select_field_size_m" not in RUNS[-1][1]
+    notify.assert_not_awaited()
 
     field_setup.save_answer(group, tmp_path, SIZE)
     (group / "state.json").write_text(json.dumps({"status": "complete", "files": {}}))
     assert make_video_again(group, requested_by="test")
     result = await _run(group)
 
+    # The ball is not searched for again.
     assert result.ok and [name for name, _ in RUNS] == ["search", "plan", "plan"]
-    assert "select_without_field_size" not in RUNS[-1][1]
+    assert RUNS[-1][1]["select_field_size_m"] == SIZE
     # The new video goes up in place of the one already there.
     request = read_reprocess_request(group)
     assert request and result.stabilization_request_id == request.request_id
-
-
-@pytest.mark.asyncio
-async def test_others_are_told_that_it_waits_and_a_failed_message_is_tried_again(
-    tmp_path, steps, monkeypatch
-):
-    group, notify, sink = _recording(tmp_path), AsyncMock(), FakeRecordingSink()
-    notify.return_value = False
-
-    await _run(group, notify, sink)
-    await _run(group, notify, sink)
-
-    waiting = [r for _, r in sink.steps if r.step_type == "ball_select"]
-    assert [r.status for r in waiting] == ["pending"]
-    assert "field size" in str(waiting[0].config)
-    assert restart_progress(group, {})["step"].startswith("waiting for the field size")
-    notify.assert_awaited_once()
-
-    monkeypatch.setattr(manifest, "QUESTION_RETRY", timedelta(0))
-    notify.return_value = True
-    for _ in range(2):
-        await _run(group, notify, sink)
-    assert notify.await_count == 2
 
 
 def _uploaded(storage: Path, status: str) -> Path:
@@ -388,14 +351,19 @@ def test_making_the_video_again_keeps_what_was_asked_before(tmp_path):
     assert request.request_id != "old"
 
 
-def test_a_size_in_the_outline_file_or_the_settings_is_enough(tmp_path):
-    outline = tmp_path / "field_polygon.json"
-    outline.write_text(json.dumps({"polygon": []}))
-    assert field_setup.size_missing(SELECT, str(outline))
-    outline.write_text(json.dumps({"polygon": [], "field_size_m": SIZE}))
-    assert not field_setup.size_missing(SELECT, str(outline))
-    chosen = StepSpec("s", "ball_select", {"select_framer_field_format": "9v9"})
-    assert not field_setup.size_missing(chosen, None)
+def test_a_request_for_steadier_video_keeps_that_the_upload_is_replaced(tmp_path):
+    group = _uploaded(tmp_path, "pipeline_failed")
+    make_video_again(group, requested_by="test")
+    (group / "state.json").write_text(
+        json.dumps({"status": "pipeline_failed", "files": {}})
+    )
+    with _client(tmp_path) as client:
+        client.post(
+            f"/recordings/{GROUP}/reprocess", data={"stabilization_strength": "heavy"}
+        )
+    request = read_reprocess_request(group)
+    assert request and request.stabilization_strength == "heavy"
+    assert request.replace_upload
 
 
 @pytest.mark.parametrize(
@@ -407,7 +375,7 @@ def test_a_size_in_the_outline_file_or_the_settings_is_enough(tmp_path):
         ({"select_model_path": "x"}, False),
     ],
 )
-def test_only_the_clip_framer_needs_a_size(config, used):
+def test_only_the_clip_framer_uses_a_size(config, used):
     assert field_setup.uses_size(StepSpec("s", "ball_select", config)) is used
     assert not field_setup.uses_size(StepSpec("s", "render", config))
 
@@ -446,32 +414,26 @@ def test_the_form_keeps_the_size_with_the_game(tmp_path):
     resume.assert_awaited_once()
 
 
-def test_the_status_page_asks_until_it_has_an_answer(tmp_path):
-    group = _recording(tmp_path)
-    _reached(group, ball_detect="complete", ball_select="awaiting_field_size")
+def test_the_status_page_says_when_a_field_was_taken_as_full_size(tmp_path):
+    group = _recording(tmp_path, status="complete")
     with _client(tmp_path) as client:
+        assert "Field taken as full size." not in client.get("/").text
+        _planned(group, source="given")
+        assert "Field taken as full size." not in client.get("/").text
+        _planned(group)
         page = client.get("/").text
-        assert "tell Soccer-Cam how big the field is" in page
-        assert "Waiting for the field size" in page
-        assert client.get("/api/waiting-games").json()["field_size"] == [GROUP]
+        assert "Field taken as full size." in page and "Add the real size" in page
 
-        client.post(f"/recordings/{GROUP}/field/skip")
+        client.post(f"/recordings/{GROUP}/field", data={"field_kind": "11v11"})
 
-        page = client.get("/").text
-        assert "tell Soccer-Cam how big the field is" not in page
-        assert "Processed as full size." in page
-        assert client.get("/api/waiting-games").json()["field_size"] == []
-    assert field_setup.read_answer(group) == {"without_size": True}
-    assert _status(group) == "trimmed"
+        assert "Field taken as full size." not in client.get("/").text
 
 
 def test_adding_the_size_to_a_finished_game_processes_it_again(tmp_path):
     group = _recording(tmp_path, status="complete")
-    field_setup.save_answer(group, tmp_path, None)
     with _client(tmp_path) as client:
         page = client.get(f"/recordings/{GROUP}/field").text
         assert "Save and process again" in page
-        assert "Go on without the size" not in page
         empty = client.post(f"/recordings/{GROUP}/field", data={})
         assert empty.status_code == 422 and _status(group) == "complete"
         client.post(f"/recordings/{GROUP}/field", data={"field_kind": "small"})
@@ -479,8 +441,9 @@ def test_adding_the_size_to_a_finished_game_processes_it_again(tmp_path):
     assert field_setup.read_answer(group)["field_size_m"]["length"] == 30.0
 
 
-def test_the_same_size_again_changes_nothing(tmp_path):
-    group = _recording(tmp_path, status="complete")
+@pytest.mark.parametrize("status", ["complete", "pipeline_failed"])
+def test_the_same_size_again_only_helps_a_game_that_failed(tmp_path, status):
+    group = _recording(tmp_path, status=status)
     field_setup.save_answer(group, tmp_path, SIZE)
     url = f"/recordings/{GROUP}/field"
     same = {"field_length": "30", "field_width": "20", "field_unit": "yards"}
@@ -489,8 +452,10 @@ def test_the_same_size_again_changes_nothing(tmp_path):
         for value in ('value="30"', 'value="20"', 'value="yards" selected'):
             assert value in page
         said = client.post(url, data=same | {"field_remember": "1"}).text
-    assert "the same as before" in said
-    assert _status(group) == "complete" and read_reprocess_request(group) is None
+    finished = status == "complete"
+    assert ("the same as before" in said) is finished
+    assert (read_reprocess_request(group) is None) is finished
+    assert _status(group) == (status if finished else "pipeline_queued_reprocess")
     assert field_setup.remembered_size(tmp_path, "hawks @ home") == SIZE
 
 
@@ -507,11 +472,8 @@ def test_the_size_cannot_change_while_it_is_used_or_gone(
     group = _recording(tmp_path, status=status)
     _reached(group, **steps_reached)
     with _client(tmp_path) as client:
-        for path in ("field", "field/skip"):
-            sent = client.post(
-                f"/recordings/{GROUP}/{path}", data={"field_kind": "small"}
-            )
-            assert sent.status_code == 409
+        sent = client.post(f"/recordings/{GROUP}/field", data={"field_kind": "small"})
+        assert sent.status_code == 409
     assert field_setup.read_answer(group) == {}
 
 
@@ -522,16 +484,3 @@ def test_the_size_can_be_given_while_the_ball_is_searched_for(tmp_path):
         client.post(f"/recordings/{GROUP}/field", data={"field_kind": "9v9"})
     assert field_setup.read_answer(group)["field_size_m"]["length"] == 68.6
     assert _status(group) == "trimmed"
-
-
-def test_the_tray_tells_about_the_size_apart_from_the_details(tmp_path):
-    told: list[list[str]] = []
-    poller = waiting_games.WaitingGamesPoller(
-        lambda: "", told.append, told=tmp_path / "told.json"
-    )
-    for names in ([GROUP], [GROUP], [GROUP + "/field"], [GROUP + "/field"]):
-        poller.look(names)
-    assert told == [[GROUP], [GROUP + "/field"]]
-    title, text, page = waiting_games.message(told[1])
-    assert title == "How big is the field?" and "Saturday 3 October" in text
-    assert page == f"/recordings/{GROUP}/field"

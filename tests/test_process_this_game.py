@@ -305,7 +305,7 @@ def test_shared_teams_keep_choose_game(tmp_path):
     with _client(tmp_path, ttt=ttt) as client:
         assert "Process this game" not in client.get("/").text
         assert _send(client).status_code == 409
-        assert client.get("/api/waiting-games").json()["waiting"] == []
+        assert client.get("/api/waiting-games").json() == {"waiting": []}
 
 
 # ---- The phone ------------------------------------------------------------------
@@ -485,9 +485,9 @@ def test_the_tray_asks_which_games_wait(tmp_path):
     done = _recording(tmp_path, OTHER)
     _status(done, "complete")
     with _client(tmp_path) as client:
-        assert client.get("/api/waiting-games").json()["waiting"] == [GROUP]
+        assert client.get("/api/waiting-games").json() == {"waiting": [GROUP]}
         _send(client)
-        assert client.get("/api/waiting-games").json()["waiting"] == []
+        assert client.get("/api/waiting-games").json() == {"waiting": []}
 
 
 def test_each_recording_is_told_once_even_after_a_restart(tmp_path):

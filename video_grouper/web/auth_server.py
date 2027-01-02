@@ -396,10 +396,7 @@ def _scan_games(storage_path: Path) -> list[dict]:
                 "current_strength": current_strength,
                 "running": is_pipeline_running(child),
                 "pipeline_steps": pipeline_step_statuses(child),
-                "needs_field_size": _needs_field_size(child, data.get("status")),
-                "without_field_size": bool(
-                    field_setup.read_answer(child).get("without_size")
-                ),
+                "taken_as_full_size": field_setup.taken_as_full_size(child),
                 "has_schedule_choice": bool(data.get("ttt_shared_game")),
                 "game_review_required": bool(data.get("ttt_game_review_required")),
                 "match_info_populated": data.get("status") == "combined"
@@ -408,15 +405,6 @@ def _scan_games(storage_path: Path) -> list[dict]:
         )
     games.sort(key=lambda g: g["name"], reverse=True)
     return games
-
-
-def _needs_field_size(group: Path, status: str | None) -> bool:
-    """It goes on once someone says how big the field is."""
-    from video_grouper.pipeline.reprocess import QUEUED_REPROCESS_STATUS
-
-    return status in ("trimmed", QUEUED_REPROCESS_STATUS) and field_setup.is_waiting(
-        group
-    )
 
 
 def _match_info_populated(group: Path, storage_path: Path) -> bool:
@@ -455,17 +443,8 @@ def _waiting_for_me(
     storage: Path, games: list[dict], *, shared_routing: bool
 ) -> dict[str, overview.Need]:
     """By name, the games that only go on once the person has answered."""
-    size = {
-        g["name"]: overview.Need(
-            "tell Soccer-Cam how big the field is.",
-            f"/recordings/{quote(g['name'])}/field",
-            "Add the field size",
-        )
-        for g in games
-        if g.get("needs_field_size")
-    }
     if shared_routing:
-        return size | {
+        return {
             g["name"]: overview.Need(
                 "choose which game this is.",
                 f"/recordings/{quote(g['name'])}/game",
@@ -474,7 +453,7 @@ def _waiting_for_me(
             for g in games
             if g["status"] == "combined" and g.get("game_review_required")
         }
-    return size | {
+    return {
         name: overview.Need(
             "tell Soccer-Cam who played.",
             f"/recordings/{quote(name)}/details",
@@ -1241,7 +1220,7 @@ def _configured_pipeline_steps(config_path: Path | None) -> list[str]:
 
 
 def _asks_field_size(config_path: Path | None) -> bool:
-    """Games are processed in a way that needs the field size from someone."""
+    """Games are processed in a way that uses the size of the field."""
     if config_path is None or not Path(config_path).exists():
         return False
     try:
@@ -2469,10 +2448,7 @@ def create_app(
     def waiting_games() -> dict[str, list[str]]:
         """For the tray. With shared teams, "Choose game" is the way instead."""
         return {
-            "waiting": [] if _shares_teams() else game_details.waiting_games(storage),
-            "field_size": sorted(
-                g["name"] for g in _scan_games(storage) if g["needs_field_size"]
-            ),
+            "waiting": [] if _shares_teams() else game_details.waiting_games(storage)
         }
 
     def _not_waiting() -> Response:
@@ -2686,8 +2662,11 @@ def create_app(
         if page.status_code != 200:
             return page
         known = field_setup.read_answer(group_dir).get("field_size_m")
+        status = DirectoryState(str(group_dir), str(storage)).status
         if field_setup.same_size(known, size):
             size = known
+        # A run with this size that failed or was cancelled made no video with it.
+        if size is known and status not in ("pipeline_failed", "pipeline_cancelled"):
             then = "It's the same as before, so the video stays as it is."
         else:
             then = ""
@@ -2700,21 +2679,6 @@ def create_app(
                 else "Soccer-Cam goes on by itself."
             )
         token = _add_flash("ok", f"The field size is saved. {then}")
-        return RedirectResponse(f"/?flash={token}#games", status_code=303)
-
-    @app.post("/recordings/{name}/field/skip")
-    def go_on_without_size(name: str) -> Response:
-        group_dir = _recording(name)
-        page = _field_page(group_dir, {})
-        if page.status_code != 200:
-            return page
-        if not field_setup.read_answer(group_dir):
-            field_setup.save_answer(group_dir, storage, None)
-        token = _add_flash(
-            "ok",
-            "Soccer-Cam will go on and treat the field as full size. Add the field size "
-            "here when you know it to process the game again.",
-        )
         return RedirectResponse(f"/?flash={token}#games", status_code=303)
 
     @app.post("/recordings/{name}/test-recording")
@@ -2755,7 +2719,10 @@ def create_app(
         # running here, the user must Cancel first — the runner can't
         # mid-flight swap configs cleanly and a queued "next config"
         # would silently shadow whatever the in-flight run produces.
-        from video_grouper.pipeline.reprocess import is_pipeline_running
+        from video_grouper.pipeline.reprocess import (
+            is_pipeline_running,
+            replacement_owed,
+        )
 
         if is_pipeline_running(group_dir):
             raise HTTPException(
@@ -2779,6 +2746,7 @@ def create_app(
             "skip_detect": skip_detect,
             "requested_at": datetime.now(UTC).isoformat(),
             "requested_by": "tray",
+            "replace_upload": bool(replacement_owed(group_dir)),
         }
         (group_dir / "reprocess_request.json").write_text(
             json.dumps(payload), encoding="utf-8"

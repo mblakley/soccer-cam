@@ -14,6 +14,7 @@ from pydantic import BaseModel, Field
 from video_grouper.inference.camera_planner import save_camera_path
 from video_grouper.inference.field_size import (
     FORMATS,
+    NO_SIZE_GIVEN,
     FieldSize,
     ball_for_length,
 )
@@ -43,11 +44,9 @@ MIN_PIXELS_ACROSS = 900
 class ClipFramerSettings(BaseModel):
     select_clip_framer: bool | None = None
     # The size of the field. What a person said for the recording (pipeline/field_setup.py) comes first, then a
-    # size kept with the outline, then the format. There is no default: a size is never assumed.
+    # size kept with the outline, then the format. With none of them it is taken as 11v11, and the plan says so.
     select_field_size_m: dict[str, Any] | None = None
     select_framer_field_format: Literal["11v11", "9v9", "7v7", "small"] | None = None
-    # The person chose to go on without a size: the field is taken as full size.
-    select_without_field_size: bool = False
     select_framer_fps: float | None = Field(default=None, gt=0)
     select_framer_global_offset: int = Field(default=0, ge=0)
     select_framer_observation_start: int = Field(default=0, ge=0)
@@ -101,12 +100,8 @@ def field_size_for_clip(field: dict, settings: ClipFramerSettings) -> FieldSize:
                 "clip framer: field size and ball diameter must be positive and finite"
             )
         return size
-    source = f"prior:{field_format}"
-    if field_format is None:
-        if not settings.select_without_field_size:
-            raise ValueError("clip framer: the size of the field is not known")
-        field_format, source = "11v11", "prior:11v11 (no size given)"
-    prior = FORMATS[field_format]
+    source = f"prior:{field_format}" if field_format else NO_SIZE_GIVEN
+    prior = FORMATS[field_format or "11v11"]
     return FieldSize(*prior.nominal, source, prior.length, prior.width, prior.ball_m)
 
 
