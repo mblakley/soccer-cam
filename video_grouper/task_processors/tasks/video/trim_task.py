@@ -168,7 +168,8 @@ class TrimTask(BaseFfmpegTask):
         Args:
             group_dir: Directory containing the combined video
             match_info: MatchInfo object with timing information
-            trim_end_enabled: Whether to include end time trimming
+            trim_end_enabled: Whether to include end time trimming. An end a
+                person set is always used.
 
         Returns:
             TrimTask instance
@@ -177,7 +178,7 @@ class TrimTask(BaseFfmpegTask):
         start_time = match_info.get_start_offset()  # This returns HH:MM:SS format
 
         end_time = None
-        if (
+        if getattr(match_info, "end_entered", False) is True or (
             trim_end_enabled
             and getattr(match_info, "full_capture", False) is not True
             and getattr(match_info, "entered", False) is not True

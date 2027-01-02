@@ -16,18 +16,29 @@ from __future__ import annotations
 import argparse
 import functools
 import http.server
+import json
 import shutil
 import socketserver
 import tempfile
 import webbrowser
 from dataclasses import replace
+from datetime import timedelta
 from pathlib import Path
 from typing import Any
 
 from pydantic import ValidationError
 
+from video_grouper.pipeline import field_outline
 from video_grouper.utils.config import CameraConfig, Config
-from video_grouper.web import chrome, waiting_page
+from video_grouper.web import (
+    chrome,
+    field_page,
+    game_details,
+    games_picker,
+    outline_page,
+    overview,
+    waiting_page,
+)
 from video_grouper.web.setup.getting_started import render_getting_started
 
 # Representative live state: one connected camera, work in flight, so the
@@ -239,7 +250,6 @@ def render_all() -> dict[str, str]:
     from video_grouper.web import (
         auth_server,
         config_editor,
-        overview,
         stitch_calibration,
     )
     from video_grouper.web.setup import router as setup_router
@@ -447,6 +457,62 @@ def render_all() -> dict[str, str]:
     group = "2026.08.22-09.30.00"
     from video_grouper.web.auth_server import _scheduled_game_form
 
+    details = {
+        "my_team": "Northside U12",
+        "opponent": "",
+        "location": "Home",
+        "kickoff": "",
+    }
+    morning = game_details.group_start(group)
+    spans = [(morning, morning + timedelta(hours=3), 0.0)]
+    pages["process-this-game.html"] = chrome.notice_page(
+        "Soccer Cam",
+        "Process this game",
+        game_details.render_form(group, spans, details, ask_size=True),
+        extra_css=games_picker.CSS,
+        extra_js=games_picker.JS,
+    )
+    pages["several-games.html"] = chrome.notice_page(
+        "Soccer Cam",
+        "Process this game",
+        game_details.render_form(
+            group,
+            spans,
+            details
+            | {
+                "games": json.dumps(
+                    [
+                        {"opponent": "Lakeside", "start": 540, "end": 4800},
+                        {"opponent": "Riverton", "start": 6000, "end": 10500},
+                    ]
+                )
+            },
+            ask_size=True,
+        ),
+        extra_css=games_picker.CSS,
+        extra_js=games_picker.JS,
+    )
+    for name, finished in (
+        ("field-size.html", False),
+        ("field-size-finished.html", True),
+    ):
+        pages[name] = chrome.notice_page(
+            "Soccer Cam",
+            "Field size",
+            field_page.render_page(
+                group, overview.when(group), {}, {}, finished=finished
+            ),
+        )
+    for name, drawn in (("field-outline.html", True), ("field-draw.html", False)):
+        pages[name] = outline_page.page(
+            outline_page.render(
+                group,
+                field_outline.starting_outline(7680, 2160),
+                (7680, 2160),
+                drawn=drawn,
+                finished=True,
+            )
+        )
     pages["choose-game.html"] = chrome.notice_page(
         "Soccer Cam",
         "Choose a game",

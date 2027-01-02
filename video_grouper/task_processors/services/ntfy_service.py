@@ -404,6 +404,12 @@ class NtfyService:
         }
         self._save_state()
 
+    def forget_processed(self, group_dir: str) -> None:
+        """Questions about a directory may be asked again."""
+        if group_dir in self._processed_dirs:
+            self._processed_dirs.discard(group_dir)
+            self._save_state()
+
     def clear_pending_task(self, group_dir: str) -> None:
         """Clear pending task status for a directory."""
         if group_dir in self._pending_tasks:

@@ -34,7 +34,7 @@ from typing import TYPE_CHECKING, Any
 from pydantic import TypeAdapter, ValidationError
 
 from video_grouper.integrations.recordings import StepReport
-from video_grouper.pipeline import create_step, get_step_meta
+from video_grouper.pipeline import create_step, field_setup, get_step_meta
 from video_grouper.pipeline.base import StepContext, StepSpec
 from video_grouper.pipeline.manifest import PipelineManifest
 
@@ -71,7 +71,8 @@ class PipelineResult:
 
     - ``complete``: every step finished and the final output exists.
     - ``awaiting``: stopped at a step that must run in ``awaiting_runtime``
-      (cross-session handoff); not an error.
+      (cross-session handoff), or that came back to use an answer given
+      meanwhile (``new_answer``); not an error.
     - ``cancelled``: a ``cancel_request.json`` marker was observed
       between steps; the in-flight step completed but no further steps
       ran. The pipeline_processor reports this back to the dashboard.
@@ -193,6 +194,17 @@ class PipelineRunner:
             )
 
         dirty = False
+        # What this run used of each step's settings, to notice a new answer.
+        used: list[tuple[StepSpec, str]] = []
+
+        def answered_since() -> bool:
+            return any(
+                fingerprint(field_setup.with_answer(s, ctx.group_dir, ctx.storage_path))
+                != was
+                for s, was in used
+            )
+
+        start_over = PipelineResult("awaiting", awaiting_runtime="new_answer")
 
         # Cancel marker check: between steps, NOT mid-step. A long-running
         # step (PyAV decode, ONNX inference) keeps going to completion;
@@ -216,7 +228,15 @@ class PipelineRunner:
                     failed_step=spec.step_id,
                     error="cancelled by user request",
                 )
+            if answered_since():
+                logger.info("pipeline: a new answer came in; going back to its step")
+                return start_over
+            # Looked up here, not before the first step, so a size given while the
+            # ball was being searched for still counts.
+            asked_for = spec
+            spec = field_setup.with_answer(spec, ctx.group_dir, ctx.storage_path)
             fp = fingerprint(spec)
+            used.append((asked_for, fp))
 
             # Resume: skip an unchanged, already-complete step whose outputs survive.
             if (
@@ -370,6 +390,9 @@ class PipelineRunner:
             await self._report_step(spec.step_id, spec.type, "complete")
             logger.info("pipeline: step %s complete", spec.step_id)
 
+        if answered_since():
+            logger.info("pipeline: a new answer came in; going back to its step")
+            return start_over
         out = manifest.output_path
         if not _nonempty_file(out):
             culprit = self.specs[-1] if self.specs else None
@@ -388,7 +411,10 @@ class PipelineRunner:
             stabilization_request_id=(
                 req.request_id
                 if req is not None
-                and any(spec.type == "motion_analysis" for spec in specs)
+                and (
+                    req.replace_upload
+                    or any(spec.type == "motion_analysis" for spec in specs)
+                )
                 else None
             ),
         )

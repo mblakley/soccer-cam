@@ -1,5 +1,26 @@
 # Current Status
 
+## 2027-01-01 — Games confirmed in Team Tech Tools are followed
+
+- For a joined recording Soccer-Cam reads which games a manager confirmed. One game: the whole recording is that game.
+  Several: a video of each, every part registered before anything is cut. Games set on Soccer-Cam's own page are
+  registered the same way. Confirmed games that don't fit the recording can be entered there instead. The check-in says that this install can do it (`can_split_recordings`).
+- Requests: one read when a recording is joined, then one only when the schedule counter has moved, and one for each
+  waiting recording after a restart. For a split, one more for each game. No timer.
+- When more than one scheduled game was on during a recording, Soccer-Cam no longer takes the nearest one, also with
+  phone questions on. The recording waits for a person, here or in Team Tech Tools, and the phone gets one message.
+- A moved schedule counter now also ends the wait before the next look for a scheduled game.
+- Not with one camera shared by several teams: there the game is chosen on Soccer-Cam's page first.
+- Tested against a stand-in for Team Tech Tools that follows the agreed contract, not against the real one.
+
+## 2027-01-01 — One recording can hold several games
+
+- "Process this game" has *Add another game*. Each game gets an opponent and a start and end, set on a slider with a
+  still of that moment. Each then has its own folder, cut, title and upload; what is between the games is not
+  processed. An end set there always cuts, also with `trim_end_enabled` off. Design in `docs/FIELD_AND_GAMES.md`.
+- Tested with a made-up recording: joined, split in the browser page, and cut into two videos that start and end where
+  they were set. Not tried on a real morning with two games.
+
 ## 2027-01-01 — A save of a recording's state no longer undoes what another part wrote
 
 - The downloader keeps its copy of a recording's `state.json` for a whole download, and its saves wrote that copy back
@@ -13,6 +34,23 @@
   a second, and a save that still fails no longer makes the next one undo newer changes.
 - A "not a game" answer, a restart and a reprocess now change `state.json` under its lock and replace it whole. A restart
   that could not open the file used to start it over without its files.
+
+## 2027-01-01 — The field outline can be looked at and corrected
+
+- The Status page offers a still with the outline on it. A person confirms it, or drags the corners, and the recording
+  is processed again with that outline. When no field is found, they can show where it is.
+- A size or an outline saved while the recording is being processed is used: after its current step the pipeline goes
+  back to the first step that would now run differently.
+- Tested with a made-up field in a browser, by dragging the corners: all ten points came out within 0.1 px of the real
+  line. Not tried on a real recording yet.
+
+## 2027-01-01 — The size of the field can be given and corrected
+
+- "Process this game" and the Status page take the size of the field, and the camera planner uses it. Nothing waits for
+  it: without one the field is taken as 95 x 60 m, as before, and the Status page says so beside the game. A size given
+  for a finished game plans the camera again and replaces the uploaded video. DECISIONS, same date; design and the next
+  parts (outline, several games in one recording) in `docs/FIELD_AND_GAMES.md`.
+- Tested with made-up recordings and stand-in steps. No film of a real recording was made with a given size yet.
 
 ## 2027-01-01 — A recording made close to the near line can be planned
 

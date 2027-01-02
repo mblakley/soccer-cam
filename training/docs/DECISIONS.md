@@ -6,6 +6,46 @@ Append-only. Never delete entries — if a decision is reversed, add a new entry
 third-party detector file names use the generic `ball_detector` name. Text-only rename; no entry's
 content or decision changed.*
 
+## 2027-01-01: A game split off from a recording is its own folder
+
+**Decided.** One recording with several games becomes several folders: the first game stays, each other game gets a
+folder with a hard link of the joined video. Cutting, processing, titles, uploads, clips and archiving all treat a
+folder as one game, and keep doing so unchanged. Several games inside one folder would have needed a list of games in
+each of them.
+
+**Consequence.** Archiving copies the joined video once per game. The camera files stay in the recording's folder, so a
+game whose own joined video is gone can only be made again while the recording's is there.
+
+## 2027-01-01: A person can correct the field outline, and is always offered to
+
+**Decided.** The Status page offers the outline of every recording until someone confirmed or corrected it. No
+confidence threshold decides that: on an indoor pitch the model was wrong with a mean confidence of 0.89, in all of
+eight runs, and the planar fit error does not separate good outlines from wrong ones. It does not hold processing
+back, because most outlines are right.
+
+**Chosen.** The person places four corners. The six points between them are worked out with the panorama projection of
+`world_geometry.py`, so they are exact quarters of the touchlines; the points the model finds are not (see
+`MAX_REPROJ_ERROR_PX`). Each can still be moved. An outline holds for one recording only: the camera can have moved.
+
+**Not measured.** What the planner makes of a field with a corner outside the picture, where the point is put at the
+picture's edge. How well people place corners.
+
+## 2027-01-01: The field size is never required, and can always be corrected
+
+**Decided (Mark).** "We should NOT be assuming a field size, and we should be able to roughly detect the field size
+from the image", and then: "The field size should not be required information for soccer-cam to function."
+`select_framer_field_format` has no default any more. What a person gave comes first; with no size from anywhere the
+field is still taken as 95 x 60 m, the plan says so (`prior:11v11 (no size given)`), and the Status page shows it with
+a way to correct it. The design is in `docs/FIELD_AND_GAMES.md`. Working the size out from the picture is a change of
+its own.
+
+**Chosen.** A size given later plans the camera again and replaces the uploaded video; the ball search is not repeated.
+A size is used again for other games only when the person asks for that, because one place can have fields of several
+sizes. 3v3 to 5v5 is a kind of its own.
+
+**Not covered.** `ball_detect`, the confirmation of weak finds, the recovery of lost stretches and the older selector
+still build the field at 95 x 60 m. Their limits were tuned at that size; the real size has to be measured there first.
+
 ## 2026-12-30: Test sets are never training labels
 
 **Decision.** A labelling set named `__test_` or `__oldcam_` is a test set. Its answers are never merged into a game's

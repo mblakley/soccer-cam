@@ -197,6 +197,8 @@ class DirectoryState:
         self.ttt_game_review_required = False
         # Shared routing decided (or is deciding) this group's destination.
         self.ttt_shared_routing = False
+        # The folder of the recording this game was split off from.
+        self.part_of: str | None = None
 
         # Validate directory name format before proceeding
         dir_name = os.path.basename(directory_path)
@@ -236,6 +238,7 @@ class DirectoryState:
                         self.ttt_shared_routing = bool(
                             state_data.get("ttt_shared_routing")
                         )
+                        self.part_of = state_data.get("part_of")
 
                         self._remember_group()
 
