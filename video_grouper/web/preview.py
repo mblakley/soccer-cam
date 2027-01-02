@@ -494,7 +494,7 @@ def render_all() -> dict[str, str]:
     )
     for name, answer, finished in (
         ("field-size.html", {}, False),
-        ("field-size-finished.html", {"without_size": True}, True),
+        ("field-size-finished.html", {}, True),
     ):
         pages[name] = chrome.notice_page(
             "Soccer Cam",

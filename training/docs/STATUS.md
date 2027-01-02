@@ -31,14 +31,12 @@
 - Tested with a made-up field in a browser, by dragging the corners: all ten points came out within 0.1 px of the real
   line. Not tried on a real recording yet.
 
-## 2027-01-01 — Soccer-Cam asks how big the field is
+## 2027-01-01 — The size of the field can be given and corrected
 
-- The camera planner no longer takes 95 x 60 m when nobody gave a size. "Process this game" asks, and a recording
-  without a size waits before `ball_select`, after the ball search. The Status page, the tray and the phone ask for it.
-  A person can go on without it, and gets the game processed again once the size is given. DECISIONS, same date;
-  design and the next parts (outline, several games in one recording) in `docs/FIELD_AND_GAMES.md`.
-- After an upgrade this holds for recordings that are still to be planned and for those processed again. Finished
-  games are left alone.
+- "Process this game" and the Status page take the size of the field, and the camera planner uses it. Nothing waits for
+  it: without one the field is taken as 95 x 60 m, as before, and the Status page says so beside the game. A size given
+  for a finished game plans the camera again and replaces the uploaded video. DECISIONS, same date; design and the next
+  parts (outline, several games in one recording) in `docs/FIELD_AND_GAMES.md`.
 - Tested with made-up recordings and stand-in steps. No film of a real recording was made with a given size yet.
 
 ## 2027-01-01 — A recording made close to the near line can be planned

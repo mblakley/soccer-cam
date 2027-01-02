@@ -9,7 +9,8 @@ fix a field's shape only up to scale, so a size comes from one of, in order:
 2. the age group's format: the team's birth year and the game's date give the U-age, which gives
    the format (11v11 from U13, 9v9 at U11-U12, 7v7 at U9-U10) and its size range.
 
-Soccer-Cam itself has no age group to go by, so it asks the person (``pipeline/field_setup.py``).
+Soccer-Cam itself has no age group to go by. A person can give the size (``pipeline/field_setup.py``);
+without one the field is taken as 11v11, and the source says so (:data:`NO_SIZE_GIVEN`).
 
 A prior is labelled as such (``source`` starts with ``prior:``) so every metric result can say
 which kind of size it stands on.
@@ -23,9 +24,12 @@ from dataclasses import dataclass
 # framer assumed for every game before per-game sizes. 7v7: U.S. Soccer's small-sided standard
 # (55-65 x 35-45 yd). 9v9: U.S. Soccer's small-sided standard (70-80 x 45-55 yd). Nominal at
 # the middle of each small-sided range. small: 3v3 to 5v5, indoors too. From U.S. Soccer's shortest
-# 4v4 field (25 x 15 yd) to the largest futsal court (42 x 25 m), so its nominal says little. Ball: size 5 (0.22 m) from U13, size 4 (about 0.205 m,
-# 63.5-66 cm round) below.
+# 4v4 field (25 x 15 yd) to the largest futsal court (42 x 25 m), so its nominal says little.
+# Ball: size 5 (0.22 m) from U13, size 4 (about 0.205 m, 63.5-66 cm round) below.
 BALL_SIZE_5_M = 0.22
+
+#: The source of the 11v11 size used when nobody gave one.
+NO_SIZE_GIVEN = "prior:11v11 (no size given)"
 
 
 @dataclass(frozen=True)

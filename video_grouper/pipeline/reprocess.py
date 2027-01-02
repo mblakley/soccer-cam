@@ -500,7 +500,8 @@ def make_video_again(group_dir: Path, *, requested_by: str) -> bool:
     (Path(group_dir) / REPROCESS_REQUEST_FILENAME).write_text(
         request.model_dump_json(exclude_none=True), encoding="utf-8"
     )
-    return finished and nudge_to_reprocess(group_dir)
+    # Looked at again: it may have finished since.
+    return nudge_to_reprocess(group_dir)
 
 
 def invalidate_pipeline_from(
@@ -920,12 +921,6 @@ def restart_progress(group_dir: Path, receipt: dict) -> dict:
     )
     if running:
         return out("running", step=running)
-    from video_grouper.pipeline import field_setup
-
-    if field_setup.is_waiting(group_dir):
-        # Shown with a period after it.
-        step = f"waiting for {field_setup.WAITING_FOR.removesuffix('.')}"
-        return out("running", step=step)
     return out("running", step=_STEP_BY_STATUS.get(status, receipt.get("from_step")))
 
 

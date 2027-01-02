@@ -25,8 +25,6 @@ from video_grouper.pipeline.steps.render import (
     config_for_camera_path,
 )
 
-FULL_SIZE = {"length": 95.0, "width": 60.0}
-
 
 def test_frozen_clip_uses_original_grid_sources_and_projection(tmp_path, monkeypatch):
     art = {
@@ -51,10 +49,7 @@ def test_frozen_clip_uses_original_grid_sources_and_projection(tmp_path, monkeyp
         select_framer_end=15,
     )
     field = tmp_path / "field_polygon.json"
-    field.write_text(
-        json.dumps({"polygon": [[100, 150]] * 10, "field_size_m": FULL_SIZE}),
-        encoding="utf-8",
-    )
+    field.write_text(json.dumps({"polygon": [[100, 150]] * 10}), encoding="utf-8")
 
     def plan(obs, near, start, end, **kwargs):
         assert (start, end) == (71147, 71155)
@@ -176,10 +171,7 @@ def test_the_view_reaches_the_camera_planner(
     art["frames"] = {str(i): [[1822, 438, 0.329, 8]] for i in (0, 4, 8)}
     art["people"] = {str(i): [[90, 110, 110, 220]] for i in (0, 4, 8)}
     field = tmp_path / "field_polygon.json"
-    field.write_text(
-        json.dumps({"polygon": [[100, 150]] * 10, "field_size_m": FULL_SIZE}),
-        encoding="utf-8",
-    )
+    field.write_text(json.dumps({"polygon": [[100, 150]] * 10}), encoding="utf-8")
     asked = {}
 
     def plan(obs, near, start, end, **kwargs):
@@ -215,10 +207,7 @@ def test_which_far_balls_are_doubted_reaches_the_ball_path(
     art["frames"] = {str(i): [[1822, 438, 0.329, 8]] for i in (0, 4, 8)}
     art["people"] = {str(i): [[90, 110, 110, 220]] for i in (0, 4, 8)}
     field = tmp_path / "field_polygon.json"
-    field.write_text(
-        json.dumps({"polygon": [[100, 150]] * 10, "field_size_m": FULL_SIZE}),
-        encoding="utf-8",
-    )
+    field.write_text(json.dumps({"polygon": [[100, 150]] * 10}), encoding="utf-8")
     asked = {}
 
     def plan(obs, near, start, end, **kwargs):
@@ -246,10 +235,7 @@ def test_holding_where_the_ball_left_is_asked_only_when_set(
     art["frames"] = {str(i): [[1822, 438, 0.329, 8]] for i in (0, 4, 8)}
     art["people"] = {str(i): [[90, 110, 110, 220]] for i in (0, 4, 8)}
     field = tmp_path / "field_polygon.json"
-    field.write_text(
-        json.dumps({"polygon": [[100, 150]] * 10, "field_size_m": FULL_SIZE}),
-        encoding="utf-8",
-    )
+    field.write_text(json.dumps({"polygon": [[100, 150]] * 10}), encoding="utf-8")
     asked = {}
 
     def plan(obs, near, start, end, **kwargs):
@@ -270,9 +256,7 @@ def test_holding_moves_the_camera_and_leaves_the_balls_track_alone(tmp_path):
         [5805, 454], [4427, 245], [3714, 203], [3253, 227], [2318, 322],
     ]  # fmt: skip
     field = tmp_path / "field_polygon.json"
-    field.write_text(
-        json.dumps({"polygon": outline, "field_size_m": FULL_SIZE}), encoding="utf-8"
-    )
+    field.write_text(json.dumps({"polygon": outline}), encoding="utf-8")
     # a ball runs to the near left corner, is out of sight for 8 s, and runs back
     places = {t: 1900 - 8 * t for t in range(0, 201, 8)}
     places |= {t: 300 + 8 * (t - 360) for t in range(360, 561, 8)}
@@ -327,7 +311,7 @@ def _plan_a_ball_along_the_middle(folder, outline):
         json.dumps(
             {
                 "polygon": np.asarray(outline).tolist(),
-                "field_size_m": FULL_SIZE,
+                "field_size_m": {"length": 95.0, "width": 60.0},
             }
         ),
         encoding="utf-8",
