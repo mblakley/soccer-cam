@@ -893,7 +893,9 @@ def restart_progress(group_dir: Path, receipt: dict) -> dict:
     from video_grouper.pipeline import field_setup
 
     if field_setup.is_waiting(group_dir):
-        return out("running", step="waiting for the field size")
+        # Shown with a period after it.
+        step = f"waiting for {field_setup.WAITING_FOR.removesuffix('.')}"
+        return out("running", step=step)
     return out("running", step=_STEP_BY_STATUS.get(status, receipt.get("from_step")))
 
 

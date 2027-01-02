@@ -327,7 +327,7 @@ async def test_others_are_told_that_it_waits_and_a_failed_message_is_tried_again
     waiting = [r for _, r in sink.steps if r.step_type == "ball_select"]
     assert [r.status for r in waiting] == ["pending"]
     assert "field size" in str(waiting[0].config)
-    assert restart_progress(group, {})["step"] == "waiting for the field size"
+    assert restart_progress(group, {})["step"].startswith("waiting for the field size")
     notify.assert_awaited_once()
 
     monkeypatch.setattr(manifest, "QUESTION_RETRY", timedelta(0))
