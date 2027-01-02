@@ -29,7 +29,8 @@ final class Scout implements Relay.Follower {
     private final RtspSource.Login login;
     private final Route route;
     private final Reader reader;
-    private final boolean[] field;
+    private volatile boolean[] field;
+    private boolean[] used;
     private final Relay.CutSettings view;
     private volatile RtspSource source;
     private volatile boolean stopped;
@@ -49,6 +50,11 @@ final class Scout implements Relay.Follower {
 
         @Override
         public boolean picture(ByteBuffer brightness, int stride, int width, int height, long timeMs) {
+            boolean[] now = field;
+            if (now != used) {
+                used = now;
+                finder.field(now);
+            }
             finder.picture(Shrink.grey(brightness, stride, width, height, Outline.WIDTH, Outline.HEIGHT), timeMs);
             looked++;
             if (finder.sure()) {
@@ -69,13 +75,19 @@ final class Scout implements Relay.Follower {
     }
 
     @Override
+    public void field(boolean[] to) {
+        field = to;
+    }
+
+    @Override
     public void start() {
         new Thread(this::run, "scout").start();
     }
 
     private void run() {
         while (!stopped) {
-            finder = new PlayFinder(Outline.WIDTH, Outline.HEIGHT, view.widest(), field, new PlayFinder.Settings());
+            used = field;
+            finder = new PlayFinder(Outline.WIDTH, Outline.HEIGHT, view.widest(), used, new PlayFinder.Settings());
             next = 0;
             try {
                 RtspSource from = new RtspSource(address, login, route);

@@ -14,7 +14,21 @@ final class Outline {
     /** Along the near touchline people stand outside the field and reach into it: leave out a strip. */
     private static final int NEAR_STRIP = 15;
 
+    /** A look at the live picture holds this long for a stream that has not begun yet. */
+    private static final long LOOK_MS = 10 * 60_000;
+    /**
+     * When the person set the outline, or said that the last one still fits, on a live picture; 0 when it is to be asked. A
+     * stream that goes live uses it up: the camera may stand somewhere else for the next one. One that starts without it follows
+     * over the whole picture, never with an outline from before.
+     */
+    static volatile long checkedMs;
+
     private Outline() {}
+
+    /** Whether something done on the live picture at `thenMs` still counts. 0 is never. */
+    static boolean recent(long thenMs, long nowMs) {
+        return thenMs != 0 && nowMs - thenMs < LOOK_MS;
+    }
 
     /** False when the points were tapped in another order. Positions are from 0 to 1. */
     static boolean possible(double[][] p) {
@@ -59,6 +73,13 @@ final class Outline {
         }
         return right < 0 ? null
                 : new double[] {(double) left / WIDTH, (double) top / HEIGHT, (right + 1.0) / WIDTH, (bottom + 1.0) / HEIGHT};
+    }
+
+    /** For a stream that starts before the person has set an outline: the whole picture. */
+    static boolean[] whole() {
+        boolean[] all = new boolean[WIDTH * HEIGHT];
+        java.util.Arrays.fill(all, true);
+        return all;
     }
 
     /** The field for PlayFinder: 480x135, true where movement counts. */

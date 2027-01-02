@@ -9,12 +9,17 @@ import java.util.List;
  * the follower has seen where the play went, so the view is there in time instead of arriving late.
  */
 final class HoldBack {
-    private final long holdMs;
+    private long holdMs;
     private final ArrayDeque<Frame> kept = new ArrayDeque<>();
     private long newest = Long.MIN_VALUE;
 
     HoldBack(long holdMs) {
         this.holdMs = holdMs;
+    }
+
+    /** From now on keeps everything this long. Longer: nothing is lost, it only comes out later. */
+    void hold(long ms) {
+        holdMs = ms;
     }
 
     /** Takes what just arrived and gives back what is old enough now, in the order it came. */

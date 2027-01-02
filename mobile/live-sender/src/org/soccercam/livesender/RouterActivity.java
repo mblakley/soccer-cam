@@ -29,6 +29,7 @@ public final class RouterActivity extends Activity {
 
     /** Never saved: typed once each time the app runs. */
     private static String adminPassword = "";
+    private static final int SIGN_IN = 1;
 
     private interface Work {
         /** Runs off the screen's thread; what it returns then runs on it. */
@@ -53,6 +54,10 @@ public final class RouterActivity extends Activity {
     private EditText password;
     private View passwordRow;
     private Button login;
+    /** Shown while the router is on a Wi-Fi without internet: most likely that Wi-Fi wants a sign-in on a web page. */
+    private Button signIn;
+    /** The Wi-Fi the router is on, or empty. */
+    private String on = "";
     private Button stream;
     private Button leave;
     private Button look;
@@ -91,6 +96,7 @@ public final class RouterActivity extends Activity {
         label.setLabelFor(password.getId());
         passwordRow = style.add(list, style.hidden(password, R.string.secret_router), 4);
         login = button(list, R.string.router_login, v -> logIn());
+        signIn = button(list, R.string.router_sign_in_page, v -> signIn());
         stream = button(list, R.string.router_stream, v -> {
             streamOver(false);
             finish();
@@ -109,15 +115,11 @@ public final class RouterActivity extends Activity {
         setContentView(screen);
         waiting(false);
         show(wifi, false);
+        show(signIn, false);
         show(stream, false);
         show(leave, false);
         show(look, false);
-        if (SendService.job != null) {
-            status.setText(R.string.router_stop_first);
-            show(label, false);
-            show(passwordRow, false);
-            show(login, false);
-        } else if (!adminPassword.isEmpty()) {
+        if (!adminPassword.isEmpty()) {
             logIn();
         } else {
             status.setText(R.string.router_intro);
@@ -143,6 +145,11 @@ public final class RouterActivity extends Activity {
         }
     }
 
+    /** During a stream this screen only tells how the router is doing and signs in: joining, leaving or looking around interrupts. */
+    private static boolean live() {
+        return SendService.job != null;
+    }
+
     private void logIn() {
         String typed = password.getText().toString();
         if (typed.isEmpty()) {
@@ -154,8 +161,10 @@ public final class RouterActivity extends Activity {
             next.login();
             Router.Joined now = next.joined();
             List<String> names = next.ownNames();
-            boolean online = now.state == 2 && next.internet() == Router.End.ONLINE;
-            List<Router.Seen> seen = next.scan();
+            // A sign-in that was broken off left the router in its login mode.
+            boolean live = live();
+            boolean online = now.state == 2 && (now.loginMode && !live ? next.signedIn() : next.internet()) == Router.End.ONLINE;
+            List<Router.Seen> seen = live ? List.of() : next.scan();
             return () -> {
                 router = next;
                 adminPassword = typed;
@@ -165,11 +174,18 @@ public final class RouterActivity extends Activity {
                 show(label, false);
                 show(passwordRow, false);
                 show(login, false);
-                show(look, true);
-                show(leave, now.state != 0);
-                show(stream, online);
-                status.setText(now.state != 2 ? getString(R.string.router_pick)
-                        : getString(online ? R.string.router_online : R.string.router_already_offline, now.name));
+                show(look, !live);
+                show(leave, now.state != 0 && !live);
+                show(stream, online && !live);
+                on = now.state == 2 ? now.name : "";
+                show(signIn, now.state == 2 && !online);
+                status.setText(now.state != 2 ? getString(live ? R.string.router_live_none : R.string.router_pick)
+                        : getString(online ? live ? R.string.router_live_online : R.string.router_online
+                                : R.string.router_already_offline, now.name));
+                if (live) {
+                    networks.removeAllViews();
+                    return;
+                }
                 list(seen);
                 if (online) {
                     networks.removeAllViews();
@@ -178,7 +194,18 @@ public final class RouterActivity extends Activity {
         });
     }
 
+    /** A stream may have begun while this screen was open. */
+    private boolean refused() {
+        if (live()) {
+            status.setText(R.string.router_stop_first);
+        }
+        return live();
+    }
+
     private void look() {
+        if (refused()) {
+            return;
+        }
         work(getString(R.string.router_looking), () -> {
             List<Router.Seen> seen = router.scan();
             return () -> {
@@ -215,19 +242,25 @@ public final class RouterActivity extends Activity {
     }
 
     private void join(String name, String key) {
+        if (refused()) {
+            return;
+        }
         networks.removeAllViews();
+        show(signIn, false);
         show(stream, false);
         show(leave, false);
         show(look, false);
         work(getString(R.string.router_asking, name), () -> {
             Router.End end = router.join(name, key, step -> runOnUiThread(() -> step(step, name)));
             return () -> {
-                boolean on = end == Router.End.ONLINE || end == Router.End.SIGN_IN || end == Router.End.NO_INTERNET;
+                boolean offline = end == Router.End.SIGN_IN || end == Router.End.NO_INTERNET;
                 boolean lost = end == Router.End.SILENT || end == Router.End.AWAY;
                 unanswered = lost ? name : "";
                 show(wifi, lost);
                 show(look, true);
-                show(leave, on || lost);
+                show(leave, end == Router.End.ONLINE || offline || lost);
+                on = offline ? name : "";
+                show(signIn, offline);
                 show(stream, end == Router.End.ONLINE);
                 if (end != Router.End.ONLINE) {
                     streamOver(true);
@@ -242,6 +275,42 @@ public final class RouterActivity extends Activity {
                         : end == Router.End.AWAY ? R.string.router_away
                         : R.string.router_silent;
                 status.setText(getString(said, name, own()));
+            };
+        });
+    }
+
+    /** Opens the Wi-Fi's own sign-in page, over the router. */
+    private void signIn() {
+        String name = on;
+        work(getString(R.string.portal_opening), () -> {
+            List<String> pages = router.signInPages();
+            String gateway = route.gateway();
+            return () -> {
+                networks.removeAllViews();
+                startActivityForResult(PortalActivity.open(this, name, gateway, pages), SIGN_IN);
+            };
+        });
+    }
+
+    /** Back from the sign-in page: whether it worked is asked anew, however the page was left. */
+    @Override
+    protected void onActivityResult(int request, int result, Intent data) {
+        String name = on;
+        if (request != SIGN_IN || router == null) {
+            return;
+        }
+        work(getString(R.string.router_checking_again, name), () -> {
+            boolean live = live();
+            // During a stream the router is left in its login mode: the next visit here ends it.
+            boolean online = (live ? router.internet() : router.signedIn()) == Router.End.ONLINE;
+            return () -> {
+                show(signIn, !online);
+                show(stream, online && !live);
+                if (!online && !live) {
+                    streamOver(true);
+                }
+                status.setText(getString(!online ? R.string.router_not_signed_in
+                        : live ? R.string.router_live_signed_in : R.string.router_signed_in, name));
             };
         });
     }
@@ -279,10 +348,14 @@ public final class RouterActivity extends Activity {
     }
 
     private void leave() {
+        if (refused()) {
+            return;
+        }
         work(getString(R.string.router_leaving), () -> {
             router.disconnect();
             return () -> {
                 streamOver(true);
+                show(signIn, false);
                 show(leave, false);
                 show(stream, false);
                 status.setText(R.string.router_left);
@@ -323,7 +396,7 @@ public final class RouterActivity extends Activity {
 
     private void busy(boolean now) {
         busy = now;
-        for (Button b : new Button[] {login, stream, leave, look}) {
+        for (Button b : new Button[] {login, signIn, stream, leave, look}) {
             b.setEnabled(!now);
         }
         for (int i = 0; i < networks.getChildCount(); i++) {
@@ -336,7 +409,7 @@ public final class RouterActivity extends Activity {
     }
 
     private Button button(LinearLayout list, int text, View.OnClickListener tap) {
-        Look.Kind kind = text == R.string.router_login || text == R.string.router_stream ? Look.Kind.MAIN : Look.Kind.PLAIN;
+        Look.Kind kind = text == R.string.router_login || text == R.string.router_sign_in_page || text == R.string.router_stream ? Look.Kind.MAIN : Look.Kind.PLAIN;
         return style.add(list, style.button(text == 0 ? "" : getString(text), kind, tap), 10);
     }
 

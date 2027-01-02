@@ -11,11 +11,14 @@ part of a Soccer-Cam release.
   phone is marked. Below it are the Camera and Picture cards, one line each, which open by themselves when something needs
   doing, and Tools (line up the two pictures, test this phone). An Internet card shows only when there is no internet.
 - The one button at the bottom names the next step and does it: sign in, find the camera, try a camera that does not answer,
-  its password, the Google permission, mark the field. It says "Go live" only when a tap goes live, and then makes the YouTube
+  its password, the Google permission. It says "Go live" only when a tap goes live, and then makes the YouTube
   stream for the game if there is none.
 - "Settings" holds signing out, the stream key and watch link, the account's saved cameras, the Internet card and the look.
+  It opens during a stream too, and the stream goes on. What would interrupt it, or only count for the next one, is grey there: the
+  camera, the stream key, phone data or Wi-Fi, signing out. The router's screen then tells how the router is doing and opens a
+  sign-in page, but does not join or leave a Wi-Fi.
 - While a stream runs the screen shows the time on air, whether the camera and the internet are all right, the data used, the
-  view's controls, and "Stop streaming", which asks first. "Lock" covers the controls against pocket taps; hold to unlock.
+  view's controls, the way to the settings, and "Stop streaming", which asks first. "Lock" covers the controls against pocket taps; hold to unlock.
 - With a watch link pasted, "Watch" opens it in the YouTube app or the browser and "Share link" sends it. Watching on the
   streaming phone uses extra data.
 - "Sun" switches to a bright, high-contrast look, "Dark" back. Colours are those of `docs/UI-DESIGN.md`.
@@ -31,15 +34,35 @@ part of a Soccer-Cam release.
   before. Switch it off if it misbehaves: the picture is then cut out exactly as before, also during a stream.
 - "Camera looks down" (20 degrees to start, 0 to 35) depends on how the camera is mounted. If the far touchline slopes when the
   view looks towards an end, move the slider until it is level. It also acts during a stream.
-- The straightened view shows nothing from outside the camera's picture. Its widest is about 80 degrees across (before: 90),
-  and towards the ends it zooms in by itself, to about 62 degrees at 20 degrees of tilt, because the picture is not high enough
-  there. Points for following the play are tapped on the camera's picture as before.
+- The middle of the zoom slider is the widest view that is fully straight and fills the screen: about 80 degrees across. A wider one
+  would need more sky and grass than the camera's picture has. Towards the ends it zooms in by itself, to about 62 degrees at
+  20 degrees of tilt, for the same reason.
+- Left of the middle the view goes on widening, up to 176 degrees: the whole field with both goals, also from close behind the
+  touchline. Upright lines stay upright, but the touchlines bend a little, less than in the camera's own picture, and black
+  bars appear above and below: 12% of the height at 114 degrees, 41% at 176. The bars are straight, and nothing from outside the
+  picture shows. The score stays in its corner. On a picture that is not straightened this half of the slider does the same with a
+  plain cut-out.
+- Points for following the play are tapped on the camera's picture as before.
 - Following the play: `Scout` opens the camera's small stream as well and `PlayFinder` finds the most movement on the field in it,
   four times a second and without a model. Meanwhile `HoldBack` keeps the full picture for 5 seconds, still encoded, so the view is
   there when the play arrives. Viewers see everything 5 seconds later. Stop lets
-  those last 5 seconds out before it ends; a second tap ends at once, and without internet it ends by itself after 15 seconds. A person marks the field once with six taps (`Outline`);
-  moving a slider takes the view over. While it follows, the view shows nothing left or right of the marked field
-  and zooms in for that; a field narrower than the closest view is held in the middle. If the small stream fails, the view stays where it is and the live stream goes on.
+  those last 5 seconds out before it ends; a second tap ends at once, and without internet it ends by itself after 15 seconds. A person marks the field with six taps (`Outline`);
+  panning by hand takes the view over. The zoom slider's left half also works while it follows; its right half doesn't, as a close view
+  would lose the play. While it follows, the view shows nothing left or right of the marked field, if that is at least one and a half times as wide as the view. On a narrower one only the middle of the view stays on the field, so that it
+  always has room to follow. Straightened, the view is narrower than the part of the picture it is cut from (at most 45% of
+  the width, not 50%), and it goes on until it really ends with the field. If the small stream fails, the view stays where it is and the live stream goes on.
+- The app asks for the field's outline when "Follow the play" is switched on, and again while setting up every new stream with it on:
+  the camera may stand somewhere else. Once the camera answers, a new picture appears with the last outline on it, for "Yes, it fits"
+  or six new taps. That counts for 10 minutes, and for one stream. It never stops anyone from going live: without an answer the stream
+  follows over the whole picture, not with the old outline. Reconnecting keeps the outline, and so does starting the same Team Tech
+  Tools stream again after it broke off.
+- During a stream the live screen has all of this, and nothing stops for it: the close-up view or the camera's whole picture, straightened
+  or not, pan, zoom, following or not, and the field's outline, which the view goes over to smoothly. Two changes are not quite seamless,
+  though the connection to YouTube stays. In a stream that began with the whole picture passed on as it is, switching to the close-up
+  view makes the phone open the camera's large stream first: viewers see the last picture for a few seconds, and the picture's size
+  changes. If the camera doesn't answer, the stream goes back to what it was. From then on the phone makes the pictures, and going back and forth
+  shows at once. And switching on "Follow the play" in a stream that began without it holds everything back from then on: nothing new goes
+  out for 5 seconds, once, and no picture is lost.
 - `PhoneTest` ("Test this phone") runs a generated 7680x2160 clip through the cut-out for 100 minutes and notes speed, delay,
   battery and heat every minute. It needs no camera and sends nothing, so it says nothing about Wi-Fi or mobile internet.
 - Internet "Mobile data" is for a field: the phone is on a Wi-Fi that has the camera but no internet.
@@ -61,7 +84,7 @@ part of a Soccer-Cam release.
 - What is typed and ticked is kept on the phone: the camera's address and user name, the switches, choices and sliders, and, encrypted
   with a key in the Android Keystore, the stream key or address and the Team Tech Tools session (`Vault`). The app takes no part in backups. The camera password
   and the router's admin password are not saved: they are asked for once each time the app runs. The field's six marks are kept for
-  12 hours, for the same game.
+  12 hours, as a start for the next outline.
 - Each password and the stream key are hidden, with an eye beside the field that shows what is in it.
 - For a Reolink camera its number address is enough, and for YouTube the stream key; other cameras and servers need the full address.
 
@@ -72,12 +95,14 @@ part of a Soccer-Cam release.
   from side to side. The 20 degrees is a starting value, not a measured one.
 - H.264 or H.265 video and AAC sound. The full picture of a Reolink Duo 3 (7680x2160, H.265) needs a phone whose video chip opens
   it; many stop at 4096 pixels wide, and the app then says so. Its small stream is 1536x432 H.264.
-- When the camera's Wi-Fi or the phone's video chip is too slow, pictures are left out up to the next complete one. The app does not
-  switch to the camera's small stream by itself.
+- When the camera's Wi-Fi or the phone is too slow, the picture arrives later and later. From 5 seconds on the app says so, and at
+  15 seconds it connects to the camera again, which skips what was still on its way. The app does not switch to the camera's small
+  stream by itself.
 - A camera may send more than its settings say, for example up to 35 Mbps with a raised limit. A Pixel 5a kept up with a made-up
   4096x1152 clip of 36 Mbps for two minutes. 7680x2160 at that rate, and the same over Wi-Fi, have not been tried.
 - When the camera's connection drops while the app follows the play, viewers also miss the 5 seconds that were waiting, and the
   picture stands still until 5 new seconds have come in.
+- If the camera is turned during a stream, the outline no longer fits, and the app doesn't notice. Stop, and check the field for the next stream.
 - Sound and picture are lined up by when they arrive, not by the camera's own clock report.
 
 - Following was chosen on recorded games and has been tried on a phone only with a made-up game (Pixel 5a, 4096x1152): not yet with a
@@ -200,10 +225,26 @@ router joins the Wi-Fi of the place ("repeater") and shares it, so that the stre
 4. When it says "Done", tap "Stream over this Wi-Fi", which switches Internet to Wi-Fi. "Disconnect the router from this Wi-Fi"
    undoes it.
 
+If the place wants a sign-in on a web page first, the app says so and shows "Sign in to this Wi-Fi". The page opens in the app, closes
+by itself once there is internet, and the app says "It worked".
+
+- A browser on the phone doesn't get to that page: the router's Wi-Fi has no internet yet, so the phone asks over mobile data. The
+  app's page (`PortalActivity`) goes over the router's Wi-Fi only. To the place, the router is the one that signs in, and everything
+  behind it is online afterwards.
+- The page is asked for with plain http, which a place can answer with its own page, at the address the router found, then at a few known
+  ones, the last without a name. For this the app allows plain http (`res/xml/network.xml`).
+- Meanwhile the router is in its own login mode, if its software has one. It then uses the place's name service, lets names lead to
+  private addresses, and pauses a VPN and filters. The app ends that mode afterwards, unless the internet only works in it.
+- There is internet when a plain test page and a secure one both answer: some places let the plain one through to everybody.
+- Not covered: older router software without a login mode, if "DNS Rebinding Attack Protection" or a name service of its own is on (switch
+  those off in the router's web page), a place that wants a sign-in with Google or Facebook, as those refuse pages inside
+  apps, and one that ends the sign-in after some hours: then sign in again.
+- The phone's Private DNS with a fixed name blocks such pages. The app says so and where to change it.
+- Tried with a made-up router and sign-in page only, not yet at a real place.
 - `Router` talks to the router at the Wi-Fi's gateway address, `http://<gateway>/rpc`, and changes nothing but which Wi-Fi the
-  router uses. The router stays the camera's router, so the camera goes on recording as before. It refuses to join in any other
+  router uses, and that login mode. The router stays the camera's router, so the camera goes on recording as before. It refuses to join in any other
   mode than router mode.
-- Not possible: a Wi-Fi that wants a sign-in on a web page (the app says there is no internet), one with a user name, a hidden one,
+- Not possible: a Wi-Fi with a user name, a hidden one,
   and one whose addresses are the same as the router's (192.168.8.x): the app has the router leave it again.
 - An app cannot keep a phone on a Wi-Fi without internet. Switching off Auto-connect for other networks at the field helps.
 - The router remembers a Wi-Fi it joined, with its password, and may join it again by itself. Disconnecting stops that until the

@@ -77,6 +77,13 @@ final class PlayFinder {
         moved = new boolean[width * height];
         patch = new int[width * height];
         stack = new int[width * height];
+        field(field);
+    }
+
+    /** Where the field is, or null for the whole picture. What was seen moving so far may lie beside it, and is forgotten. */
+    void field(boolean[] field) {
+        Arrays.fill(weight, 0);
+        Arrays.fill(columns, 0);
         int top = height;
         int bottom = -1;
         for (int i = 0; i < weight.length; i++) {
@@ -160,8 +167,8 @@ final class PlayFinder {
         }
         sure = total > (set.size < 1 ? 1 : LEAST * inside);
         if (sure) {
-            double to = 0.5 + (middle() - 0.5) * set.lean;
-            to = Math.max(viewWidth / 2, Math.min(1 - viewWidth / 2, to));
+            // How near to an end the view itself can go, ViewPath knows.
+            double to = Math.max(0, Math.min(1, 0.5 + (middle() - 0.5) * set.lean));
             if (Math.abs(to - goal) > set.still) {
                 goal = to;
             }

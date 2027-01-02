@@ -15,6 +15,7 @@
         android:allowBackup="false"
         android:icon="@drawable/icon"
         android:label="@string/app_name"
+        android:networkSecurityConfig="@xml/network"
         android:theme="@style/Dark">
         <activity android:name=".MainActivity" android:exported="true" android:launchMode="singleTop"
             android:windowSoftInputMode="adjustResize">
@@ -35,6 +36,9 @@
             android:screenOrientation="portrait" />
         <activity android:name=".RouterActivity" android:exported="false" android:label="@string/router"
             android:screenOrientation="portrait" />
+        <!-- In its own process, which is tied to the router's Wi-Fi while it is open. -->
+        <activity android:name=".PortalActivity" android:exported="false" android:label="@string/router"
+            android:process=":signin" android:configChanges="orientation|screenSize|keyboardHidden|screenLayout|smallestScreenSize" />
         <!-- What Play services' libraries need for Google's permission sheet, from their own manifests. -->
         <meta-data android:name="com.google.android.gms.version" android:value="@integer/google_play_services_version" />
         <activity android:name="com.google.android.gms.common.api.GoogleApiActivity" android:exported="false"

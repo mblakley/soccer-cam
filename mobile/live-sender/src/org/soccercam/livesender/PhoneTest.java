@@ -87,7 +87,7 @@ final class PhoneTest implements Job {
                 }
                 Frame frame = clip.get((int) (i % clip.size()));
                 double way = i / 200.0;
-                view.lookAt(0.5 + 0.5 * Math.sin(way), 0.5, 0.5 + 0.5 * Math.cos(way * 0.7));
+                view.lookAt(0.5 + 0.5 * Math.sin(way), 0.5, Math.cos(way * 0.7));
                 score.in();
                 cut.accept(new Frame(true, frame.key, due, frame.data));
                 if (now() - minute >= seconds * 1000L) {

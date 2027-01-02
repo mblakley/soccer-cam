@@ -65,10 +65,16 @@ public final class MainActivity extends Activity {
     private Button keepCamera;
     private LinearLayout passwordPart;
     private LinearLayout typingPart;
-    /** For this long the marks of the field are taken to be of the same game: later the camera stands somewhere else. */
+    /** For this long the last outline is offered as a start: later the camera most likely stands somewhere else. */
     private static final long FIELD_KEPT_MS = 12 * 60 * 60 * 1000L;
     private FieldView field;
     private TextView hint;
+    /** Why there is no picture to set the field on, or null. */
+    private String noPicture;
+    /** "Yes, it fits", under an outline from before on a new picture. */
+    private Button fits;
+    /** What was saved is being put back: no switch is being tapped. */
+    private boolean restoring;
     private volatile boolean fetching;
     private SeekBar pan;
     private SeekBar zoom;
@@ -147,6 +153,11 @@ public final class MainActivity extends Activity {
     private Button useKey;
     private LinearLayout settings;
     private Button settingsButton;
+    /** In the settings during a stream: why some of them are grey. */
+    private TextView liveNote;
+    /** During a stream the field's picture is there only when asked for. */
+    private boolean marking;
+    private Button markDone;
     private Button signOutTtt;
     private Button signOutGoogle;
     private Button dropKey;
@@ -377,6 +388,7 @@ public final class MainActivity extends Activity {
 
         // Settings: what is set once and seldom looked at.
         look.add(settings, look.button(getString(R.string.done), Look.Kind.OUTLINE, v -> showSettings(false)), 4);
+        liveNote = look.add(settings, look.text(getString(R.string.settings_live), 16, look.text), 10);
         signOutTtt = look.add(settings, look.button(getString(R.string.ttt_sign_out), Look.Kind.PLAIN, v -> ttt.askSignOut()), 8);
         signOutGoogle = look.add(settings, look.button(getString(R.string.youtube_sign_out), Look.Kind.PLAIN,
                 v -> ttt.signOutGoogle()), 8);
@@ -421,26 +433,64 @@ public final class MainActivity extends Activity {
         });
         cut = toggle(R.string.cut);
         cut.setChecked(true);
-        cut.setOnCheckedChangeListener((box, on) -> render());
+        cut.setOnCheckedChangeListener((box, on) -> {
+            Relay relay = SendService.live();
+            if (relay != null && !restoring) {
+                SendService.closeUp(relay, on);
+            }
+            render();
+        });
         follow = toggle(R.string.follow);
         followRow = look.column();
         followRow.addView(follow);
         followRow.addView(look.text(getString(R.string.follow_how), 14, look.quiet));
-        show = look.button(getString(R.string.show_field), Look.Kind.OUTLINE, v -> checkPassword(this::fetchField));
+        // On a new picture it starts over; otherwise it gets one, with the last outline on it.
+        show = look.button(getString(R.string.show_field), Look.Kind.OUTLINE, v -> askField(!Outline.recent(FieldView.takenMs, clock())));
         hint = look.text("", 15, look.text);
-        field = new FieldView(this, this::tellPoints);
-        follow.setOnCheckedChangeListener((box, on) -> {
-            SendService.VIEW.following(on);
-            if (!on) {
-                showLook();
+        fits = look.button(getString(R.string.field_fits), Look.Kind.MAIN, v -> fieldSet());
+        markDone = look.button(getString(R.string.done), Look.Kind.PLAIN, v -> {
+            marking = false;
+            render();
+        });
+        field = new FieldView(this, () -> {
+            boolean corrected = SendService.live() != null && SendService.outlined;
+            if (Outline.possible(FieldView.points())
+                    && (corrected || !FieldView.old && Outline.recent(FieldView.takenMs, clock()))) {
+                // Six taps on this very picture.
+                fieldSet();
             }
             tellPoints();
+        });
+        follow.setOnCheckedChangeListener((box, on) -> {
+            Relay relay = SendService.live();
+            if (on && relay != null && !restoring) {
+                if (!SendService.follow(this, relay)) {
+                    follow.setChecked(false);
+                    say(R.string.no_small);
+                    return;
+                }
+                if (!SendService.outlined) {
+                    marking = true;
+                    askField(true);
+                }
+            } else {
+                SendService.VIEW.following(on);
+            }
+            showLook();
+            tellPoints();
             render();
+            if (on && !restoring && SendService.job == null) {
+                Outline.checkedMs = 0;
+                showCard(pictureCard);
+                if (camera.length() > 0) {
+                    askField(true);
+                }
+            }
         });
         panPart = look.column();
         pan = slider(panPart, R.string.pan, R.string.pan_left, R.string.pan_right, (int) Math.round(SendService.VIEW.goal() * 100));
         zoomPart = look.column();
-        zoom = slider(zoomPart, R.string.zoom, R.string.zoom_out, R.string.zoom_in, (int) Math.round(SendService.VIEW.zoom() * 100));
+        zoom = slider(zoomPart, R.string.zoom, R.string.zoom_out, R.string.zoom_in, zoomAt());
         tunePart = straighten();
 
         toolsCard = card(R.string.card_tools);
@@ -491,11 +541,14 @@ public final class MainActivity extends Activity {
         viewCard.setPadding(look.dp(14), look.dp(2), look.dp(14), look.dp(8));
         look.add(live, viewCard, 10);
         moreCard = look.add(live, new Card(look, R.string.card_more), 10);
-        moreCard.show(Card.Mark.NONE, getString(R.string.more_what));
-        LinearLayout theme = look.row();
-        theme.setGravity(Gravity.END);
-        theme.addView(themeButton());
-        look.add(live, theme, 10);
+        moreCard.show(Card.Mark.NONE, getString(R.string.seam));
+        LinearLayout last = look.row();
+        last.addView(look.button(getString(R.string.settings), Look.Kind.PLAIN, v -> showSettings(true)),
+                new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1));
+        LinearLayout.LayoutParams beside = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.MATCH_PARENT, 1);
+        beside.leftMargin = look.dp(8);
+        last.addView(themeButton(), beside);
+        look.add(live, last, 10);
     }
 
     /**
@@ -824,12 +877,42 @@ public final class MainActivity extends Activity {
                 TttPhone.end(this);
             }
         }
+        if (open) {
+            settingsDuringStream(onAir);
+        }
         settings.setVisibility(open ? View.VISIBLE : View.GONE);
         setup.setVisibility(open || onAir ? View.GONE : View.VISIBLE);
-        footer.setVisibility(open ? View.GONE : View.VISIBLE);
+        live.setVisibility(onAir && !open ? View.VISIBLE : View.GONE);
+        // Stopping stays within reach.
+        footer.setVisibility(open && !onAir ? View.GONE : View.VISIBLE);
         settingsButton.setText(getString(open ? R.string.done : R.string.settings));
         scroll.scrollTo(0, 0);
         render();
+    }
+
+    /**
+     * A running stream keeps what it started with: what would interrupt it, or do nothing until the next one, can be seen but not
+     * changed. The rest works: the watch link, the look, and the router's screen, which looks after itself.
+     */
+    private void settingsDuringStream(boolean on) {
+        liveNote.setVisibility(on ? View.VISIBLE : View.GONE);
+        if (on) {
+            // On top and open: the place's Wi-Fi is what one comes here for during a stream.
+            ((ViewGroup) internetCard.getParent()).removeView(internetCard);
+            settings.addView(internetCard, settings.indexOfChild(liveNote) + 1, below(14));
+            internetCard.open(true);
+        }
+        for (View fixed : new View[] {signOutTtt, signOutGoogle, (View) destination.getParent(), dropKey, finder.mine, mobileData, placeWifi}) {
+            usable(fixed, !on);
+            fixed.setAlpha(on ? 0.4f : 1);
+        }
+    }
+
+    private static void usable(View view, boolean on) {
+        view.setEnabled(on);
+        for (int i = 0; view instanceof ViewGroup && i < ((ViewGroup) view).getChildCount(); i++) {
+            usable(((ViewGroup) view).getChildAt(i), on);
+        }
     }
 
     private void showKey() {
@@ -880,10 +963,13 @@ public final class MainActivity extends Activity {
                 ((ViewGroup) mute.getParent()).removeView(mute);
             }
             live.addView(mute, live.indexOfChild(viewCard), below(10));
-            into(viewCard, followRow, panPart, zoomPart);
-            into(moreCard.body, tunePart, seam, status);
+            into(viewCard, cut, followRow, hint, field, fits, show, markDone, panPart, zoomPart, tunePart);
+            into(moreCard.body, seam, status);
         } else {
-            into(pictureCard.body, cut, followRow, show, hint, field, panPart, zoomPart, tunePart);
+            if (markDone.getParent() != null) {
+                ((ViewGroup) markDone.getParent()).removeView(markDone);
+            }
+            into(pictureCard.body, cut, followRow, hint, field, fits, show, panPart, zoomPart, tunePart);
             into(toolsCard.body, seam, test, testResult);
             if (watching.getParent() != null) {
                 ((ViewGroup) watching.getParent()).removeView(watching);
@@ -978,7 +1064,7 @@ public final class MainActivity extends Activity {
         if (request == GoogleAccess.PICK) {
             GoogleAccess.answered(this, data);
             render();
-        } else if (result == RESULT_OK && data != null) {
+        } else if (result == RESULT_OK && data != null && SendService.job == null) {
             split(data.getBooleanExtra(RouterActivity.SPLIT, true));
         }
     }
@@ -993,6 +1079,12 @@ public final class MainActivity extends Activity {
      * What was typed and ticked last time. The stream key is kept encrypted, see `Vault`; the camera password is not kept.
      */
     private void restore() {
+        restoring = true;
+        putBack();
+        restoring = false;
+    }
+
+    private void putBack() {
         SharedPreferences saved = getSharedPreferences("settings", MODE_PRIVATE);
         camera.setText(saved.getString("camera", ""));
         user.setText(saved.getString("user", "admin"));
@@ -1175,8 +1267,10 @@ public final class MainActivity extends Activity {
         String small = intent.getStringExtra("small");
         float[] outline = intent.getFloatArrayExtra("outline");
         if (small != null && outline == null && helper > 0) {
+            restoring = true;
             follow.setChecked(true);
-            fetchField(small, Logins.helper(helper), intent.getBooleanExtra("split", false));
+            restoring = false;
+            fetchField(small, Logins.helper(helper), intent.getBooleanExtra("split", false), intent.getBooleanExtra("keep", false));
             return;
         }
         if (from != null && to != null && helper > 0 && SendService.job == null) {
@@ -1187,7 +1281,9 @@ public final class MainActivity extends Activity {
                 for (int i = 0; i < points.length; i++) {
                     points[i] = new double[] {outline[2 * i], outline[2 * i + 1]};
                 }
+                restoring = true;
                 follow.setChecked(true);
+                restoring = false;
                 SendService.following(this, relay, small, Logins.helper(helper), overWifi, Outline.field(points));
             }
             SendService.start(this, relay);
@@ -1235,13 +1331,18 @@ public final class MainActivity extends Activity {
         bar.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
             @Override
             public void onProgressChanged(SeekBar b, int now, boolean byHand) {
-                if (byHand) {
+                if (byHand && b == zoom && follow.isChecked()) {
+                    // It goes on following, as wide as the person wants; closer than the middle it would lose the play.
+                    Relay.CutSettings view = SendService.VIEW;
+                    view.lookAt(view.goal(), view.down(), Math.min(0, now / 50.0 - 1));
+                    b.setProgress(Math.min(50, now));
+                } else if (byHand) {
                     // First the view is taken over as it is; then only what this slider is for changes.
                     follow.setChecked(false);
                     b.setProgress(now);
                     Relay.CutSettings view = SendService.VIEW;
                     view.following(false);
-                    view.lookAt(b == pan ? now / 100.0 : view.goal(), view.down(), b == zoom ? now / 100.0 : view.zoom());
+                    view.lookAt(b == pan ? now / 100.0 : view.goal(), view.down(), b == zoom ? now / 50.0 - 1 : view.zoom());
                 }
             }
 
@@ -1288,8 +1389,13 @@ public final class MainActivity extends Activity {
         // Null while the screen is still being built.
         if (zoom != null) {
             pan.setProgress((int) Math.round(SendService.VIEW.goal() * 100));
-            zoom.setProgress((int) Math.round(SendService.VIEW.zoom() * 100));
+            zoom.setProgress(follow.isChecked() ? Math.min(50, zoomAt()) : zoomAt());
         }
+    }
+
+    /** The zoom slider's place: its middle is the widest view that fills the screen. */
+    private static int zoomAt() {
+        return (int) Math.round(SendService.VIEW.zoom() * 50 + 50);
     }
 
     private void askForNotifications() {
@@ -1300,6 +1406,8 @@ public final class MainActivity extends Activity {
 
     private void startOrStop() {
         if (SendService.job != null) {
+            // Ended by the person: whatever comes next is another stream.
+            getSharedPreferences("settings", MODE_PRIVATE).edit().remove("fieldStream").apply();
             SendService.end(this);
             render();
             return;
@@ -1312,10 +1420,6 @@ public final class MainActivity extends Activity {
         }
         if (following && Addresses.small(from) == null) {
             say(R.string.no_small);
-            return;
-        }
-        if (following && !Outline.possible(FieldView.points())) {
-            say(R.string.points_first);
             return;
         }
         TttPhone.expire(this);
@@ -1345,10 +1449,62 @@ public final class MainActivity extends Activity {
             // The view stays as the person left it.
             SendService.VIEW.following(false);
         }
+        // An outline that nobody has looked at for this stream is not used.
+        boolean marked = fieldReady();
+        noPicture = null;
+        marking = false;
         Relay relay = SendService.relay(this, from, to, login(), cut.isChecked(), split);
         SendService.start(this, following ? SendService.following(this, relay, Addresses.small(from), login(), split,
-                Outline.field(FieldView.points())) : relay, made == null ? null : made.id);
+                marked ? Outline.field(FieldView.points()) : Outline.whole()) : relay, made == null ? null : made.id);
+        SendService.typed = camera.getText().toString().trim();
+        SendService.outlined = following && marked;
+        getSharedPreferences("settings", MODE_PRIVATE).edit()
+                .putString("fieldStream", following && marked && made != null ? made.id : "").apply();
         render();
+    }
+
+    private static long clock() {
+        return android.os.SystemClock.elapsedRealtime();
+    }
+
+    /** The person has set the outline on a live picture, or said that it fits. */
+    private void fieldSet() {
+        Outline.checkedMs = clock();
+        SharedPreferences.Editor editor = getSharedPreferences("settings", MODE_PRIVATE).edit()
+                .putLong("marked", System.currentTimeMillis());
+        Relay relay = SendService.live();
+        if (relay != null) {
+            SendService.outline(relay, Outline.field(FieldView.points()));
+            TttPhone.Chosen made = made();
+            editor.putString("fieldStream", made == null ? "" : made.id);
+        }
+        editor.apply();
+        tellPoints();
+        render();
+    }
+
+    /** Whether the outline was set or checked for this stream. One that broke off goes on with the outline it had. */
+    private boolean fieldReady() {
+        if (!Outline.possible(FieldView.points())) {
+            return false;
+        }
+        if (SendService.live() != null) {
+            return SendService.outlined;
+        }
+        TttPhone.Chosen made = made();
+        boolean same = made != null && made.wentLive
+                && made.id.equals(getSharedPreferences("settings", MODE_PRIVATE).getString("fieldStream", ""));
+        return same || Outline.recent(Outline.checkedMs, clock());
+    }
+
+    /** A new picture from the camera to set the field on; `keep` leaves the last outline on it, to be checked. */
+    private void askField(boolean keep) {
+        if (SendService.live() != null) {
+            marking = true;
+            fetchField(keep);
+            return;
+        }
+        checkPassword(() -> fetchField(keep));
     }
 
     /** Why what was tapped can't be done, where it can't be missed. */
@@ -1433,13 +1589,6 @@ public final class MainActivity extends Activity {
             case GOOGLE:
                 ttt.allowGoogle();
                 break;
-            case FIELD:
-                showCard(pictureCard);
-                // Marks that can't be a field are started over, on a new picture.
-                if (FieldView.picture == null || FieldView.POINTS.size() >= Outline.POINTS) {
-                    checkPassword(this::fetchField);
-                }
-                break;
             default:
                 break;
         }
@@ -1467,9 +1616,12 @@ public final class MainActivity extends Activity {
         return misses >= 2 && probed.equals(camera.getText().toString().trim());
     }
 
+    private boolean answered() {
+        return probedAt > 0 && misses == 0 && !probed.isEmpty() && probed.equals(camera.getText().toString().trim());
+    }
+
     private Setup.Need missing() {
-        return Setup.missing(signInDue(), camera.getText().toString(), silent(), passwordDue(), streamDue(),
-                follow.isChecked() && cut.isChecked(), Outline.possible(FieldView.points()));
+        return Setup.missing(signInDue(), camera.getText().toString(), silent(), passwordDue(), streamDue());
     }
 
     /** Opens a connection to the camera's video, only to see whether it answers. */
@@ -1563,21 +1715,24 @@ public final class MainActivity extends Activity {
     }
 
     /** Gets one picture from the camera's small stream, to tap the field on. */
-    private void fetchField() {
-        String from = Addresses.small(Addresses.camera(camera.getText().toString().trim(), true));
+    private void fetchField(boolean keep) {
+        boolean live = SendService.live() != null;
+        String from = Addresses.small(Addresses.camera(live ? SendService.typed : camera.getText().toString().trim(), true));
         if (from == null) {
-            hint.setText(R.string.no_small);
+            noPicture = getString(R.string.no_small);
+            tellPoints();
             return;
         }
-        fetchField(from, login(), split);
+        fetchField(from, live ? SendService.login : login(), live ? SendService.split : split, keep);
     }
 
-    private void fetchField(String from, RtspSource.Login login, boolean overWifi) {
+    private void fetchField(String from, RtspSource.Login login, boolean overWifi, boolean keep) {
         if (fetching) {
             return;
         }
         fetching = true;
-        hint.setText(R.string.fetching);
+        noPicture = null;
+        tellPoints();
         new Thread(() -> {
             Route route = SendService.toCamera(this, overWifi);
             String[] wrong = new String[1];
@@ -1607,29 +1762,49 @@ public final class MainActivity extends Activity {
             runOnUiThread(() -> {
                 // Only a new picture makes the old marks wrong.
                 if (wrong[0] == null) {
-                    FieldView.POINTS.clear();
+                    Outline.checkedMs = 0;
+                    FieldView.takenMs = clock();
+                    FieldView.old = keep && Outline.possible(FieldView.points());
+                    if (!FieldView.old) {
+                        FieldView.POINTS.clear();
+                    }
                 }
+                noPicture = wrong[0];
                 field.requestLayout();
                 field.invalidate();
                 tellPoints();
-                if (wrong[0] != null) {
-                    hint.setText(wrong[0]);
-                }
+                render();
             });
         }, "field picture").start();
     }
 
     /** Which point comes next, or that the field is ready. */
     private void tellPoints() {
-        int shown = follow.isChecked() ? View.VISIBLE : View.GONE;
-        for (View part : new View[] {show, hint, field}) {
-            part.setVisibility(shown);
-        }
+        boolean streaming = SendService.live() != null;
+        boolean follows = follow.isChecked() && (!streaming || cut.isChecked());
+        int shown = follows && (!streaming || marking) ? View.VISIBLE : View.GONE;
+        hint.setVisibility(shown);
+        field.setVisibility(shown);
+        show.setVisibility(follows ? View.VISIBLE : View.GONE);
+        markDone.setVisibility(streaming ? shown : View.GONE);
+        say(markDone, getString(fieldReady() ? R.string.done : R.string.seam_not_now));
         int next = FieldView.POINTS.size();
-        hint.setText(FieldView.picture == null
-                ? getString(Outline.possible(FieldView.points()) ? R.string.field_kept : R.string.point_the_camera)
+        boolean possible = Outline.possible(FieldView.points());
+        boolean ready = fieldReady();
+        boolean live = Outline.recent(FieldView.takenMs, clock());
+        fits.setVisibility(shown == View.VISIBLE && possible && live && !ready && !fetching ? View.VISIBLE : View.GONE);
+        say(show, getString(streaming && !marking ? ready ? R.string.field_change : R.string.field_set : live || ready ? R.string.field_again : possible ? R.string.field_check : R.string.show_field));
+        say(hint, fetching ? getString(R.string.fetching) : noPicture != null ? noPicture : ready ? getString(R.string.field_ready)
+                : !live ? getString(possible ? R.string.field_kept : R.string.point_the_camera)
                 : next < Outline.POINTS ? getString(R.string.tap_next, next + 1, getResources().getStringArray(R.array.field_points)[next])
-                : getString(Outline.possible(FieldView.points()) ? R.string.field_ready : R.string.field_wrong));
+                : getString(possible ? R.string.field_fits_ask : R.string.field_wrong));
+    }
+
+    /** Only when it changes: this runs every second. */
+    private static void say(TextView where, String what) {
+        if (!what.contentEquals(where.getText())) {
+            where.setText(what);
+        }
     }
 
     @Override
@@ -1693,6 +1868,7 @@ public final class MainActivity extends Activity {
         if (streaming != onAir) {
             onAir = streaming;
             arrange(streaming);
+            settingsDuringStream(streaming);
             showSettings(false);
             setup.setVisibility(streaming ? View.GONE : View.VISIBLE);
             footer.setVisibility(View.VISIBLE);
@@ -1732,15 +1908,26 @@ public final class MainActivity extends Activity {
     }
 
     private void showLive(Job job) {
-        boolean cutOut = cut.isChecked();
-        boolean follower = job instanceof Relay && ((Relay) job).follower != null;
-        viewCard.setVisibility(cutOut ? View.VISIBLE : View.GONE);
-        followRow.setVisibility(follower ? View.VISIBLE : View.GONE);
-        // Dimmed while the app points the view: moving one takes over.
-        float strength = follower && follow.isChecked() ? 0.5f : 1;
-        panPart.setAlpha(strength);
-        zoomPart.setAlpha(strength);
-        tunePart.setVisibility(cutOut ? View.VISIBLE : View.GONE);
+        Relay relay = (Relay) job;
+        boolean failed = relay.takeChangeFailed();
+        // Also when the change was undone because the camera did not answer.
+        if (cut.isChecked() != SendService.closeUp(relay)) {
+            restoring = true;
+            cut.setChecked(SendService.closeUp(relay));
+            restoring = false;
+        }
+        if (failed) {
+            say(R.string.cut_failed);
+        }
+        int close = cut.isChecked() ? View.VISIBLE : View.GONE;
+        for (View part : new View[] {followRow, panPart, zoomPart, tunePart}) {
+            part.setVisibility(close);
+        }
+        // Dimmed while the app points the view: moving it takes over.
+        panPart.setAlpha(follow.isChecked() ? 0.5f : 1);
+        if (!field.touched()) {
+            tellPoints();
+        }
         showScore();
         Job.Reading now = job.reading();
         if (now == null) {
@@ -1757,6 +1944,9 @@ public final class MainActivity extends Activity {
         }
         if (to == Setup.Link.LOST) {
             wrong.append(wrong.length() == 0 ? "" : "\n").append(getString(R.string.tile_internet)).append(": ").append(now.internet);
+        }
+        if (now.late) {
+            wrong.append(wrong.length() == 0 ? "" : "\n").append(getString(R.string.late));
         }
         if (now.slow) {
             wrong.append(wrong.length() == 0 ? "" : "\n").append(getString(R.string.slow));
@@ -1849,18 +2039,29 @@ public final class MainActivity extends Activity {
         internetCard.need(noInternet, false);
         internetCard.show(badInternet || noInternet ? Card.Mark.WRONG : Card.Mark.DONE,
                 getString(noInternet ? R.string.internet_none : split ? R.string.internet_mobile : R.string.internet_wifi));
-        boolean marked = Outline.possible(FieldView.points());
+        // A picture that was looked at too long ago no longer counts.
+        if (!field.touched()) {
+            tellPoints();
+        }
+        boolean marked = fieldReady();
         boolean following = follow.isChecked() && cut.isChecked();
         pictureCard.show(following && !marked ? Card.Mark.TO_DO : Card.Mark.DONE, getString(!cut.isChecked() ? R.string.picture_full
-                : !follow.isChecked() ? R.string.picture_hand : marked ? R.string.picture_follow : R.string.picture_mark));
+                : !follow.isChecked() ? R.string.picture_hand : marked ? R.string.picture_follow
+                : Outline.possible(FieldView.points()) ? R.string.picture_check : R.string.picture_mark));
         pictureCard.need(following && !marked, false);
+        // Setting up a stream: as soon as the camera answers, its picture is there to mark the field on. Once.
+        if (following && !marked && FieldView.takenMs == 0 && noPicture == null && !fetching && SendService.job == null
+                && answered() && !passwordDue()) {
+            fetchField(true);
+        }
         String verdict = Setup.verdict(testResult.getText().toString());
         toolsCard.show(Card.Mark.NONE, verdict.isEmpty() ? getString(R.string.tools_what) : getString(R.string.tools_tested, verdict));
         testResult.setVisibility(testResult.length() == 0 ? View.GONE : View.VISIBLE);
 
         followRow.setVisibility(View.VISIBLE);
+        panPart.setVisibility(View.VISIBLE);
+        zoomPart.setVisibility(View.VISIBLE);
         panPart.setAlpha(1);
-        zoomPart.setAlpha(1);
         tunePart.setVisibility(View.VISIBLE);
         resultName.setVisibility(shown instanceof Relay && failed == null ? View.VISIBLE : View.GONE);
         result.setVisibility(status.length() == 0 ? View.GONE : View.VISIBLE);
@@ -1890,7 +2091,7 @@ public final class MainActivity extends Activity {
                     : need == Setup.Need.ASKING ? R.string.ttt_asking
                     : need == Setup.Need.AGAIN ? R.string.go_ask_again
                     : need == Setup.Need.SET_UP ? R.string.ttt_set_up
-                    : need == Setup.Need.GOOGLE ? R.string.youtube_sign_in : R.string.go_field;
+                    : R.string.youtube_sign_in;
             kind = Look.Kind.OUTLINE;
         } else if (ttt.making()) {
             label = R.string.go_making;
@@ -1902,9 +2103,10 @@ public final class MainActivity extends Activity {
         // Only while there is nothing a tap could do, and the words say what is going on.
         button.setEnabled(job != null || need != Setup.Need.ASKING && !ttt.making());
         if (job == null) {
-            int count = Setup.missingCount(signInDue(), camera.getText().toString(), silent(), passwordDue(), streamDue(),
-                    follow.isChecked() && cut.isChecked(), Outline.possible(FieldView.points()));
-            String left = count > 0 ? getString(R.string.still, count) : need == null ? getString(R.string.ready) : "";
+            int count = Setup.missingCount(signInDue(), camera.getText().toString(), silent(), passwordDue(), streamDue());
+            boolean whole = follow.isChecked() && cut.isChecked() && !fieldReady();
+            String left = count > 0 ? getString(R.string.still, count)
+                    : need == null ? getString(whole ? R.string.ready_whole : R.string.ready) : "";
             still.setText(!Relay.silent ? left : left.isEmpty() ? getString(R.string.sound_off) : getString(R.string.and_mute, left));
             still.setTextColor(Relay.silent ? look.warn : look.quiet);
         }

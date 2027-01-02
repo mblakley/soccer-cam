@@ -43,6 +43,8 @@ interface Job {
         boolean mobile;
         /** The connection is slow, and the picture softer for it. */
         boolean slow;
+        /** The camera's pictures arrive late. */
+        boolean late;
         long bytes;
     }
 
