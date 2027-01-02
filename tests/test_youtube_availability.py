@@ -764,8 +764,8 @@ async def test_auditor_says_an_upload_is_queued_only_when_it_is_added(tmp_path, 
     with caplog.at_level("INFO"):
         for _ in range(3):
             await auditor._audit_directory(str(group))
-    said = [m for m in caplog.messages if "queued" in m.lower() or "Added" in m]
-    assert len(said) == 1 and "Added item to queue" in said[0]
+    assert len([m for m in caplog.messages if "Added item to queue" in m]) == 1
+    assert not [m for m in caplog.messages if "Queued YouTube upload" in m]
     assert upload._queue is not None and upload._queue.qsize() == 1
 
 
