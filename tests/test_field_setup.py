@@ -220,6 +220,7 @@ class Search(PipelineStep):
 
 
 class Planner(PipelineStep):
+    during_plan = staticmethod(lambda: None)
     name = "t_planner"
     config_model = _Cfg
     produces = ("output_path",)
@@ -227,6 +228,7 @@ class Planner(PipelineStep):
 
     async def run(self, manifest, ctx):
         RUNS.append(("plan", self.config.model_dump()))
+        Planner.during_plan()
         Path(manifest.get("output_path")).write_text("video")
         return True
 
@@ -237,7 +239,9 @@ def steps(monkeypatch):
     monkeypatch.setattr(pipeline, "_STEP_REGISTRY", dict(pipeline._STEP_REGISTRY))
     pipeline.register_step("t_search", Search, _Cfg)
     pipeline.register_step("ball_select", Planner, _Cfg)
+    monkeypatch.setattr(Planner, "during_plan", staticmethod(lambda: None))
     RUNS.clear()
+    return Planner
 
 
 async def _run(group: Path, notify=None):
@@ -285,6 +289,21 @@ async def test_a_size_given_later_plans_again_without_searching_again(tmp_path, 
     # The new video goes up in place of the one already there.
     request = read_reprocess_request(group)
     assert request and result.stabilization_request_id == request.request_id
+
+
+@pytest.mark.asyncio
+async def test_a_size_changed_while_it_is_used_plans_again(tmp_path, steps):
+    group = _recording(tmp_path)
+    field_setup.save_answer(group, tmp_path, None)
+    steps.during_plan = lambda: field_setup.save_answer(group, tmp_path, SIZE)
+
+    result = await _run(group)
+    assert (result.status, result.awaiting_runtime) == ("awaiting", "new_answer")
+
+    steps.during_plan = lambda: None
+    assert (await _run(group)).ok
+    assert [name for name, _ in RUNS] == ["search", "plan", "plan"]
+    assert RUNS[-1][1]["select_field_size_m"] == SIZE
 
 
 def test_making_the_video_again_keeps_what_was_asked_before(tmp_path):
@@ -389,18 +408,8 @@ def test_adding_the_size_to_a_finished_game_processes_it_again(tmp_path):
     assert field_setup.read_answer(group)["field_size_m"]["length"] == 30.0
 
 
-@pytest.mark.parametrize(
-    ("status", "steps_reached"),
-    [
-        ("trimmed", {"ball_select": "complete", "render": "running"}),
-        ("archived", {}),
-    ],
-)
-def test_the_size_cannot_change_while_it_is_used_or_gone(
-    tmp_path, status, steps_reached
-):
-    group = _recording(tmp_path, status=status)
-    _reached(group, **steps_reached)
+def test_the_size_cannot_change_once_the_recording_is_gone(tmp_path):
+    group = _recording(tmp_path, status="archived")
     with _client(tmp_path) as client:
         for path in ("field", "field/skip"):
             sent = client.post(

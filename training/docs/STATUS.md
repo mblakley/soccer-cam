@@ -14,6 +14,15 @@
 - A "not a game" answer, a restart and a reprocess now change `state.json` under its lock and replace it whole. A restart
   that could not open the file used to start it over without its files.
 
+## 2027-01-01 — The field outline can be looked at and corrected
+
+- The Status page offers a still with the outline on it. A person confirms it, or drags the corners, and the recording
+  is processed again with that outline. When no field is found, they can show where it is.
+- A size or an outline saved while the recording is being processed is used: after its current step the pipeline goes
+  back to the first step that would now run differently.
+- Tested with a made-up field in a browser, by dragging the corners: all ten points came out within 0.1 px of the real
+  line. Not tried on a real recording yet.
+
 ## 2027-01-01 — Soccer-Cam asks how big the field is
 
 - The camera planner no longer takes 95 x 60 m when nobody gave a size. "Process this game" asks, and a recording

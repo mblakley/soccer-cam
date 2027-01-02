@@ -6,6 +6,20 @@ Append-only. Never delete entries — if a decision is reversed, add a new entry
 third-party detector file names use the generic `ball_detector` name. Text-only rename; no entry's
 content or decision changed.*
 
+## 2027-01-01: A person can correct the field outline, and is always offered to
+
+**Decided.** The Status page offers the outline of every recording until someone confirmed or corrected it. No
+confidence threshold decides that: on an indoor pitch the model was wrong with a mean confidence of 0.89, in all of
+eight runs, and the planar fit error does not separate good outlines from wrong ones. It does not hold processing
+back, because most outlines are right.
+
+**Chosen.** The person places four corners. The six points between them are worked out with the panorama projection of
+`world_geometry.py`, so they are exact quarters of the touchlines; the points the model finds are not (see
+`MAX_REPROJ_ERROR_PX`). Each can still be moved. An outline holds for one recording only: the camera can have moved.
+
+**Not measured.** What the planner makes of a field with a corner outside the picture, where the point is put at the
+picture's edge. How well people place corners.
+
 ## 2027-01-01: The field size is never assumed
 
 **Decided (Mark).** "We should NOT be assuming a field size, and we should be able to roughly detect the field size

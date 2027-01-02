@@ -25,6 +25,7 @@ WEB_MODULES = [
     REPO / "video_grouper" / "web" / "auth_server.py",
     REPO / "video_grouper" / "web" / "config_editor.py",
     REPO / "video_grouper" / "web" / "field_page.py",
+    REPO / "video_grouper" / "web" / "outline_page.py",
     REPO / "video_grouper" / "web" / "stitch_calibration.py",
     REPO / "video_grouper" / "web" / "setup" / "router.py",
 ]

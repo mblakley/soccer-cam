@@ -50,7 +50,7 @@ from video_grouper.models.directory_state import (
     list_stuck_downloads,
     skip_download,
 )
-from video_grouper.pipeline import field_setup
+from video_grouper.pipeline import field_outline, field_setup
 from video_grouper.utils import older_recordings
 from video_grouper.utils.config import TTTConfig
 from video_grouper.utils.private_files import write_private
@@ -62,6 +62,7 @@ from video_grouper.web import (
     field_page,
     folder_list,
     game_details,
+    outline_page,
     overview,
     waiting_page,
 )
@@ -396,6 +397,7 @@ def _scan_games(storage_path: Path) -> list[dict]:
                 "current_strength": current_strength,
                 "running": is_pipeline_running(child),
                 "pipeline_steps": pipeline_step_statuses(child),
+                "outline": field_outline.state(child),
                 "needs_field_size": _needs_field_size(child, data.get("status")),
                 "without_field_size": bool(
                     field_setup.read_answer(child).get("without_size")
@@ -1447,6 +1449,11 @@ def _render_games_section(
                 f'<a class="btn btn-sm btn-ghost" href="/recordings/'
                 f'{html.escape(g["name"])}/field">Field size</a>' + actions
             )
+        if g.get("outline") and status != "archived":
+            actions = (
+                f'<a class="btn btn-sm btn-ghost" href="/recordings/'
+                f'{html.escape(g["name"])}/outline">Field outline</a>' + actions
+            )
         if not running:
             actions += _render_restart_controls(
                 g["name"], str(g["status"]), manifest_steps, configured
@@ -2445,6 +2452,8 @@ def create_app(
             raise HTTPException(status_code=404, detail="recording not found")
         return group_dir
 
+    app.include_router(outline_page.build_router(storage, _recording, _add_flash))
+
     async def _go_on(group_dir: Path, save: Callable[[], None]) -> Response:
         """Save the details of a waiting recording and process it. Saving and
         dropping the phone question happen without a pause between them, so no
@@ -2620,11 +2629,6 @@ def create_app(
                 "<p>This recording is no longer here to process, so its field size "
                 "can't be changed.</p>"
             )
-        elif field_setup.size_in_use(group_dir):
-            reason = (
-                "<p>Soccer-Cam is making this video right now. Change the field size "
-                "when it is done, or cancel it on the Status page first.</p>"
-            )
         if reason:
             return HTMLResponse(
                 _chrome.notice_page(
@@ -2691,7 +2695,8 @@ def create_app(
             + (
                 "The game is being processed again."
                 if again
-                else "Soccer-Cam goes on by itself."
+                else "If Soccer-Cam is working on this game, it finishes the step it "
+                "is on and then uses the new size."
             ),
         )
         return RedirectResponse(f"/?flash={token}#games", status_code=303)
