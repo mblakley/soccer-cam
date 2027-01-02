@@ -3,17 +3,20 @@ name: Public data
 # The repository is public: nothing read from a real recording goes into it.
 # This catches the obvious accidents (see scripts/check_recording_data.py).
 # "edited" so that a changed title or description is checked again. No branch
-# filter: a commit on any branch is public.
+# filter: pull requests into other branches are public too.
 
 on:
   pull_request:
     types: [opened, synchronize, reopened, edited]
 
+permissions:
+  contents: read
+
 jobs:
   check:
     name: no recording data
     # Dependency updates quote release notes full of dates and hashes.
-    if: github.actor != 'dependabot[bot]'
+    if: github.event.pull_request.user.login != 'dependabot[bot]'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7

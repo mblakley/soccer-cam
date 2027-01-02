@@ -1,4 +1,8 @@
-"""scripts/check_recording_data.py, with made-up values put together at run time."""
+"""scripts/check_recording_data.py.
+
+The check lets the year 2099 through, so the values it must report here use another
+made-up year, put together at run time.
+"""
 
 import importlib.util
 from pathlib import Path
@@ -63,6 +67,18 @@ def test_edited_line_passes_but_a_second_copy_does_not():
     assert check.check_diff(_diff(path, f"-{GAME}", f"+{GAME}", f"+{GAME}")) == [
         f"{path}:8: game id"
     ]
+
+
+def test_moved_file_keeps_its_name():
+    moved = "\n".join(
+        [
+            f"diff --git a/a/{GAME}.json b/a/{GAME}.json",
+            "deleted file mode 100644",
+            f"diff --git a/b/{GAME}.json b/b/{GAME}.json",
+            "new file mode 100644",
+        ]
+    )
+    assert check.check_diff(moved) == []
 
 
 def test_new_file_name_and_pull_request_text():

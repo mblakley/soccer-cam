@@ -76,7 +76,9 @@ def check_diff(diff: str) -> list[str]:
         if line.startswith("@@"):
             number, in_hunk = int(re.search(r"\+(\d+)", line)[1]), True
         elif not in_hunk:
-            if line.startswith("new file mode"):
+            if line.startswith("deleted file mode"):  # half of a move
+                removed.update(value for _, value in find(path, strict))
+            elif line.startswith("new file mode"):
                 added += [("a new file name", *hit) for hit in find(path, strict)]
         elif line.startswith("-"):
             removed.update(value for _, value in find(line[1:], strict))
@@ -114,15 +116,17 @@ def git(*args: str) -> str:
 def main(argv: list[str]) -> int:
     base = argv[0] if argv else "origin/main"
     head = argv[1] if len(argv) > 1 else "HEAD"
+    # Spelled out so that a developer's git settings cannot change what is parsed.
     diff = ("--unified=0", "--no-renames", "--no-color", "--no-ext-diff")
+    diff += ("--src-prefix=a/", "--dst-prefix=b/")
 
     problems = check_diff(git("diff", *diff, f"{base}...{head}"))
     for commit in git("rev-list", f"{base}..{head}").split():
         short = commit[:9]
         message = git("show", "--no-patch", "--format=%B", commit)
         problems += check_text(f"commit {short} message", message)
-        # A merge shows no patch here; the net diff above covers what it brought.
-        patch = git("show", "--format=", *diff, commit)
+        # No patch for a merge: the net diff above covers what it keeps.
+        patch = git("show", "--format=", "--diff-merges=off", *diff, commit)
         problems += [f"commit {short}: {p}" for p in check_diff(patch)]
     problems += check_text("pull request title", os.environ.get("PR_TITLE", ""))
     problems += check_text("pull request description", os.environ.get("PR_BODY", ""))
