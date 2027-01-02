@@ -85,8 +85,8 @@ def render_page(
         now = f"<p>Soccer-Cam uses {html.escape(field_setup.in_words(size))}.</p>"
     elif answer.get("without_size"):
         now = (
-            "<p>You chose to go on without the field size, so Soccer-Cam treats the "
-            "field as full size.</p>"
+            "<p>No field size was set, so Soccer-Cam is treating the field as full "
+            "size.</p>"
         )
     else:
         now = (
@@ -95,9 +95,9 @@ def render_page(
         )
     problem = f'<p class="err" role="alert">{html.escape(error)}</p>' if error else ""
     again = (
-        "<p>The game is processed again with the new size, and the new video is "
-        "uploaded if uploads are on. Soccer-Cam doesn&rsquo;t have to find the ball "
-        "again.</p>"
+        "<p>Soccer-Cam will process the game again with the new size and upload it if "
+        "uploads are on. It won&rsquo;t have to find the ball again, so it&rsquo;s "
+        "quicker than the first time.</p>"
         if finished
         else ""
     )
