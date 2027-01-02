@@ -715,6 +715,39 @@ def test_every_origin_a_set_names_must_be_placed(register, tmp_path):
     assert game_use.refusal(where)
 
 
+def test_an_empty_list_of_games_in_a_version_record_is_no_origin(register, tmp_path):
+    where = tmp_path / "a_set"
+    where.mkdir()
+    items = [{"game_id": USED}, {"game_id": USED}]
+
+    def says(**other):
+        doc = {"items": items, "version": {"made": "once", "games": []}, **other}
+        (where / "manifest.json").write_text(json.dumps(doc))
+        return game_use.refusal(where)
+
+    assert says() is None
+    assert "SEALED" in says(items=[*items, {"game_id": SEALED}])
+    # an item that cannot be placed, and a set that names no game at all
+    assert "manifest" in says(items=[*items, {"game_id": "nobody knows"}])
+    assert "cannot tell" in says(items=[])
+    # every other empty origin, also in a version record, and the same one anywhere else
+    for other in (
+        {"games": []},
+        {"version": {"games": {}}},
+        {"version": {"games": None}},
+        {"version": {"games": [""]}},
+        {"version": {"clips": []}},
+        {"version": {"games": [], "clips": []}},
+        {"version": {"part": {"games": []}}},
+        {"version": [{"games": []}]},
+        {"made_by": {"games": []}},
+        {"part": {"version": {"games": []}}},
+    ):
+        assert "manifest" in says(**other), other
+    # a version record that does name a game counts like any other part
+    assert "SEALED" in says(version={"games": [SEALED]})
+
+
 def test_only_a_packet_of_many_games_may_be_called_by_its_folder(register, tmp_path):
     where = tmp_path / "packet_001"
     where.mkdir()
