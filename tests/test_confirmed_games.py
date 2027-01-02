@@ -321,11 +321,15 @@ async def test_games_that_could_not_be_registered_are_read_again(tmp_path, error
 async def test_games_outside_the_recording_wait_for_another_answer(tmp_path):
     group = _recording(tmp_path)
     games = [TWO["games"][0], _game(2, "Otters", "20:00", "21:00")]
-    ttt = _TTT({"version": 1, "games": games})
-    install = _Install(tmp_path, ttt)
+    ttt = _TTT()
+    install = _Install(tmp_path, ttt, several=True)
+    assert await install.service.follow(str(group))
+    install.phone.tell.reset_mock()
+    ttt.confirmed = {"version": 1, "games": games}
+    install.changes.note(2, 2)
     for _ in range(3):
-        await install.service.follow(str(group))
-    assert ttt.reads == 1 and not ttt.sent and not _others(tmp_path)
+        assert await install.service.follow(str(group))
+    assert ttt.reads == 2 and not ttt.sent and not _others(tmp_path)
 
     # The person hears about it once, and can set the games here instead.
     assert split_recording.held(group)["why"] == split_recording.REFUSED
@@ -335,7 +339,7 @@ async def test_games_outside_the_recording_wait_for_another_answer(tmp_path):
     page = _client(tmp_path, install).get(f"/recordings/{GROUP}/details").text
     assert "couldn&#x27;t use the games from Team Tech Tools. Game 2 " in page
     assert _send(tmp_path, install).status_code == 303
-    assert ttt.reads == 1 and not ttt.sent and len(_others(tmp_path)) == 1
+    assert ttt.reads == 2 and not ttt.sent and len(_others(tmp_path)) == 1
 
 
 @pytest.mark.asyncio

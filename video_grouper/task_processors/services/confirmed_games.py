@@ -135,6 +135,7 @@ class ConfirmedGamesService:
         state._update_state_field(
             split_recording.HELD, {"why": why, "text": text} if why else None
         )
+        self._told_at.pop(group.name, None)
         if why:
             logger.info("%s waits for its games (%s) %s", group.name, why, text)
             if self._cancel_questions:
