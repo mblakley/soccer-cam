@@ -492,15 +492,15 @@ def render_all() -> dict[str, str]:
         extra_css=games_picker.CSS,
         extra_js=games_picker.JS,
     )
-    for name, answer, finished in (
-        ("field-size.html", {}, False),
-        ("field-size-finished.html", {}, True),
+    for name, finished in (
+        ("field-size.html", False),
+        ("field-size-finished.html", True),
     ):
         pages[name] = chrome.notice_page(
             "Soccer Cam",
             "Field size",
             field_page.render_page(
-                group, overview.when(group), answer, {}, finished=finished
+                group, overview.when(group), {}, {}, finished=finished
             ),
         )
     for name, drawn in (("field-outline.html", True), ("field-draw.html", False)):
