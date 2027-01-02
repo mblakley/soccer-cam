@@ -262,7 +262,7 @@ class DownloadProcessor(QueueProcessor):
         try:
             logger.info(f"DOWNLOAD: Starting download of {os.path.basename(file_path)}")
             await dir_state.update_file_state(file_path, status="downloading")
-            # The save adopts a skip already on disk (_keep_skips_from_disk),
+            # The save adopts a skip already on disk (_merge_files_from_disk),
             # so one made since this item's early check -- during the camera
             # probe, say -- shows here. One made after this save is refused:
             # skip_download will not touch a file that is downloading.

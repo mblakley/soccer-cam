@@ -120,6 +120,14 @@ def _entry_is_skipped(entry: object) -> bool:
     )
 
 
+def _copied(entries: dict[str, dict]) -> dict[str, dict]:
+    """File entries that later changes to a RecordingFile's metadata don't reach."""
+    return {
+        fp: {**e, "metadata": dict(e.get("metadata") or {})}
+        for fp, e in entries.items()
+    }
+
+
 def skipped_file_names(
     directory_path: str, storage_path: str | None = None
 ) -> set[str]:
@@ -175,6 +183,8 @@ class DirectoryState:
         self.storage_path = storage_path
         self.state_file_path = get_state_file_path(directory_path, storage_path)
         self.files: dict[str, RecordingFile] = {}
+        # Each file's entry as last read or written here (_merge_files_from_disk).
+        self._files_on_load: dict[str, dict] = {}
         self._lock = asyncio.Lock()
         self.status: str = "pending"
         self.error_message: str | None = None
@@ -226,6 +236,7 @@ class DirectoryState:
                         )
 
                         loaded_files = state_data.get("files", {})
+                        self._files_on_load = _copied(loaded_files)
                         for file_path, file_data in loaded_files.items():
                             # Ensure backward compatibility with older state files
                             file_data.setdefault("total_size", 0)
@@ -287,7 +298,7 @@ class DirectoryState:
                             state_data = json.load(f)
                     except (json.JSONDecodeError, FileNotFoundError):
                         state_data = {}
-                self._keep_skips_from_disk(state_data)
+                self._merge_files_from_disk(state_data)
                 # Same for the group a skip settled: a copy loaded before the
                 # last skip still holds the old download-phase status.
                 if (
@@ -308,6 +319,7 @@ class DirectoryState:
                 with open(temp_path, "w") as f:
                     json.dump(state_data, f, indent=4)
                 os.replace(temp_path, self.state_file_path)
+                self._files_on_load = _copied(state_data["files"])
         except TimeoutError as e:
             logger.error(f"Timeout saving state for {self.directory_path}: {e}")
         except Exception as e:
@@ -316,17 +328,20 @@ class DirectoryState:
             f"Saved directory state with {len(self.files)} files to {self.state_file_path}"
         )
 
-    def _keep_skips_from_disk(self, state_data: dict) -> None:
-        """A person's skip on disk wins over a stale in-memory copy.
+    def _merge_files_from_disk(self, state_data: dict) -> None:
+        """Adopt every file entry on disk that this copy did not change itself.
 
         This object's ``files`` is a snapshot from whenever it was loaded, and
         every save writes the whole map back. The download processor holds one
-        for the length of a download, so a file skipped from the dashboard in
-        the meantime would be silently un-skipped by the next save of any
-        sibling — the person clicks Skip, and ten minutes later the file is
-        back to ``download_failed``, holding the watermark again. Nothing in
-        the pipeline un-skips a file, so an on-disk ``skipped`` entry is
-        always the newer truth: adopt it.
+        for the length of a download. Files the poller added in the meantime
+        were erased by its next save, so the next poll took them for new ones:
+        on 2027-01-01 one recording's 305 files were queued and reported to
+        Team Tech Tools 6,145 times.
+
+        A person's skip on disk wins even over a change made here. Nothing in
+        the pipeline un-skips a file, so it is always the newer truth; losing
+        it would put the file back to ``download_failed``, holding the
+        watermark again, ten minutes after the person clicked Skip.
         """
         disk_files = state_data.get("files")
         if not isinstance(disk_files, dict):
@@ -334,19 +349,22 @@ class DirectoryState:
         for fp, entry in disk_files.items():
             if not isinstance(entry, dict):
                 continue
-            if entry.get("status") != SKIPPED_FILE_STATUS:
-                continue
-            mine = self.files.get(fp)
-            if mine is None or mine.status == SKIPPED_FILE_STATUS:
-                continue
+            mine, loaded = self.files.get(fp), self._files_on_load.get(fp)
+            if mine is not None:
+                if entry.get("status") == SKIPPED_FILE_STATUS:
+                    if mine.status == SKIPPED_FILE_STATUS:
+                        continue
+                elif (
+                    loaded is None
+                    or entry == loaded
+                    or mine.to_dict() != RecordingFile.from_dict(loaded).to_dict()
+                ):
+                    continue  # unchanged on disk, or changed here
             try:
                 kept = RecordingFile.from_dict(entry)
             except (KeyError, TypeError, ValueError) as e:
                 logger.error(
-                    "Unreadable skipped entry %s in %s: %s",
-                    fp,
-                    self.state_file_path,
-                    e,
+                    "Unreadable entry %s in %s: %s", fp, self.state_file_path, e
                 )
                 continue
             kept.file_path = fp
