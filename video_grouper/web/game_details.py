@@ -8,52 +8,25 @@ import re
 from datetime import datetime, time, timedelta
 from pathlib import Path
 
-from video_grouper.models import DirectoryState, MatchInfo
+from video_grouper.models import MatchInfo
 from video_grouper.models.match_info import TEST_MATCH_DETAILS
-from video_grouper.utils.paths import get_combined_video_path, get_match_info_path
-from video_grouper.utils.recording_timeline import camera_spans
+from video_grouper.task_processors.services.split_recording import (
+    CONFIRMED,
+    HELD,
+    REFUSED,
+    SEVERAL,
+    UNDATED,
+    Span,
+    group_start,
+    held,
+)
+from video_grouper.utils.paths import get_match_info_path
 from video_grouper.web import field_page, games_picker
 
 GROUP_NAME = re.compile(r"\d{4}\.\d{2}\.\d{2}-\d{2}\.\d{2}\.\d{2}")
 
 #: Seconds kept before the kickoff.
 BEFORE_KICKOFF = 60
-
-Span = games_picker.Span
-
-
-def group_start(name: str) -> datetime:
-    return datetime.strptime(name, "%Y.%m.%d-%H.%M.%S")
-
-
-def recorded_spans(
-    group: Path, storage: Path, duration: float | None = None
-) -> list[Span]:
-    """When the joined video was filmed, in the camera's local time. *duration* is
-    its length, for a recording whose file times are gone."""
-    files = [
-        f
-        for f in DirectoryState(str(group), str(storage)).files.values()
-        if f.start_time and not f.skip and f.status != "skipped"
-    ]
-    spans: list[Span] = []
-    for span in camera_spans(get_combined_video_path(str(group), str(storage)), files):
-        start = datetime.fromisoformat(span["file_start"]).replace(tzinfo=None)
-        start += timedelta(seconds=span["source_offset"])
-        end = start + timedelta(seconds=span["duration"])
-        spans.append((start, end, span["video_start"]))
-    if spans:
-        return spans
-    position = 0.0
-    for f in sorted(files, key=lambda f: f.start_time):
-        start = f.start_time.replace(tzinfo=None)
-        end = (f.end_time or f.start_time).replace(tzinfo=None)
-        spans.append((start, end, position))
-        position += (end - start).total_seconds()
-    if not spans and duration:
-        start = group_start(group.name)
-        spans.append((start, start + timedelta(seconds=duration), 0.0))
-    return spans
 
 
 def start_offset(spans: list[Span], kickoff: time) -> str | None:
@@ -125,7 +98,45 @@ def is_waiting(group: Path, storage: Path) -> bool:
         return False
     path = get_match_info_path(str(group), str(storage))
     info = MatchInfo.from_file(path) if os.path.isfile(path) else None
+    if state.get(HELD):  # a phone answer that came in since doesn't count
+        return not (info and info.entered)
     return not (info and info.is_populated())
+
+
+CONFIRMED_THERE = (
+    "The games in this recording are already in Team Tech Tools. Edit them there, and "
+    "Soccer-Cam will make a video for each."
+)
+
+
+def why_held(group: Path, *, following: bool) -> str:
+    """Why the person is asked although games are known, for the form. *following*:
+    Soccer-Cam goes on trying to make the games confirmed in Team Tech Tools."""
+    mark = held(group)
+    if mark.get("why") == CONFIRMED and following:
+        return (
+            "The games in this recording are already in Team Tech Tools, but Soccer-Cam "
+            "hasn't been able to make the videos yet. It will keep trying. Make sure "
+            "Soccer-Cam is signed in to Team Tech Tools and the drive with your videos "
+            "has enough free space."
+        )
+    if mark.get("why") == SEVERAL:
+        return (
+            "More than one game was on the schedule during this recording. Add each "
+            "game in this recording."
+        )
+    if mark.get("why") == REFUSED:
+        return (
+            "Soccer-Cam couldn't use the games from Team Tech Tools. "
+            f"{mark.get('text', '')} Fix the games in Team Tech Tools, or enter them "
+            "below."
+        )
+    if mark.get("why") == UNDATED:
+        return (
+            "Soccer-Cam can't tell when this recording was made, so it couldn't use the "
+            "games from Team Tech Tools. Enter the games below."
+        )
+    return ""
 
 
 def waiting_games(storage: Path) -> list[str]:
@@ -151,6 +162,7 @@ def render_form(
     error: str = "",
     *,
     ask_size: bool = False,
+    note: str = "",
 ) -> str:
     location = values["location"] or "Home"
     places = ["Home", "Away"]
@@ -179,9 +191,10 @@ def render_form(
         if ask_size
         else ""
     )
+    about = f"<p>{html.escape(note)}</p>" if note else ""
     problem = f'<p class="err" role="alert">{html.escape(error)}</p>' if error else ""
     return (
-        f"<p>Recorded {recorded(spans, name)}.</p>{problem}"
+        f"<p>Recorded {recorded(spans, name)}.</p>{about}{problem}"
         f'<form method="post" action="/recordings/{name}/details" class="col">'
         f"{box('my_team', 'Your team', 'text', named)}"
         f"<div data-one>{box('opponent', 'Opponent', 'text', named)}</div>"

@@ -18,6 +18,7 @@ Trust model: unauthenticated. Default bind is localhost; anyone who can
 reach the port is treated as the signed-in TTT user.
 """
 
+import contextlib
 import html
 import json
 import logging
@@ -27,6 +28,7 @@ import sys
 import time
 import uuid
 from collections.abc import Awaitable, Callable, Sequence
+from dataclasses import replace
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -51,6 +53,8 @@ from video_grouper.models.directory_state import (
     skip_download,
 )
 from video_grouper.pipeline import field_outline, field_setup
+from video_grouper.task_processors.services import split_recording
+from video_grouper.task_processors.services.confirmed_games import ConfirmedGamesService
 from video_grouper.utils import older_recordings
 from video_grouper.utils.config import TTTConfig
 from video_grouper.utils.private_files import write_private
@@ -1753,6 +1757,7 @@ def create_app(
     cancel_questions: Callable[[str], None] | None = None,
     on_local_action: Callable[[], None] | None = None,
     tag_clips: Any | None = None,
+    confirmed_games: ConfirmedGamesService | None = None,
 ) -> FastAPI:
     """Build the FastAPI app for the headless auth server.
 
@@ -1769,6 +1774,7 @@ def create_app(
 
     ``resume_recording`` goes on with a recording whose game details were just
     given here; ``cancel_questions`` first drops the phone questions about it.
+    ``confirmed_games`` tells Team Tech Tools about several games set here.
 
     ``on_local_action``: called after every change made here that went
     through (a state-changing request, or a completed TTT sign-in), so the
@@ -2486,7 +2492,7 @@ def create_app(
 
     def _details_page(
         group_dir: Path,
-        spans: list[game_details.Span],
+        spans: list[split_recording.Span],
         values: dict[str, str],
         error: str = "",
     ) -> Response:
@@ -2500,27 +2506,14 @@ def create_app(
                     values,
                     error,
                     ask_size=_asks_field_size(config_path),
+                    note=game_details.why_held(
+                        group_dir, following=confirmed_games is not None
+                    ),
                 ),
                 extra_css=games_picker.CSS if spans else "",
                 extra_js=games_picker.JS if spans else "",
             ),
             status_code=422 if error else 200,
-        )
-
-    async def _spans(group_dir: Path) -> list[game_details.Span]:
-        import asyncio
-
-        from video_grouper.utils.ffmpeg_utils import get_video_duration
-        from video_grouper.utils.paths import get_combined_video_path
-
-        spans = await asyncio.to_thread(game_details.recorded_spans, group_dir, storage)
-        if spans:
-            return spans
-        length = await get_video_duration(
-            get_combined_video_path(str(group_dir), str(storage))
-        )
-        return await asyncio.to_thread(
-            game_details.recorded_spans, group_dir, storage, length
         )
 
     @app.get("/recordings/{name}/details")
@@ -2530,7 +2523,7 @@ def create_app(
             return _not_waiting()
         return _details_page(
             group_dir,
-            await _spans(group_dir),
+            await split_recording.spans_of(group_dir, storage),
             game_details.known_details(group_dir, storage),
         )
 
@@ -2561,11 +2554,6 @@ def create_app(
     ) -> Response:
         """Process a waiting recording as the game, or the games, someone describes
         here."""
-        import asyncio
-
-        from video_grouper.models.match_info import enter_match_info
-        from video_grouper.task_processors.services import split_recording
-
         group_dir = _recording(name)
         values = {
             "my_team": " ".join(my_team.split())[:100],
@@ -2580,14 +2568,13 @@ def create_app(
             "field_remember": field_remember,
         }
         size: dict | None = None
-        spans = await _spans(group_dir)
+        spans = await split_recording.spans_of(group_dir, storage)
         error, offset = "", "00:00:00"
         found_games: list[split_recording.Game] = []
-        others: list[Path] = []
         if games.strip():
             try:
                 found_games = split_recording.read_games(
-                    values["games"], games_picker.length_of(spans)
+                    values["games"], split_recording.length_of(spans)
                 )
             except split_recording.SplitError as exc:
                 error = str(exc)
@@ -2614,14 +2601,58 @@ def create_app(
                 size = field_page.size_of(values)
             except field_setup.SizeError as exc:
                 error = str(exc)
-        times = [
-            (
-                games_picker.moment_at(spans, game.start),
-                games_picker.moment_at(spans, game.end),
+        times = split_recording.times_of(spans, found_games)
+        with contextlib.ExitStack() as alone:
+            if found_games and not error:
+                try:
+                    alone.enter_context(split_recording.working_on(group_dir))
+                except split_recording.Busy:
+                    error = (
+                        "Soccer-Cam is already processing this recording. "
+                        "Check the Status page in a minute."
+                    )
+            return await _process(
+                group_dir, spans, values, error, offset, size, found_games, times
             )
-            for game in found_games
-        ]
-        if not error and game_details.is_waiting(group_dir, storage):
+
+    async def _process(
+        group_dir: Path,
+        spans: list[split_recording.Span],
+        values: dict[str, str],
+        error: str,
+        offset: str,
+        size: dict | None,
+        games: list[split_recording.Game],
+        times: list[tuple[datetime, datetime]],
+    ) -> Response:
+        import asyncio
+
+        from video_grouper.integrations.recordings.base import SplitConflict
+        from video_grouper.models.match_info import enter_match_info
+
+        others: list[Path] = []
+        held = split_recording.held(group_dir).get("why")
+        # With Team Tech Tools turned off, nothing else would ever make the games.
+        if (
+            not error
+            and confirmed_games
+            and (
+                held == split_recording.CONFIRMED
+                or (
+                    not games
+                    and held not in split_recording.UNUSABLE
+                    and await confirmed_games.holds_several(group_dir)
+                )
+            )
+        ):
+            error = game_details.CONFIRMED_THERE
+        if not error and games and game_details.is_waiting(group_dir, storage):
+            games = [
+                replace(
+                    game, my_team_name=values["my_team"], location=values["location"]
+                )
+                for game in games
+            ]
             try:
                 others = await asyncio.to_thread(
                     split_recording.prepare,
@@ -2629,6 +2660,18 @@ def create_app(
                     storage,
                     [start for start, _ in times[1:]],
                 )
+                # Games that don't fit are still confirmed there, and would be refused.
+                if (
+                    confirmed_games
+                    and len(games) > 1
+                    and held not in split_recording.UNUSABLE
+                ):
+                    games = await confirmed_games.report(
+                        group_dir, games, others, times
+                    )
+            except SplitConflict:
+                split_recording.discard(others)
+                error = game_details.CONFIRMED_THERE
             except OSError as exc:
                 logger.warning("could not split %s: %s", group_dir, exc)
                 error = (
@@ -2643,17 +2686,9 @@ def create_app(
             return _details_page(group_dir, spans, values, error)
 
         def save() -> None:
-            if found_games:
+            if games:
                 try:
-                    split_recording.finish(
-                        group_dir,
-                        storage,
-                        found_games,
-                        others,
-                        times,
-                        my_team_name=values["my_team"],
-                        location=values["location"],
-                    )
+                    split_recording.finish(group_dir, storage, games, others, times)
                 except Exception:
                     split_recording.discard(others)
                     raise
@@ -2668,7 +2703,7 @@ def create_app(
                 )
             for folder in (group_dir, *others) if size else ():
                 field_setup.save_answer(
-                    folder, storage, size, remember=bool(field_remember)
+                    folder, storage, size, remember=bool(values["field_remember"])
                 )
 
         return await _go_on(group_dir, save, others)
@@ -2781,6 +2816,9 @@ def create_app(
                 detail="Only a recording waiting for game details can be "
                 "processed as a test.",
             )
+        why = split_recording.held(group_dir).get("why")
+        if confirmed_games and why == split_recording.CONFIRMED:
+            raise HTTPException(409, game_details.CONFIRMED_THERE)
         return await _go_on(
             group_dir, lambda: fill_test_match_info(str(group_dir), str(storage))
         )

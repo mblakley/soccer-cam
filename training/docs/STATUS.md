@@ -1,5 +1,18 @@
 # Current Status
 
+## 2027-01-01 — Games confirmed in Team Tech Tools are followed
+
+- For a joined recording Soccer-Cam reads which games a manager confirmed. One game: the whole recording is that game.
+  Several: a video of each, every part registered before anything is cut. Games set on Soccer-Cam's own page are
+  registered the same way. Confirmed games that don't fit the recording can be entered there instead. The check-in says that this install can do it (`can_split_recordings`).
+- Requests: one read when a recording is joined, then one only when the schedule counter has moved, and one for each
+  waiting recording after a restart. For a split, one more for each game. No timer.
+- When more than one scheduled game was on during a recording, Soccer-Cam no longer takes the nearest one, also with
+  phone questions on. The recording waits for a person, here or in Team Tech Tools, and the phone gets one message.
+- A moved schedule counter now also ends the wait before the next look for a scheduled game.
+- Not with one camera shared by several teams: there the game is chosen on Soccer-Cam's page first.
+- Tested against a stand-in for Team Tech Tools that follows the agreed contract, not against the real one.
+
 ## 2027-01-01 — One recording can hold several games
 
 - "Process this game" has *Add another game*. Each game gets an opponent and a start and end, set on a slider with a

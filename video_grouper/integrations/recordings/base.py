@@ -37,6 +37,52 @@ class StepReport:
     pipeline_preset: str | None = None
 
 
+@dataclass(frozen=True)
+class ConfirmedGame:
+    """A game a person confirmed for a recording. *start* is the kickoff and *end* the
+    final whistle; both are None for a game that is the whole recording."""
+
+    game_id: str
+    team_name: str
+    opponent_name: str
+    location: str
+    start: datetime | None = None
+    end: datetime | None = None
+
+
+@dataclass(frozen=True)
+class ConfirmedGames:
+    """What was confirmed for a recording: nothing, the one game it is, or the
+    several games in it. *version* changes with every change."""
+
+    version: int | None = None
+    games: tuple[ConfirmedGame, ...] = ()
+
+
+@dataclass(frozen=True)
+class RecordingPart:
+    """One game cut out of a recording: what is really cut, in the camera's time."""
+
+    folder: str
+    start: datetime
+    end: datetime
+    version: int | None = None
+    game_id: str | None = None
+
+
+@dataclass(frozen=True)
+class RegisteredPart:
+    """The sink's own recording for a part, and the game it has for it now."""
+
+    recording_id: str
+    scope: dict[str, str]
+    game_id: str | None
+
+
+class SplitConflict(Exception):
+    """The sink knows other games for this recording: read them again."""
+
+
 class IRecordingSink(Provider, ABC):
     @abstractmethod
     async def recording_found(
@@ -80,6 +126,20 @@ class IRecordingSink(Provider, ABC):
         path = Path(group_dir) / "match_info.ini"
         match = MatchInfo.from_file(str(path)) if path.is_file() else None
         return not (match and (match.full_capture or match.ttt_team_id))
+
+    async def confirmed_games(self, group_dir: str) -> ConfirmedGames | None:
+        """The games a person confirmed at the sink for this recording. None when the
+        sink doesn't know the recording or can't say. Raises when it could not be
+        asked. Each call is a request: see ConfirmedGamesService for when."""
+        return None
+
+    async def register_part(
+        self, group_dir: str, part: RecordingPart
+    ) -> RegisteredPart:
+        """Report one of the games the recording in *group_dir* is cut into. Sending
+        it again changes nothing. Raises SplitConflict when the games have changed,
+        and anything else when it could not be reported."""
+        raise NotImplementedError
 
     async def team_game(self, group_dir: str) -> bool:
         """True when this recording is linked to a scheduled game of the

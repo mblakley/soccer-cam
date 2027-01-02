@@ -158,6 +158,9 @@ class DeviceLinkProcessor(PollingProcessor):
         self._unsent_path = os.path.join(storage_path, UNSENT_RESULTS_FILE)
         self._unsent: dict[str, dict[str, Any]] = self._load_unsent()
 
+    # Set by the app when this install follows the games confirmed at the other end.
+    can_split_recordings = False
+
     def _health(self) -> DeviceHealth:
         """This install's health for the check-in (blocking: psutil samples)."""
         from video_grouper.utils.system_metrics import get_system_metrics
@@ -173,6 +176,7 @@ class DeviceLinkProcessor(PollingProcessor):
             version=__version__,
             last_error=tracker.get_last_error() if tracker else None,
             error_count_24h=tracker.get_error_count_24h() if tracker else None,
+            can_split_recordings=self.can_split_recordings or None,
         )
 
     # Cadence (seconds); see the module docstring.
