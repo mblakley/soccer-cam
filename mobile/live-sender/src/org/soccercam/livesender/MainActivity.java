@@ -63,6 +63,7 @@ public final class MainActivity extends Activity {
         cut.setText(R.string.cut);
         cut.setChecked(true);
         list.addView(cut);
+        straighten(list);
         split = new CheckBox(this);
         split.setText(R.string.split);
         split.setChecked(true);
@@ -211,6 +212,42 @@ public final class MainActivity extends Activity {
         list.addView(text);
         list.addView(bar);
         return bar;
+    }
+
+    /** Whether a panorama is straightened, and how far the camera looks down. Both also act during a stream. */
+    private void straighten(LinearLayout list) {
+        CheckBox straight = new CheckBox(this);
+        straight.setText(R.string.straighten);
+        straight.setChecked(SendService.VIEW.straighten);
+        list.addView(straight);
+        TextView text = new TextView(this);
+        text.setText(getString(R.string.tilt, SendService.VIEW.tilt));
+        SeekBar bar = new SeekBar(this);
+        bar.setId(View.generateViewId());
+        bar.setMax(Dewarp.MAX_TILT);
+        bar.setProgress(SendService.VIEW.tilt);
+        bar.setSaveEnabled(false);
+        bar.setEnabled(straight.isChecked());
+        text.setLabelFor(bar.getId());
+        bar.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
+            @Override
+            public void onProgressChanged(SeekBar b, int now, boolean byHand) {
+                SendService.VIEW.tilt = now;
+                text.setText(getString(R.string.tilt, now));
+            }
+
+            @Override
+            public void onStartTrackingTouch(SeekBar b) {}
+
+            @Override
+            public void onStopTrackingTouch(SeekBar b) {}
+        });
+        straight.setOnCheckedChangeListener((box, on) -> {
+            SendService.VIEW.straighten = on;
+            bar.setEnabled(on);
+        });
+        list.addView(text);
+        list.addView(bar);
     }
 
     /** The view goes where the two sliders say. */
