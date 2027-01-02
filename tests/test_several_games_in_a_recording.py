@@ -201,7 +201,7 @@ def test_sending_it_twice_makes_the_games_once(tmp_path):
 @pytest.mark.parametrize(
     ("games", "problem"),
     [
-        ([{**TWO[0], "opponent": " "}, TWO[1]], "Enter the opponent of game 1."),
+        ([{**TWO[0], "opponent": " "}, TWO[1]], "Enter the opponent for game 1."),
         ([TWO[0], {**TWO[1], "start": 4000}], "Games 1 and 2 overlap."),
         ([TWO[1], {**TWO[0], "end": 5401}], "Games 1 and 2 overlap."),
         ([TWO[0], {**TWO[1], "end": 5410}], "Game 2 needs to end at least a minute"),
