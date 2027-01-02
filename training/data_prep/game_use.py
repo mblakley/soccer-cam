@@ -559,6 +559,10 @@ def _origins(
         return found.union(*each)
     if not isinstance(doc, dict):
         return found
+    version = doc.get("version") if top else None
+    if isinstance(version, dict) and version.get("games") == []:
+        # the record of how the set was made lists no game: that names nothing and hides nothing
+        doc = {**doc, "version": {k: v for k, v in version.items() if k != "games"}}
     silent = False
     passed = ("game_id", "source_video") if top and _gathered(doc, folder.name) else ()
     for key in (*ORIGIN, *ORIGINS):
