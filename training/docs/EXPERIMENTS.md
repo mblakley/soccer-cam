@@ -4,6 +4,26 @@ Each experiment has: hypothesis, method, result, conclusion. Failures are as val
 
 *Shortened on 2026-12-31:* the per-game details of the eight entries of this date were taken out after the results were written. No rule, total or verdict changed.
 
+## 2027-01-02 — Amendment 6 to the rule for the 800 random moments, and amendment 2 to the rules of the ball-out sets: how an answer with the key P is read
+
+**Made on 2027-01-02, before any P answer existed:** the marking page in use had no key P that day (the page the server sent was compared with its commit, and the key is not in it). No answer was opened for this. Everything not named here stays as in the rules and their earlier amendments.
+
+Kept privately as the same text, sha256 `6b269e554ac432659057a7c498db54c37a5eb1bf5e68457dac45376886e0ba49`.
+
+**Why.** A newer marking page has a key P: play is stopped, and one click where the dead ball is. A set says in its manifest whether it has that key. That field is new: no tool had written it, the sets these rules speak of were made before it, none of them will be given it, and the server refuses such a place for them. This amendment is the second safeguard, for the case that one is stored all the same.
+
+**The reading, on every set whose counting rule was committed before the newer page is put in use:**
+- A P answer is read exactly as O: play stopped. That holds with a click, without one, and when the click was broken off.
+- Its click is kept in the file and is not used: not as a place of the ball, not for the picture or the position, not for a distance to the outline, not for where play restarts.
+- The instruction on these sets does not change.
+- If any is found, the result says how many. It is not a reason to ask the moment again.
+
+It applies to: the rule for the 800 random moments; the rule of the first round of ball-out moments; the release on random moments of play; the place between looks on random moments of play. The rule for the 800 moments already counts O "with or without a place" as out of the count; this says the same for the others.
+
+**The smallest drag** for a ball size is not changed on these sets either: it stays at 4 screen pixels, and becomes 6 only on sets that have the key P. Since then a drawn size also keeps how far it was dragged and at which zoom; no rule here uses that.
+
+**To be recorded when the newer page is put in use,** privately and for each of these sets: the date and the commit, and the number of rows answered before, zeros included. The numbers come from the page's own progress figure, never from the answers.
+
 ## 2027-01-01 — Rule for an independent count of the shipped path on the development games
 
 *Written before any file of the new runs was fetched and before any of their figures was seen.* Kept privately in full, sha256 `7c4acf173f6d81ea9cd39847e2cb560fdb563eae16f1feea33b2a9c723c19d68`.
