@@ -46,6 +46,9 @@ _DEFAULT_TZ = "America/New_York"
 # time is taken to last this long.
 _GAME_LEAD = timedelta(minutes=30)
 _GAME_DEFAULT_LENGTH = timedelta(hours=2)
+#: A game that was on for less of a recording than this isn't in it: the camera was set up
+#: while the game before was ending.
+_GAME_IN_RECORDING = timedelta(minutes=20)
 
 
 _UNRESOLVED = object()
@@ -418,7 +421,8 @@ class ScheduleService:
 
     def several_games(self, group_dir: str) -> bool:
         """More than one game on the cached schedule was on while this was recorded
-        (local only: no request). False when that isn't known."""
+        (local only: no request). False when that isn't known. A game is over when the
+        team's next one starts: many schedules give no end."""
         try:
             state = DirectoryState(group_dir, str(self._storage_path), strict=True)
             scope = state.ttt_recording_scope or {}
@@ -427,8 +431,15 @@ class ScheduleService:
             team_id = scope.get("team_id") or self._team_id
             if not team_id:
                 return False
-            games = [(i, *w) for i, w in enumerate(self._games_of(team_id))]
-            return len(overlapping_games(games, self._recording_windows(state))) > 1
+            recorded = self._recording_windows(state)
+            games = sorted(self._games_of(team_id))
+            found = 0
+            for start, end in games:
+                end = min([end, *(later for later, _ in games if later > start)])
+                shared = [min(end, hi) - max(start, lo) for lo, hi in recorded]
+                on = sum((s for s in shared if s > timedelta(0)), timedelta(0))
+                found += on >= _GAME_IN_RECORDING
+            return found > 1
         except Exception as exc:  # noqa: BLE001 -- best effort, as all of this
             logger.debug("ScheduleService: games during %s: %s", group_dir, exc)
             return False

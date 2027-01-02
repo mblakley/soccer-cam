@@ -431,6 +431,37 @@ async def test_confirmed_games_are_still_held_after_a_restart(tmp_path):
 
 
 @pytest.mark.asyncio
+async def test_a_hold_says_why_and_ends_with_team_tech_tools_turned_off(tmp_path):
+    group, ttt = _recording(tmp_path), _TTT(TWO)
+    ttt.refuse = OSError("offline")
+    install = _Install(tmp_path, ttt)
+    assert await install.service.follow(str(group))
+    url = f"/recordings/{GROUP}/details"
+    assert "signed in to Team Tech Tools" in _client(tmp_path, install).get(url).text
+
+    install.service = None  # type: ignore[assignment]
+    client = _client(tmp_path, install)
+    assert "already in Team Tech Tools" not in client.get(url).text
+    one = {"my_team": "Hawks", "opponent": "Falcons"}
+    assert client.post(url, data=one, follow_redirects=False).status_code == 303
+    assert _match(group).opponent_team_name == "Falcons"
+
+
+@pytest.mark.asyncio
+async def test_several_games_are_told_about_once_whatever_the_counter_does(tmp_path):
+    group, ttt = _recording(tmp_path), _TTT()
+    install = _Install(tmp_path, ttt, several=True)
+    for version in (1, 2, 3):
+        install.changes.note(version, version)
+        assert await install.service.follow(str(group))
+    after_a_restart = _Install(tmp_path, ttt, several=True)
+    assert await after_a_restart.service.follow(str(group))
+    assert ttt.reads == 4
+    install.phone.tell.assert_awaited_once()
+    after_a_restart.phone.tell.assert_not_awaited()
+
+
+@pytest.mark.asyncio
 async def test_a_team_tech_tools_that_cannot_split_is_sent_nothing(tmp_path):
     group, ttt = _recording(tmp_path), _TTT(knows=False)
     install = _Install(tmp_path, ttt)

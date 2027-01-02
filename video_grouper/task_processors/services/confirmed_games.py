@@ -180,7 +180,9 @@ class ConfirmedGamesService:
             return False
         if not confirmed or not confirmed.games:
             watch.done()
-            self._hold(group, None)
+            # Several on the schedule is looked at next, and told about only once.
+            if split_recording.held(group).get("why") != split_recording.SEVERAL:
+                self._hold(group, None)
             return False
         try:
             if len(confirmed.games) == 1:

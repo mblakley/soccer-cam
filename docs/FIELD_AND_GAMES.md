@@ -197,16 +197,23 @@ game, a whistle or the phone would make one game of it and lose the others. So n
 the recording waits until a person chooses the games in Team Tech Tools or enters them on the Status
 page. The phone gets one message about it. This uses the schedule Soccer-Cam has already, without a
 request. When the schedule changes and one game is left, the recording goes on as usual.
+Many schedules give no end, so a game counts as over when the team's next one starts, or after two
+hours. A game counts only when it was on for at least 20 minutes of the recording. So with the camera
+stopped between two games, each recording still has its one game.
 
 **While it is under way.** Once games are confirmed, no schedule, phone answer or whistle decides for
 that recording, and the Status page sends the person to Team Tech Tools. This is kept in the
 recording's `state.json` (`games_held`), so it also holds after a restart. If a part cannot be
 registered, nothing is cut, and Soccer-Cam reads and tries again with a growing wait. Confirmed games
 that do not fit the recording are not tried again until they change. The Status page and the phone
-say what is wrong, and the games can be entered on the Status page instead. A start that is known
-already stays when one game is confirmed, so cutting a game again cuts it at the same place. Games set on Soccer-Cam's own page are made even when Team Tech Tools does not
-answer; then those videos are reported without a part of their own. If other games were confirmed in
-Team Tech Tools, the page says so and those are made.
+say what is wrong, and the games can be entered on the Status page instead. The page also says so
+when confirmed games could not be made yet. With Team Tech Tools turned off nothing would make them
+any more, so they can then be entered there too.
+
+A start that is known already stays when one game is confirmed, so cutting a game again cuts it at the
+same place. Games set on Soccer-Cam's own page are made even when Team Tech Tools does not answer;
+then those videos are reported without a part of their own. If other games were confirmed in Team Tech
+Tools, the page says so and those are made.
 
 **Who can split.** The check-in's `p_health` carries `"can_split_recordings": true`. Team Tech Tools
 offers a split only when the computer that registered the recording sends it. It also stands for

@@ -2506,7 +2506,9 @@ def create_app(
                     values,
                     error,
                     ask_size=_asks_field_size(config_path),
-                    note=game_details.why_held(group_dir),
+                    note=game_details.why_held(
+                        group_dir, following=confirmed_games is not None
+                    ),
                 ),
                 extra_css=games_picker.CSS if spans else "",
                 extra_js=games_picker.JS if spans else "",
@@ -2630,13 +2632,17 @@ def create_app(
 
         others: list[Path] = []
         held = split_recording.held(group_dir).get("why")
-        if not error and (
-            held == split_recording.CONFIRMED
-            or (
-                confirmed_games
-                and not games
-                and held not in split_recording.UNUSABLE
-                and await confirmed_games.holds_several(group_dir)
+        # With Team Tech Tools turned off, nothing else would ever make the games.
+        if (
+            not error
+            and confirmed_games
+            and (
+                held == split_recording.CONFIRMED
+                or (
+                    not games
+                    and held not in split_recording.UNUSABLE
+                    and await confirmed_games.holds_several(group_dir)
+                )
             )
         ):
             error = game_details.CONFIRMED_THERE
@@ -2810,7 +2816,8 @@ def create_app(
                 detail="Only a recording waiting for game details can be "
                 "processed as a test.",
             )
-        if split_recording.held(group_dir).get("why") == split_recording.CONFIRMED:
+        why = split_recording.held(group_dir).get("why")
+        if confirmed_games and why == split_recording.CONFIRMED:
             raise HTTPException(409, game_details.CONFIRMED_THERE)
         return await _go_on(
             group_dir, lambda: fill_test_match_info(str(group_dir), str(storage))

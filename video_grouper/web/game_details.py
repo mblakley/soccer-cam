@@ -11,6 +11,7 @@ from pathlib import Path
 from video_grouper.models import MatchInfo
 from video_grouper.models.match_info import TEST_MATCH_DETAILS
 from video_grouper.task_processors.services.split_recording import (
+    CONFIRMED,
     HELD,
     REFUSED,
     SEVERAL,
@@ -108,9 +109,16 @@ CONFIRMED_THERE = (
 )
 
 
-def why_held(group: Path) -> str:
-    """Why the person is asked although games are known, for the form."""
+def why_held(group: Path, *, following: bool) -> str:
+    """Why the person is asked although games are known, for the form. *following*:
+    Soccer-Cam goes on trying to make the games confirmed in Team Tech Tools."""
     mark = held(group)
+    if mark.get("why") == CONFIRMED and following:
+        return (
+            "The games in this recording are already in Team Tech Tools, but Soccer-Cam "
+            "couldn't make their videos yet. It keeps trying. Check that Soccer-Cam is "
+            "signed in to Team Tech Tools, and that the drive with your videos has room."
+        )
     if mark.get("why") == SEVERAL:
         return (
             "More than one game was on the schedule during this recording. Add each "
