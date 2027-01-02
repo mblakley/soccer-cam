@@ -4,6 +4,9 @@ services:
       context: .
       dockerfile: ./video_grouper/Dockerfile
       args:
+        # cpu (the default), cuda, openvino or rocm: see
+        # video_grouper/docs/docker/README.md. A GPU also has to be passed in.
+        VARIANT: ${SOCCER_CAM_VARIANT:-cpu}
         VERSION: "1.0.0"
         BUILD_NUMBER: "1"
     volumes:

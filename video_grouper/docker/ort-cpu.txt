@@ -1,0 +1,5 @@
+# ONNX Runtime for the CPU image (linux/amd64 and linux/arm64).
+# Stays below 1.25 like pyproject.toml's pin (training/docs/DECISIONS.md, 2026-12-04).
+onnxruntime==1.24.4 \
+    --hash=sha256:e30c972bc02e072911aabb6891453ec73795386c0af2b761b65444b8a4c4745f \
+    --hash=sha256:dc4aaed1e5e1aaacf2343c838a30a7c3ade78f13eeb16817411f929d04040a13

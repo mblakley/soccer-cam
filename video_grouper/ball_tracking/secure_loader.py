@@ -16,7 +16,7 @@ from cryptography.exceptions import InvalidSignature, InvalidTag
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 
-from video_grouper.inference.ort_cuda import create_ort_session
+from video_grouper.inference.ort_cuda import GPU_PROVIDERS, create_ort_session
 
 logger = logging.getLogger(__name__)
 
@@ -230,11 +230,7 @@ def _decrypt_artifact(
 def _select_providers() -> list[str]:
     """Return the preferred-first list of available ONNX Runtime providers."""
     available = _onnxruntime().get_available_providers()
-    preferred = (
-        "CUDAExecutionProvider",
-        "DmlExecutionProvider",
-        "CPUExecutionProvider",
-    )
+    preferred = (*GPU_PROVIDERS, "CPUExecutionProvider")
     chosen = [p for p in preferred if p in available]
     if not chosen:
         chosen = ["CPUExecutionProvider"]

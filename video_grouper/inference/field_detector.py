@@ -28,7 +28,7 @@ import cv2
 import numpy as np
 import onnxruntime as ort
 
-from video_grouper.inference.ort_cuda import create_ort_session
+from video_grouper.inference.ort_cuda import create_ort_session, gpu_providers
 from video_grouper.inference.ort_privacy import disable_ort_telemetry
 
 disable_ort_telemetry(ort)
@@ -43,14 +43,7 @@ def create_field_session(
     model_path: Path, use_gpu: bool = True
 ) -> ort.InferenceSession:
     """Create an ONNX inference session for the field keypoint model."""
-    providers: list[str] = []
-    if use_gpu:
-        available = set(ort.get_available_providers())
-        providers += [
-            p
-            for p in ("CUDAExecutionProvider", "DmlExecutionProvider")
-            if p in available
-        ]
+    providers: list[str] = gpu_providers(ort) if use_gpu else []
     providers.append("CPUExecutionProvider")
     return create_ort_session(ort, str(model_path), providers=providers)
 

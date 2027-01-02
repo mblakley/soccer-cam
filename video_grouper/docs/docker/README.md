@@ -4,8 +4,9 @@ This document explains how to run Soccer-Cam in Docker on Linux (or Windows via 
 
 - [Quick start](#quick-start) — get the pipeline running, no ball detection
 - [Volume mounts](#volume-mounts) — where data goes in and out
+- [Which image](#which-image) — one per kind of hardware
 - [Ball detection (homegrown ONNX, GPU-capable)](#ball-detection-homegrown-onnx-gpu-capable) — the licensed inference path
-- [GPU acceleration](#gpu-acceleration) — when the container should use a CUDA GPU
+- [GPU acceleration](#gpu-acceleration) — passing a GPU to the container
 - [Troubleshooting](#troubleshooting)
 
 ---
@@ -64,6 +65,48 @@ docker build \
 
 ---
 
+## Which image
+
+Each kind of hardware has its own image, so you only download what yours needs.
+Sizes are the download (compressed).
+
+| Your computer | Image (`mblakley/soccer-cam:`) | Architectures | Download | Pass the GPU in with |
+|---|---|---|---|---|
+| No GPU, including 64-bit Arm machines and Macs | `latest` | amd64, arm64 | 246 MB (amd64), 209 MB (arm64) | nothing |
+| NVIDIA GPU | `latest-cuda` | amd64 | 1.8 GB | `--gpus all` |
+| Intel GPU (11th-gen Core or newer, or Arc), Linux | `latest-openvino` | amd64 | 475 MB | `--device /dev/dri` |
+| AMD GPU that ROCm supports, Linux | `latest-rocm` | amd64 | 3.5 GB | `--device /dev/kfd --device /dev/dri` |
+
+A release is also tagged `<version>`, `<version>-cuda`, and so on. The GPU images
+have not yet been run on their GPUs: CI checks that their libraries load and that
+a model runs on the CPU. A GPU image without its GPU runs on the CPU and says so
+on the dashboard.
+
+To build one yourself, set `SOCCER_CAM_VARIANT` (`cpu`, `cuda`, `openvino` or
+`rocm`) for `docker compose build`, or pass `--build-arg VARIANT=...` to
+`docker build`.
+
+**Upgrading with an NVIDIA GPU.** `latest` used to be the only image. It is now
+the CPU image: switch to `latest-cuda` (or build with `SOCCER_CAM_VARIANT=cuda`)
+and keep `--gpus all`. The dashboard warns if the CPU image is handed an NVIDIA
+GPU.
+
+**What the GPU does.** It runs the models (ball, field and player detection).
+Video is decoded and encoded on the CPU in every Linux image, so no VA-API or
+NVENC drivers are included.
+
+**Not covered:**
+
+- **Macs.** Docker on macOS runs Linux in a virtual machine that cannot reach
+  Apple's GPU or Neural Engine. The `latest` image runs on the CPU there.
+- **NVIDIA on arm64** (Jetson, Grace and other Arm servers). The ONNX Runtime
+  version used here has no arm64 CUDA build. Newer versions have one for Arm
+  servers with CUDA 13; Jetson needs libraries built for its JetPack release.
+- **Intel and AMD GPUs under Docker Desktop on Windows.** WSL2 does not provide
+  the devices above; these two images are for Linux hosts.
+
+---
+
 ## Volume mounts
 
 The default `docker-compose.yaml` mounts one path:
@@ -106,7 +149,7 @@ Optional licensed models can still be fetched via a Team Tech Tools account by s
 2. The encrypted model artifact accessible from where the container runs. Public release URLs:
    - `https://github.com/mblakley/soccer-cam/releases/download/model-vX.Y.Z/model-vX.Y.Z.enc`
    - The container fetches this URL automatically — you don't need to download it manually.
-3. (Optional) An NVIDIA GPU exposed to the container. CPU works too, just slower; see [GPU acceleration](#gpu-acceleration).
+3. (Optional) A GPU exposed to the container. CPU works too, just slower; see [GPU acceleration](#gpu-acceleration).
 
 ### Configure `config.ini`
 
@@ -126,7 +169,7 @@ type = stitch_correct
 type = detect
 # Triggers the licensed/encrypted path (vs. local plaintext model_path for testing)
 model_key = premium.video.ball_detection
-device = cuda:0           # cuda:0 prefers GPU; falls back to CPU automatically. Use 'cpu' to force CPU.
+device = cuda:0           # cuda:0 means the image's GPU (any vendor), else the CPU.
 
 [PIPELINE.track]
 type = track
@@ -164,21 +207,14 @@ Open `http://localhost:8765` and click **Sign in to Team Tech Tools**. On succes
 
 ### Run
 
-CPU mode (works everywhere):
+CPU (works everywhere):
 
 ```bash
 docker compose up -d
 ```
 
-GPU mode (requires NVIDIA Container Toolkit on the host; Docker Desktop on Windows ships it):
-
-```bash
-docker run --rm --gpus all \
-  -v $(pwd)/shared_data:/app/shared_data \
-  soccer-cam
-```
-
-Or, to keep using `docker compose` with GPU, append a `deploy.resources.reservations.devices` block to your local `docker-compose.yaml` (it's intentionally not in the default — see [GPU acceleration](#gpu-acceleration)).
+For a GPU, use that GPU's image and pass the device in; see
+[GPU acceleration](#gpu-acceleration).
 
 ### What happens at runtime
 
@@ -188,7 +224,7 @@ When a game reaches the ball-tracking stage:
 2. `SecureLoader.acquire("premium.video.ball_detection")` calls `POST {api_base_url}/api/models/premium.video.ball_detection/license` with the JWT.
 3. TTT returns a signed license + the AES-GCM key.
 4. `SecureLoader` downloads the `.enc` artifact from `artifact_url` (the GitHub release), verifies the SHA-256, and decrypts in memory.
-5. The decrypted ONNX model is loaded into `onnxruntime.InferenceSession` with the available execution providers (`[CUDA, CPU]` if GPU exposed, `[CPU]` otherwise).
+5. The decrypted ONNX model is loaded into `onnxruntime.InferenceSession` with the image's execution providers (its GPU's when one is passed in, then the CPU).
 6. The detect stage runs `detect_balls()` per frame, writing `detections.json` to the game directory.
 7. The track stage consumes `detections.json` and writes `trajectory.json`.
 8. The render stage produces the broadcast-perspective output video.
@@ -201,7 +237,7 @@ After a game runs through, check the logs:
 
 ```bash
 docker compose logs soccer-cam | grep -E "ONNX session using|licensed.*tier"
-# Expected on a GPU host:
+# Expected on an NVIDIA host (latest-cuda):
 #   detect: licensed premium.video.ball_detection v0.1.0 (premium, provider=CUDAExecutionProvider)
 #   ONNX session using: ['CUDAExecutionProvider', 'CPUExecutionProvider']
 # Expected on a CPU host:
@@ -242,26 +278,30 @@ This bypasses `SecureLoader` entirely — useful for inference tuning or running
 
 ## GPU acceleration
 
-The image is GPU-capable. When CUDA is available inside the container, ball detection runs on the GPU. Otherwise it falls back to `CPUExecutionProvider`. **Same image either way** — no `:gpu`/`:cpu` tag split.
-
-### Prerequisites for GPU
-
-- **Linux host:** NVIDIA driver + [NVIDIA Container Toolkit](https://docs.nvidia.com/datacenter/cloud-native/container-toolkit/install-guide.html).
-- **Windows host (Docker Desktop):** current NVIDIA Windows driver. Docker Desktop ships the WSL2 GPU passthrough preinstalled — nothing to install inside WSL.
-
-Sanity-check the host can expose its GPU to a container:
+Use the GPU's image ([Which image](#which-image)) and pass the device in. With
+`docker run`, from the folder that holds `shared_data`:
 
 ```bash
-docker run --rm --gpus all nvidia/cuda:12.6.3-base-ubuntu22.04 nvidia-smi
+# NVIDIA
+docker run -d --gpus all -v "$(pwd)/shared_data:/app/shared_data" \
+  -p 127.0.0.1:8765:8765 -e SOCCER_CAM_PAGE_HOST=0.0.0.0 mblakley/soccer-cam:latest-cuda
+
+# Intel
+docker run -d --device /dev/dri -v "$(pwd)/shared_data:/app/shared_data" \
+  -p 127.0.0.1:8765:8765 -e SOCCER_CAM_PAGE_HOST=0.0.0.0 mblakley/soccer-cam:latest-openvino
+
+# AMD
+docker run -d --device /dev/kfd --device /dev/dri -v "$(pwd)/shared_data:/app/shared_data" \
+  -p 127.0.0.1:8765:8765 -e SOCCER_CAM_PAGE_HOST=0.0.0.0 mblakley/soccer-cam:latest-rocm
 ```
 
-If the GPU table prints, the host is configured.
-
-### Adding GPU to compose
-
-The default `docker-compose.yaml` does **not** request a GPU because compose hard-fails on hosts without an NVIDIA runtime. To use GPU under compose, add this to your local override:
+With compose, build the variant (`SOCCER_CAM_VARIANT=openvino docker compose
+build`) and put **one** of these in a `docker-compose.override.yaml`. The default
+compose file requests no device, because compose fails on a host that does not
+have it.
 
 ```yaml
+# NVIDIA
 services:
   soccer-cam:
     deploy:
@@ -273,14 +313,37 @@ services:
               capabilities: [gpu]
 ```
 
-Or pass `--gpus all` to `docker run` directly (works on every host with the toolkit installed).
+```yaml
+# Intel
+services:
+  soccer-cam:
+    devices: ["/dev/dri:/dev/dri"]
+```
 
-### Forcing CPU on a GPU host
+```yaml
+# AMD
+services:
+  soccer-cam:
+    devices: ["/dev/kfd:/dev/kfd", "/dev/dri:/dev/dri"]
+```
 
-Two ways:
+Set `SOCCER_CAM_VARIANT` in a `.env` file beside the compose file so that a later
+`docker compose build` keeps the same image.
 
-- Drop `--gpus all` (or remove the `deploy.resources` block) — the container won't see the GPU.
-- Set `device = cpu` in `[PIPELINE.detect]` — the inference session is built with CPU-only providers regardless of host.
+NVIDIA also needs, on the host:
+
+- **Linux:** the NVIDIA driver and the [NVIDIA Container Toolkit](https://docs.nvidia.com/datacenter/cloud-native/container-toolkit/install-guide.html).
+- **Windows (Docker Desktop):** a current NVIDIA Windows driver. WSL2 GPU support comes with Docker Desktop.
+
+Check that the host can hand its GPU to a container:
+
+```bash
+docker run --rm --gpus all --entrypoint nvidia-smi mblakley/soccer-cam:latest-cuda
+```
+
+To force the CPU on a GPU host, leave the device out. `device = cpu` in
+`[PIPELINE.detect]` does the same for a model from `model_path` or the public
+download, but a licensed model (`model_key`) still uses the image's GPU.
 
 ---
 
@@ -288,7 +351,7 @@ Two ways:
 
 ### `nvidia-container-cli: initialization error: WSL environment detected but no adapters were found`
 
-The host doesn't have a usable NVIDIA driver. On Windows, install the latest NVIDIA Game Ready / Studio driver and restart Docker Desktop. Or just run without `--gpus all` — ORT will use CPU.
+The host doesn't have a usable NVIDIA driver. On Windows, install the latest NVIDIA Game Ready / Studio driver and restart Docker Desktop. Or just run the `latest` image, which uses the CPU.
 
 ### `detect: model_key is set but TTT integration is disabled`
 

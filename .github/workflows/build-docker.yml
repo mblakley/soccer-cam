@@ -24,10 +24,35 @@ on:
       - 'build_native_loader.py'
       - '.github/workflows/build-docker.yml'
 
+defaults:
+  run:
+    # bash -eo pipefail: a failing command inside a pipeline fails the step.
+    shell: bash
+
 jobs:
+  # One image per kind of hardware (video_grouper/Dockerfile). The CPU image is
+  # built on a native runner for each architecture and joined into one tag below;
+  # the GPU images are linux/amd64. No runner has a GPU: the checks prove each
+  # image's libraries load and that it starts and runs a model on the CPU.
   build:
-    runs-on: ubuntu-latest
-    
+    name: ${{ matrix.variant }} ${{ matrix.arch }}
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # max_mb: the build fails when an image grows past this, uncompressed.
+          - { variant: cpu, arch: amd64, runner: ubuntu-latest, max_mb: 800 }
+          - { variant: cpu, arch: arm64, runner: ubuntu-24.04-arm, max_mb: 800 }
+          - { variant: cuda, arch: amd64, runner: ubuntu-latest, max_mb: 3400 }
+          - { variant: openvino, arch: amd64, runner: ubuntu-latest, max_mb: 1600 }
+          - { variant: rocm, arch: amd64, runner: ubuntu-latest, max_mb: 13500 }
+    env:
+      IMAGE: soccer-cam:ci
+      VARIANT: ${{ matrix.variant }}
+      # Pull requests from forks get no secrets, so no registry to read from.
+      HAS_REGISTRY: ${{ secrets.DOCKERHUB_USERNAME != '' }}
+
     steps:
     - uses: actions/checkout@v7
       with:
@@ -37,25 +62,34 @@ jobs:
         lfs: true
 
     - name: Get version from tag
-      id: get_version
       if: startsWith(github.ref, 'refs/tags/')
       run: |
         version=${GITHUB_REF#refs/tags/v}
         echo "VERSION=$version" >> $GITHUB_ENV
         echo "BUILD_NUMBER=0" >> $GITHUB_ENV
-        
+
     - name: Get version from commit
-      id: get_version_commit
       if: "!startsWith(github.ref, 'refs/tags/')"
       run: |
-        sha=$(git rev-parse --short HEAD)
+        sha=$(git rev-parse --short=8 HEAD)
         echo "VERSION=0.0.0" >> $GITHUB_ENV
         echo "BUILD_NUMBER=$sha" >> $GITHUB_ENV
-    
+
+    # The ROCm image is larger than the space a hosted runner has free.
+    - name: Free disk space
+      if: matrix.variant == 'rocm'
+      run: |
+        sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc /usr/local/.ghcup /opt/hostedtoolcache/CodeQL
+        df -h /
+
     - name: Set up Docker Buildx
       uses: docker/setup-buildx-action@v4
-      
-    # Pull requests build and check the image but publish nothing: only pushes
+      with:
+        # The ROCm image is built straight into the daemon: a separate builder
+        # would hold a second copy of it.
+        driver: ${{ matrix.variant == 'rocm' && 'docker' || 'docker-container' }}
+
+    # Pull requests build and check the images but publish nothing: only pushes
     # to main and version tags write to the registry (image tags and cache).
     - name: Login to DockerHub
       if: github.event_name != 'pull_request'
@@ -63,34 +97,51 @@ jobs:
       with:
         username: ${{ secrets.DOCKERHUB_USERNAME }}
         password: ${{ secrets.DOCKERHUB_TOKEN }}
-        
-    - name: Build image (push except on pull requests)
+
+    - name: Build image
       uses: docker/build-push-action@v7
       with:
         context: .
         file: ./video_grouper/Dockerfile
-        push: ${{ github.event_name != 'pull_request' }}
-        # An image that is not pushed has to be loaded into the local daemon
-        # for the check below to run it.
-        load: ${{ github.event_name == 'pull_request' }}
-        tags: |
-          ${{ secrets.DOCKERHUB_USERNAME }}/soccer-cam:latest
-          ${{ secrets.DOCKERHUB_USERNAME }}/soccer-cam:${{ env.VERSION }}
-          ${{ secrets.DOCKERHUB_USERNAME }}/soccer-cam:dev-${{ env.BUILD_NUMBER }}
-        cache-from: type=registry,ref=${{ secrets.DOCKERHUB_USERNAME }}/soccer-cam:buildcache
-        cache-to: ${{ github.event_name != 'pull_request' && format('type=registry,ref={0}/soccer-cam:buildcache,mode=max', secrets.DOCKERHUB_USERNAME) || '' }}
+        load: true
+        tags: ${{ env.IMAGE }}
+        cache-from: ${{ env.HAS_REGISTRY == 'true' && matrix.variant != 'rocm' && format('type=registry,ref={0}/soccer-cam:buildcache-{1}-{2}', secrets.DOCKERHUB_USERNAME, matrix.variant, matrix.arch) || '' }}
+        cache-to: ${{ github.event_name != 'pull_request' && matrix.variant != 'rocm' && format('type=registry,ref={0}/soccer-cam:buildcache-{1}-{2},mode=max', secrets.DOCKERHUB_USERNAME, matrix.variant, matrix.arch) || '' }}
         build-args: |
+          VARIANT=${{ matrix.variant }}
           VERSION=${{ env.VERSION }}
           BUILD_NUMBER=${{ env.BUILD_NUMBER }}
+
+    - name: Report the image's size
+      env:
+        MAX_MB: ${{ matrix.max_mb }}
+      run: |
+        # Counted in the container: what `image inspect` calls the size depends
+        # on how the runner's Docker stores images.
+        kib=$(docker run --rm --network none --entrypoint sh "$IMAGE" -c "du -xsk / 2>/dev/null | cut -f1")
+        size=$((kib * 1024))
+        # The download: layers that are already compressed do not shrink again.
+        packed=$(docker save "$IMAGE" | gzip -6 | wc -c)
+        line="$VARIANT ${{ matrix.arch }}: $((packed / 1000000)) MB compressed, $((size / 1000000)) MB uncompressed"
+        echo "$line" | tee -a "$GITHUB_STEP_SUMMARY"
+        if (( size / 1000000 > MAX_MB )); then
+          echo "::error::the image is over its ${MAX_MB} MB limit"
+          exit 1
+        fi
+
+    # The libraries were already loaded while building; this runs the bundled
+    # person model, on the CPU because the runner has no GPU.
+    - name: Run a model in the image
+      run: docker run --rm --network none "$IMAGE" python -m video_grouper.inference.image_check "$VARIANT" --run-model
 
     # The seam-calibration page (/stitch) imports its toolkit by name. Loading it
     # in the image we just built proves numpy / cv2 are installed and that the
     # camera add-on is not in the image; it does not start a camera or the app.
     - name: Check the image carries the seam-calibration toolkit
       run: |
-        docker run --rm --entrypoint python           "${{ secrets.DOCKERHUB_USERNAME }}/soccer-cam:dev-${{ env.BUILD_NUMBER }}"           -c "from video_grouper.web import stitch_calibration as s; t = s.load_toolkit(); assert not t['errors'], t['errors']; assert t['calibration'] is None; print('toolkit ok')"
+        docker run --rm --network none "$IMAGE" python -c "from video_grouper.web import stitch_calibration as s; t = s.load_toolkit(); assert not t['errors'], t['errors']; assert t['calibration'] is None; print('toolkit ok')"
         # And none of the add-on's files are anywhere in the image.
-        found=$(docker run --rm --entrypoint sh "${{ secrets.DOCKERHUB_USERNAME }}/soccer-cam:dev-${{ env.BUILD_NUMBER }}" -c "find / -xdev \( -name stitch_apply.py -o -name seam_capture.py -o -name camsh.py \) 2>/dev/null")
+        found=$(docker run --rm --entrypoint sh "$IMAGE" -c "find / -xdev \( -name stitch_apply.py -o -name seam_capture.py -o -name camsh.py \) 2>/dev/null")
         if [ -n "$found" ]; then echo "camera add-on files in the image: $found"; exit 1; fi
 
     # Start the image with its own command, as a first boot with no config and
@@ -98,8 +149,7 @@ jobs:
     # startup failure fails the job.
     - name: Smoke-test the image's startup
       run: |
-        image="${{ secrets.DOCKERHUB_USERNAME }}/soccer-cam:dev-${{ env.BUILD_NUMBER }}"
-        docker run -d --name smoke --network none "$image"
+        docker run -d --name smoke --network none "$IMAGE"
         trap 'docker logs smoke; docker rm -f smoke > /dev/null' EXIT
         for attempt in $(seq 1 60); do
           if [ "$(docker inspect -f '{{.State.Running}}' smoke)" != "true" ]; then
@@ -114,3 +164,70 @@ jobs:
         done
         echo "::error::the dashboard did not answer within the startup window"
         exit 1
+
+    # The CPU tags (latest, <version>, dev-<sha>) cover two architectures, so
+    # each build only hands its digest to the job below.
+    - name: Push the CPU image for this architecture
+      if: github.event_name != 'pull_request' && matrix.variant == 'cpu'
+      run: |
+        repo="${{ secrets.DOCKERHUB_USERNAME }}/soccer-cam"
+        docker tag "$IMAGE" "$repo:staging-${{ matrix.arch }}"
+        docker push "$repo:staging-${{ matrix.arch }}" | tee push.log
+        digest=$(grep -oE 'digest: sha256:[0-9a-f]{64}' push.log | awk '{print $2}')
+        mkdir digests
+        echo "$digest" > "digests/${{ matrix.arch }}"
+
+    - uses: actions/upload-artifact@v7
+      if: github.event_name != 'pull_request' && matrix.variant == 'cpu'
+      with:
+        name: cpu-digest-${{ matrix.arch }}
+        path: digests/${{ matrix.arch }}
+
+    - name: Push the GPU image
+      if: github.event_name != 'pull_request' && matrix.variant != 'cpu'
+      run: |
+        repo="${{ secrets.DOCKERHUB_USERNAME }}/soccer-cam"
+        for tag in "latest-$VARIANT" "$VERSION-$VARIANT" "dev-$BUILD_NUMBER-$VARIANT"; do
+          docker tag "$IMAGE" "$repo:$tag"
+          docker push "$repo:$tag"
+        done
+
+  # A failed GPU build does not hold the CPU tags back; a missing CPU
+  # architecture does.
+  publish-cpu:
+    name: CPU tags (amd64 + arm64)
+    needs: build
+    if: ${{ !cancelled() && github.event_name != 'pull_request' }}
+    runs-on: ubuntu-latest
+    steps:
+    - name: Get version
+      run: |
+        if [[ "$GITHUB_REF" == refs/tags/* ]]; then
+          echo "VERSION=${GITHUB_REF#refs/tags/v}" >> $GITHUB_ENV
+          echo "BUILD_NUMBER=0" >> $GITHUB_ENV
+        else
+          echo "VERSION=0.0.0" >> $GITHUB_ENV
+          echo "BUILD_NUMBER=${GITHUB_SHA::8}" >> $GITHUB_ENV
+        fi
+
+    - uses: actions/download-artifact@v8
+      with:
+        pattern: cpu-digest-*
+        merge-multiple: true
+        path: digests
+
+    - name: Set up Docker Buildx
+      uses: docker/setup-buildx-action@v4
+
+    - name: Login to DockerHub
+      uses: docker/login-action@v4
+      with:
+        username: ${{ secrets.DOCKERHUB_USERNAME }}
+        password: ${{ secrets.DOCKERHUB_TOKEN }}
+
+    - name: Tag the two architectures as one image
+      run: |
+        repo="${{ secrets.DOCKERHUB_USERNAME }}/soccer-cam"
+        docker buildx imagetools create \
+          -t "$repo:latest" -t "$repo:$VERSION" -t "$repo:dev-$BUILD_NUMBER" \
+          "$repo@$(cat digests/amd64)" "$repo@$(cat digests/arm64)"

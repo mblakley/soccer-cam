@@ -77,7 +77,7 @@ docker compose up -d
 
 Then open `http://localhost:8765/setup` on the same computer.
 
-The image is GPU-capable: ball detection auto-detects an available CUDA GPU and otherwise falls back to CPU — the same image runs on either host. To expose a host GPU to the container, use `docker run --gpus all soccer-cam` or add the standard NVIDIA `deploy.resources.reservations.devices` block to your compose file. See [video_grouper/docs/docker/README.md](video_grouper/docs/docker/README.md) for prerequisites and verification.
+The default image runs on the CPU, on amd64 and arm64. There are separate images for NVIDIA, Intel and AMD GPUs: see [video_grouper/docs/docker/README.md](video_grouper/docs/docker/README.md) for which to use.
 
 ## Configuration
 

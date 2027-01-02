@@ -1,0 +1,4 @@
+# ONNX Runtime with OpenVINO for the Intel image (linux/amd64). The wheel
+# carries OpenVINO itself; only Intel's compute runtime comes from apt.
+onnxruntime-openvino==1.24.1 \
+    --hash=sha256:2c3bb73e68ac27f4891af8a595c1faf574ec68b772e6583c90a0b997a1822782

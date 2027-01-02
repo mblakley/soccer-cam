@@ -1,5 +1,5 @@
-"""Open ONNX Runtime sessions: CUDA library discovery first, and DirectML
-sessions run one at a time."""
+"""Open ONNX Runtime sessions: CUDA library discovery first, DirectML sessions run
+one at a time, and Intel and AMD GPU providers only where their device exists."""
 
 from __future__ import annotations
 
@@ -10,12 +10,24 @@ import threading
 import time
 from collections.abc import Callable, Sequence
 from functools import cache
+from pathlib import Path
 from typing import Any
 
 logger = logging.getLogger(__name__)
 
 _CUDA_PROVIDER = "CUDAExecutionProvider"
 _DML_PROVIDER = "DmlExecutionProvider"
+_MIGRAPHX_PROVIDER = "MIGraphXExecutionProvider"
+_OPENVINO_PROVIDER = "OpenVINOExecutionProvider"
+# Every GPU provider a session may ask for, in order of preference. A build of
+# ONNX Runtime offers one of them at most.
+GPU_PROVIDERS = (_CUDA_PROVIDER, _DML_PROVIDER, _MIGRAPHX_PROVIDER, _OPENVINO_PROVIDER)
+# OpenVINO runs on the CPU unless told otherwise, and at half precision on a GPU.
+_OPENVINO_OPTIONS = {"device_type": "GPU", "precision": "ACCURACY"}
+_INTEL_VENDOR = "0x8086"
+_AMD_COMPUTE_DEVICE = Path("/dev/kfd")
+_DRM_DEVICES = Path("/dev/dri")
+_DRM_CLASS = Path("/sys/class/drm")
 # DirectML failed with "DmlFusedNode ... 80004005" when two sessions ran at once
 # on two threads (EXP-DEV-11). Every DirectML run in the process takes this lock,
 # whichever session, step or job it belongs to.
@@ -38,6 +50,56 @@ def _preload_once(preload: Callable[[], None]) -> None:
         logger.warning(
             "Could not preload Windows CUDA libraries: %s. %s", exc, _RUNTIME_HINT
         )
+
+
+def gpu_providers(ort: Any) -> list[str]:
+    """The GPU providers the installed ONNX Runtime offers, preferred first."""
+    available = set(ort.get_available_providers())
+    return [p for p in GPU_PROVIDERS if p in available]
+
+
+def _intel_gpu_present() -> bool:
+    """Whether an Intel graphics device is passed into this Linux system."""
+    for node in _DRM_DEVICES.glob("renderD*"):
+        try:
+            vendor = (_DRM_CLASS / node.name / "device" / "vendor").read_text()
+        except OSError:
+            continue
+        if vendor.strip() == _INTEL_VENDOR:
+            return True
+    return False
+
+
+def _missing_device(provider: str) -> str | None:
+    """What ``provider`` needs and cannot see here, or None when it may be tried."""
+    if not sys.platform.startswith("linux"):
+        return None
+    if provider == _MIGRAPHX_PROVIDER and not _AMD_COMPUTE_DEVICE.exists():
+        return f"no AMD compute device ({_AMD_COMPUTE_DEVICE.as_posix()})"
+    if provider == _OPENVINO_PROVIDER and not _intel_gpu_present():
+        return f"no Intel graphics device ({_DRM_DEVICES.as_posix()})"
+    return None
+
+
+def _usable(providers: Sequence[Any]) -> list[Any]:
+    """``providers`` without those whose device is not there."""
+    kept = []
+    for provider in providers:
+        name = provider if isinstance(provider, str) else provider[0]
+        missing = _missing_device(name)
+        if missing:
+            logger.warning("Not using %s: %s", name, missing)
+            continue
+        kept.append(provider)
+    return kept
+
+
+def open_openvino_on_cpu(ort: Any, model: str) -> Any:
+    """A session on OpenVINO's CPU device, for the image check: it shows that
+    OpenVINO runs where there is no Intel GPU."""
+    options = {**_OPENVINO_OPTIONS, "device_type": "CPU"}
+    providers = [(_OPENVINO_PROVIDER, options), "CPUExecutionProvider"]
+    return ort.InferenceSession(model, providers=providers)
 
 
 def create_ort_session(
@@ -64,7 +126,7 @@ def create_ort_session(
             with _preload_lock:
                 _preload_once(preload)
 
-    providers = [_with_directml_device(p) for p in providers]
+    providers = [_with_directml_device(p) for p in _usable(providers)]
     libraries_ready = time.monotonic()
     session = ort.InferenceSession(model, providers=providers, **kwargs)
     logger.info(
@@ -87,7 +149,10 @@ def create_ort_session(
 
 
 def _with_directml_device(provider: Any) -> Any:
-    """DirectML on the stronger graphics chip (see ``runtime_select``)."""
+    """DirectML on the stronger graphics chip (see ``runtime_select``), and
+    OpenVINO on the GPU."""
+    if provider == _OPENVINO_PROVIDER:
+        return (_OPENVINO_PROVIDER, dict(_OPENVINO_OPTIONS))
     if provider != _DML_PROVIDER:
         return provider
     from video_grouper.inference.runtime_select import directml_device
