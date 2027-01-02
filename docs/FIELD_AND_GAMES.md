@@ -1,0 +1,159 @@
+# Asking about the field and the games in a recording
+
+Soccer-Cam cannot always work out three things from a recording: how big the field is, whether it
+found the right field, and how many games were played. This is how it asks. The people it asks are
+coaches and parents, so every question is in plain words and can be answered from memory, or put off.
+
+Status on 2027-01-01: part 1 is built. Parts 2 to 4 are designed here and come in their own changes.
+
+| Part | What it adds |
+| --- | --- |
+| 1 | The field size is asked for, never assumed |
+| 2 | The field outline can be looked at and corrected |
+| 3 | One recording can hold several games |
+| 4 | Several scheduled games are filled in by Team Tech Tools |
+
+## The rule
+
+> "We should NOT be assuming a field size, and we should be able to roughly detect the field size
+> from the image. If we can't do that, we need to ask the user questions before we process, or
+> accept that they will need to reprocess after providing the correct info."
+
+Measuring the size from the picture is separate work. When it exists it becomes one more source of
+`field_size_m`, and the question is only asked when it has no answer.
+
+## 1. Field size
+
+**What uses it.** `ball_select` plans the camera in metres: how much field to show around the ball,
+and how fast a ball can move. It used to take 95 x 60 m when nobody had said otherwise.
+
+**Where the size comes from**, first match wins:
+
+1. what a person said for this recording;
+2. what a person asked to have used for this team's games at this place;
+3. `field_size_m` in a field outline file given in the settings;
+4. `select_framer_field_format`, when someone set it. It no longer has a default.
+
+With none of these, processing stops before `ball_select` and waits. The steps before it do not
+need the size and have already run, so an answer given meanwhile costs no time. The Status page asks,
+and one phone message is sent when phone messages are set up. The full-field video does not wait.
+
+**What is asked.** Length and width, in yards, feet or metres. If only one side is known, the other
+is worked out from the usual shape of a field of that kind, and the page says so. If neither is
+known, a rough kind: full size (11v11), 9v9, 7v7, or a small or indoor pitch (3v3 to 5v5). A small
+pitch is a kind of its own and is never rounded up to 7v7. The unit has no preset choice: feet taken
+for yards would be wrong by three times.
+
+**Going on without it.** The person can choose this, and the page says what it means: Soccer-Cam
+treats the field as full size, the video can be wrong on a smaller one, and the game has to be
+processed again once the size is known. The Status page keeps saying so beside that game, with the
+way to add the size. Saving a size for a finished game processes it again from `ball_select`; the
+ball is not searched for again.
+
+**Remembering it.** Only when the person ticks the box, and only for a named place or for home
+games. "Away" is not a place. A place can have fields of several sizes, so this is never done unasked.
+
+**Files.** `field_setup.json` in the recording's folder holds the answer:
+
+```json
+{"field_size_m": {"length": 27.4, "width": 18.3, "source": "given"}}
+{"without_size": true}
+```
+
+`source` is `given`, `given:one side`, or `prior:<kind> (chosen)` for a rough kind. A source that
+starts with `prior:` is not a measurement. `field_sizes.json` in the video folder holds the sizes to
+use again, by team and place. A remembered size is copied into the recording's own file when it is
+first used, so a later change does not alter games already processed.
+
+The answer is put into the step's settings when the pipeline reaches it. Changed settings are
+already what makes a step run again, so nothing else has to keep track of it.
+
+**Not covered.** `ball_detect`, the confirmation of weak finds and the older selector also build a
+field in metres, still 95 x 60 m. Their limits were tuned on that size, so giving them the real one
+changes what they find and has to be measured first.
+
+## 2. Field outline
+
+**Why confidence is not enough.** On an indoor pitch the model was wrong with a mean confidence of
+0.89, in every one of eight runs. The flat-field fit error does not tell a good outline from a bad
+one either (see `MAX_REPROJ_ERROR_PX` in `world_geometry.py`). So Soccer-Cam cannot know when to
+ask for help, and always offers to show the outline.
+
+**The page.** A still from the recording with the outline drawn on it. "Does the line follow the
+edge of the field?" *Yes* settles it. Otherwise the person drags the four corners onto the field's
+corners. The three points along each touchline move with their corners and can be dragged too, since
+the picture is curved. Arrow keys move the chosen point.
+
+**Saving.** The corrected outline goes into the recording's `field_setup.json` with the picture size
+it was drawn on. `field_detect` then uses it for that recording instead of the model. It is refused
+if the near and far sides are swapped or the line crosses itself. The camera can be moved between
+games, so an outline is never used for another recording. Saving processes the game again from
+`field_detect`, since the ball search uses the outline.
+
+`field_calibration_path` stays as the setting for everybody's recordings. A recording's own outline
+comes first.
+
+## 3. Several games in one recording
+
+**One game, one folder.** Everything after joining the files treats a folder as one game: cutting,
+processing, the title, the upload, clips and archiving. So the first game stays in the recording's
+folder, and each further game gets its own folder, named after the time it starts. The joined video
+is shared through a hard link, which takes no space; where the drive has none, it is copied. Each
+folder can then be archived or deleted without touching the other.
+
+**The form.** "Say who played" gets *Add another game*. Each game has its opponent, and a start and
+an end set on a timeline with a still of that moment. Times typed by hand work too. Games may not
+overlap. What is between them is not in any game's video and is not processed.
+
+**The end.** `[PROCESSING] trim_end_enabled` is off by default, and details given on the page ignored
+the end altogether, so today a first game would run to the end of the recording. An end a person set
+is saved as `end_entered` in `match_info.ini` and always cuts the video, whatever the setting says.
+
+**The suggested break** is the longest pause in the recording, if the camera paused. Otherwise it is
+the middle, and the page says it is only a starting point. Finding the break from the picture or the
+sound needs testing on real mornings with two games first.
+
+## 4. Several scheduled games
+
+Team Tech Tools knows the schedule, so it can fill in every game that falls inside a recording. The
+manager confirms there, and Soccer-Cam makes one video for each. One recording is one game on both
+sides; a split makes more recordings. Part 3 does not depend on any of this: without an account, or
+offline, its page does the same.
+
+Agreed on 2027-01-01:
+
+**Reading.** `GET /api/camera-recordings/{id}` has `confirmed_games`, always present:
+
+```
+null | {"version": int, "games": [
+  {"game_id", "start", "end", "team_name", "opponent_name", "location"}]}
+```
+
+- Two games or more are a split. `start` and `end` are the kickoff and the final whistle, in UTC,
+  sorted, not overlapping and inside the recording. Soccer-Cam adds a minute on each side, but never
+  reaches into the next game.
+- One game is the game the manager chose. `start` and `end` are null and the whole recording is kept.
+- `version` changes with every change and is only compared for equality.
+- `schedule_version` in the check-in moves when this changes. Soccer-Cam then looks again at once,
+  also at recordings for which no game was found before.
+- Without the key, this Team Tech Tools does not know splits, and nothing below is sent.
+
+**Reporting.** Each part's files are registered with `POST /api/internal/device-link/recordings`. The
+first part keeps the recording's id and `file_group`; its files are sent again. Each other part has
+its own `file_group`. Every row carries
+
+```
+"split_from": {"recording_id", "version": int|null, "game_id": str|null, "start", "end"}
+```
+
+- `start` and `end` are the range really cut, the extra minute included. For the other parts,
+  `recording_start` and `recording_end` are cut to it too. A file across the break is in both parts.
+- A split made on Soccer-Cam's own page has `version` null, and `game_id` null when no game is known.
+- All rows of one call belong to one part, and sending them again changes nothing.
+- 409: the version is no longer current, or a split made here meets one confirmed there. Nothing was
+  changed; Soccer-Cam reads `confirmed_games` again.
+- Each row in the answer repeats `split_from` with `recording_id` and `game_id` when it was applied.
+- All parts are registered before anything is cut. The first one registered fixes the split.
+
+**Who can split.** The check-in's `p_health` carries `"can_split_recordings": true`. Team Tech Tools
+offers a split only when the computer that registered the recording sends it.
