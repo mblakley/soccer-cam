@@ -144,8 +144,10 @@ answer given on the page here is reported as well, so nobody is asked twice.
 **Waiting for an answer** is off unless the team turns it on in Team Tech Tools. The answer to the
 report then says how long to wait (two hours). Until then, or until someone answers on either side,
 the pipeline stops before the next step and looks again every half minute, like one that waits for
-the other runtime. When the picture could not be sent, nobody could answer, so nothing waits.
-`field_setup.json` holds the end of the wait as `wait_until`.
+the other runtime. When the picture could not be sent, nobody could answer, so nothing waits, and Soccer-Cam reports
+again without one. A new picture that someone asks for doesn't end the wait.
+`field_setup.json` holds the end of the wait as `wait_until`, and `to_show` until the field was shown,
+so a restart doesn't skip it.
 
 **Corners outside the picture.** The point goes where the line leaves the picture, as with outlines
 the model finds. What the planner makes of a field that is cut off like that was not measured.

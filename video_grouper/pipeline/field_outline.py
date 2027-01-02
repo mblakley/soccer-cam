@@ -140,6 +140,11 @@ def _saved(group_dir: Path) -> dict:
     return saved if isinstance(saved, dict) and saved.get("polygon") else {}
 
 
+def given(group_dir: Path) -> Outline | None:
+    """The outline a person drew."""
+    return _saved(group_dir).get("polygon")
+
+
 def outline_of(group_dir: Path) -> Outline | None:
     """The recording's outline: the corrected one, else the one that was found."""
     return (_saved(group_dir) or _found(group_dir)).get("polygon")
@@ -203,7 +208,9 @@ def set_outline(
     """Keep the outline someone agreed with or corrected, and make the video again when it
     changed. Raises :class:`OutlineError` when it can't be one; nothing is kept then."""
     check_shape(outline, width, height)
-    if same_outline(outline, outline_of(group_dir)):
+    before = outline_of(group_dir)
+    # Drawn dots are kept inside the picture, and a found one can be right on its edge.
+    if same_outline(outline, before and checked(before, width, height)):
         confirm(group_dir)
         return Saved(same=True, again=False)
     # First, as with a size: stopping in between never leaves the old video as the answer.

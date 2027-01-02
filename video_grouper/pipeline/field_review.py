@@ -104,33 +104,45 @@ async def show(
         )
         if wait is None:
             return False
-        until = time.time() + wait if wait else None
-        await asyncio.to_thread(_keep_waiting_until, group_dir, until)
+        if not asked:  # a new picture is for whoever is answering: the wait goes on
+            until = time.time() + wait if wait else None
+            await asyncio.to_thread(_note, group_dir, "wait_until", until)
         return True
     except Exception as exc:  # noqa: BLE001 -- the game is processed all the same
         logger.warning("the field of %s could not be shown: %s", group_dir, exc)
         return False
 
 
-def _keep_waiting_until(group_dir: Path, until: float | None) -> None:
-    def keep(data: dict) -> None:
-        data.pop("wait_until", None)
-        if until:
-            data["wait_until"] = until
+def _notes(group_dir: Path) -> dict:
+    return read_json(str(Path(group_dir) / SETUP_FILENAME), {}) or {}
 
-    path = Path(group_dir) / SETUP_FILENAME
-    if until or "wait_until" in (read_json(str(path), {}) or {}):
-        update_json(str(path), keep, strict=True)
+
+def _note(group_dir: Path, key: str, value: float | bool | None) -> None:
+    def keep(data: dict) -> None:
+        data.pop(key, None)
+        if value:
+            data[key] = value
+
+    if value or key in _notes(group_dir):
+        update_json(str(Path(group_dir) / SETUP_FILENAME), keep, strict=True)
+
+
+def set_to_show(group_dir: Path, still: bool) -> None:
+    """Kept from before the field step counts as done until it was shown, so that a restart in
+    between doesn't skip it."""
+    _note(group_dir, "to_show", still)
+
+
+def still_to_show(group_dir: Path) -> bool:
+    return bool(_notes(group_dir).get("to_show"))
 
 
 def waits(group_dir: Path) -> bool:
     """Someone was asked to check the field first, and there is still time. An answer, given here
     or there, ends it."""
-    until = (read_json(str(Path(group_dir) / SETUP_FILENAME), {}) or {}).get(
-        "wait_until"
-    )
+    until = _notes(group_dir).get("wait_until")
     return (
-        isinstance(until, (int, float))
+        isinstance(until, int | float)
         and time.time() < until
         and field_outline.state(group_dir) == "check"
     )

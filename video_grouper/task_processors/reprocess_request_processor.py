@@ -256,14 +256,18 @@ class ReprocessRequestProcessor(QueueProcessor):
                     "Enter a length or a width, or choose the kind."
                 )
         picture = (0, 0)
-        if "outline" in said or "picture" in said:
+        show = "picture" in said
+        if "outline" in said or show:
             video = field_outline.video_of(group_dir)
-            if video is None or not field_outline.state(group_dir):
+            if video is not None and field_outline.state(group_dir):
+                picture = await asyncio.to_thread(field_review.video_size, video)
+            elif size is not None and "outline" not in said:
+                show = False  # the size is good all the same
+            else:
                 raise field_outline.OutlineError(
                     "You can check the field once Soccer-Cam has looked for it, while "
                     "the video is still on the computer."
                 )
-            picture = await asyncio.to_thread(field_review.video_size, video)
         if "outline" in said:
             drawn = said["outline"]
             if (drawn.get("width"), drawn.get("height")) != picture:
@@ -288,9 +292,8 @@ class ReprocessRequestProcessor(QueueProcessor):
                 field_outline.set_outline, group_dir, points, *picture, requested_by=by
             )
             await field_review.show(group_dir, sink, settled=True)
-        if "picture" in said and not await field_review.show(
-            group_dir, sink, asked=True
-        ):
+        sent = not show or await field_review.show(group_dir, sink, asked=True)
+        if not sent and size is None and points is None:
             raise field_outline.OutlineError(
                 "Soccer-Cam couldn't send a picture of the field. Try again."
             )

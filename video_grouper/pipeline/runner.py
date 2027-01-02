@@ -36,6 +36,7 @@ from pydantic import TypeAdapter, ValidationError
 from video_grouper.integrations.recordings import StepReport
 from video_grouper.pipeline import (
     create_step,
+    field_outline,
     field_review,
     field_setup,
     get_step_meta,
@@ -164,6 +165,7 @@ class PipelineRunner:
     async def run(
         self, input_path: str, output_path: str, ctx: StepContext
     ) -> PipelineResult:
+        drawn = field_outline.given(ctx.group_dir)
         result = await self._run(input_path, output_path, ctx)
         failed = [s.type for s in self.specs if s.step_id == result.failed_step]
         if (
@@ -172,11 +174,15 @@ class PipelineRunner:
             and not result.error_kind
         ):
             await self._show_field(ctx)
+            if field_outline.given(ctx.group_dir) != drawn:
+                logger.info("pipeline: the field was drawn meanwhile; using that")
+                return PipelineResult("awaiting", awaiting_runtime="new_answer")
         return result
 
     async def _show_field(self, ctx: StepContext) -> None:
         if self._recordings is not None:
             await field_review.show(ctx.group_dir, self._recordings)
+            field_review.set_to_show(ctx.group_dir, False)
 
     async def _run(
         self, input_path: str, output_path: str, ctx: StepContext
@@ -272,6 +278,10 @@ class PipelineRunner:
             ):
                 manifest.replay_step(spec.step_id)
                 logger.info("pipeline: skipping completed step %s", spec.step_id)
+                if spec.type == "field_detect" and field_review.still_to_show(
+                    ctx.group_dir
+                ):
+                    await self._show_field(ctx)
                 continue
 
             try:
@@ -412,6 +422,8 @@ class PipelineRunner:
             }
             produced = {k: after[k] for k in produced_keys if after.get(k)}
 
+            if spec.type == "field_detect" and self._recordings is not None:
+                field_review.set_to_show(ctx.group_dir, True)
             manifest.mark_complete(spec.step_id, produced, step_type=spec.type)
             await self._report_step(spec.step_id, spec.type, "complete")
             logger.info("pipeline: step %s complete", spec.step_id)

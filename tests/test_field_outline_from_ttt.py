@@ -218,6 +218,50 @@ async def test_an_answer_ends_the_wait(tmp_path, steps, sink):
     assert RUNS == ["field", "ball"]
 
 
+@pytest.mark.asyncio
+async def test_a_new_picture_does_not_end_the_wait(tmp_path, steps, sink):
+    group = _new(tmp_path)
+    sink.field_wait = 7200
+    assert (await _run(group, sink)).status == "awaiting"
+    sink.field_wait = 0
+    await _take(tmp_path, {"picture": True})
+    assert (await _run(group, sink)).status == "awaiting"
+    assert RUNS == ["field"]
+
+
+@pytest.mark.asyncio
+async def test_a_field_drawn_while_the_failed_step_is_shown_is_used(
+    tmp_path, steps, sink, monkeypatch
+):
+    group = _new(tmp_path)
+    steps.found = False
+
+    async def draw(group_dir, look, picture):
+        field_outline.set_outline(Path(group_dir), MOVED, W, H, requested_by="test")
+        return 0
+
+    monkeypatch.setattr(sink, "field", draw)
+    result = await _run(group, sink)
+    assert (result.status, result.awaiting_runtime) == ("awaiting", "new_answer")
+    # It fails again with it: then that is the result, not another round.
+    assert (await _run(group, sink)).status == "failed"
+
+
+@pytest.mark.asyncio
+async def test_a_stop_before_it_was_shown_does_not_skip_it(
+    tmp_path, steps, sink, monkeypatch
+):
+    group = _new(tmp_path)
+    sink.field_wait = 7200
+    with monkeypatch.context() as stopped:
+        stopped.setattr(field_review, "show", AsyncMock(side_effect=KeyboardInterrupt))
+        with pytest.raises(KeyboardInterrupt):
+            await _run(group, sink)
+    assert (await _run(group, sink)).awaiting_runtime == "field_check"
+    assert (RUNS, len(sink.fields)) == (["field"], 1)
+    assert not field_review.still_to_show(group)
+
+
 @pytest.mark.parametrize("answer", [None, RuntimeError("no answer")])
 @pytest.mark.asyncio
 async def test_a_game_is_processed_when_the_field_cannot_be_shown(
@@ -241,6 +285,27 @@ async def test_agreeing_keeps_the_video_as_it_is(tmp_path, sink):
     assert read_reprocess_request(group) is None
     ((look, picture),) = sink.fields
     assert (look.state, picture) == ("done", None)
+
+
+@pytest.mark.asyncio
+async def test_agreeing_with_a_dot_on_the_edge_of_the_picture_is_no_correction(
+    tmp_path, sink
+):
+    group = _recording(tmp_path)
+    found = _field()
+    found[2][1] = float(H)
+    (group / "field_polygon.json").write_text(json.dumps({"polygon": found}))
+    await _take(tmp_path, _said(found))
+    assert (field_outline.state(group), _status(group)) == ("done", "complete")
+
+
+@pytest.mark.asyncio
+async def test_a_size_is_kept_when_there_is_no_field_to_show_yet(tmp_path, sink):
+    group = _recording(tmp_path)
+    (group / "pipeline_state.json").unlink()
+    work = await _take(tmp_path, {"size": SIZE, "picture": True})
+    assert len(work.called("complete")) == 1
+    assert field_setup.read_answer(group)["field_size_m"]["length"] == 68.58
 
 
 @pytest.mark.asyncio
@@ -368,7 +433,7 @@ def _ttt(tmp_path: Path, answer) -> tuple[TTTRecordingSink, MagicMock, Path]:
     client = MagicMock()
     client.api_base_url = "http://127.0.0.1:24680"
     client.ensure_signed_in.return_value = True
-    client.report_recording_field.side_effect = [answer]
+    client.report_recording_field.side_effect = [answer, {"wait_seconds": 0}]
     group = tmp_path / GROUP
     group.mkdir()
     (group / "state.json").write_text(
@@ -395,7 +460,11 @@ async def test_the_picture_goes_to_the_address_it_gets_without_a_token(
     }
     sink, client, group = _ttt(tmp_path, answer)
     assert await sink.field(str(group), LOOK, lambda: b"jpeg") == wait
-    call = client.report_recording_field.call_args
+    call, *again = client.report_recording_field.call_args_list
+    # It says so when the picture isn't there after all.
+    assert [(c.kwargs["picture_bytes"], c.kwargs["asked"]) for c in again] == (
+        [] if status == 200 else [(None, True)]
+    )
     assert call.args == ("rec",)
     assert (call.kwargs["picture_bytes"], call.kwargs["asked"]) == (4, False)
     assert storage_server["body"] == b"jpeg"
@@ -409,13 +478,34 @@ async def test_the_picture_goes_to_the_address_it_gets_without_a_token(
     "answer",
     [
         {"upload_url": None, "upload_headers": {}, "wait_seconds": 0},
-        TTTApiError("HTTP 404"),
+        TTTApiError("HTTP 404", 404),
     ],
 )
 @pytest.mark.asyncio
 async def test_without_a_place_for_it_nothing_is_sent_or_waited_for(tmp_path, answer):
     sink, _client, group = _ttt(tmp_path, answer)
     assert await sink.field(str(group), LOOK, lambda: b"jpeg") is None
+
+
+@pytest.mark.asyncio
+async def test_someone_hears_of_a_missing_field_also_without_a_picture(
+    tmp_path, monkeypatch
+):
+    """And when the first try gets no answer."""
+    monkeypatch.setattr(
+        "video_grouper.integrations.recordings.sources.ttt._FIELD_REPORT_PAUSES", (0,)
+    )
+    sink, client, group = _ttt(tmp_path, TTTApiError("HTTP 503", 503))
+    look = FieldLook("draw", None, W, H)
+    picture = MagicMock(side_effect=ValueError("no picture"))
+    assert await sink.field(str(group), look, picture) == 0
+    assert client.report_recording_field.call_count == 2
+    sent = client.report_recording_field.call_args.kwargs
+    assert (sent["state"], sent["picture_bytes"], sent["asked"]) == (
+        "draw",
+        None,
+        False,
+    )
 
 
 @pytest.mark.asyncio

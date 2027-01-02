@@ -56,6 +56,10 @@ from ..base import (
 
 logger = logging.getLogger(__name__)
 
+#: Seconds before a report about the field is sent again. It is sent once a game, so a server that
+#: is away for a moment must not lose it.
+_FIELD_REPORT_PAUSES = (5, 30)
+
 _UNSET = object()
 
 # phase boundary -> TTT game_sessions offset column (seconds into the trimmed video)
@@ -865,26 +869,53 @@ class TTTRecordingSink(IRecordingSink):
             or not await self._signed_in()
         ):
             return None
-        jpeg = await asyncio.to_thread(picture) if picture else None
+        recording_id = state.ttt_recording_id
+
+        async def report(size: int | None, asked: bool) -> dict[str, Any]:
+            for pause in (*_FIELD_REPORT_PAUSES, None):
+                try:
+                    return await asyncio.to_thread(
+                        lambda: self._client.report_recording_field(
+                            recording_id,
+                            state=look.state,
+                            points=look.points,
+                            width=look.width,
+                            height=look.height,
+                            picture_bytes=size,
+                            asked=asked,
+                        )
+                    )
+                except TTTApiError as e:
+                    if pause is None or (e.status_code and e.status_code < 500):
+                        raise
+                    await asyncio.sleep(pause)
+            raise AssertionError("unreachable")
+
+        jpeg = None
         try:
-            answer = await asyncio.to_thread(
-                lambda: self._client.report_recording_field(
-                    state.ttt_recording_id,
-                    state=look.state,
-                    points=look.points,
-                    width=look.width,
-                    height=look.height,
-                    picture_bytes=len(jpeg) if jpeg else None,
-                    asked=look.asked,
-                )
-            )
+            if picture:
+                try:
+                    jpeg = await asyncio.to_thread(picture)
+                except Exception as e:
+                    logger.warning("no picture of the field in %s: %s", group_dir, e)
+                    if look.asked:
+                        return None
+            # Also without a picture: someone has to hear that no field was found.
+            answer = await report(len(jpeg) if jpeg else None, look.asked)
+            if not jpeg:
+                return int(answer.get("wait_seconds") or 0)
             url = answer.get("upload_url")
-            if jpeg and not url:
+            if not url:
                 return None  # nobody can look at one there
-            if jpeg:
+            try:
                 await asyncio.to_thread(
                     send_picture, url, answer.get("upload_headers") or {}, jpeg
                 )
+            except Exception as e:
+                logger.warning("TTT: the picture of %s was not sent: %s", group_dir, e)
+                # So nobody is offered a picture that isn't there, or told that we wait.
+                await report(None, True)
+                return None
             return int(answer.get("wait_seconds") or 0)
         except Exception as e:
             logger.warning("TTT: the field of %s was not sent: %s", group_dir, e)
