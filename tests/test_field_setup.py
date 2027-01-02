@@ -445,7 +445,7 @@ def test_the_status_page_says_when_a_field_was_taken_as_full_size(tmp_path):
         # An outline someone confirmed is no answer to the size.
         setup = group / field_setup.SETUP_FILENAME
         setup.write_text(json.dumps({"outline_confirmed": [[1, 2]]}))
-        assert "Field taken as full size." in client.get("/").text
+        assert "Assumed full-size field." in client.get("/").text
 
         client.post(f"/recordings/{GROUP}/field", data={"field_kind": "11v11"})
 
