@@ -42,11 +42,13 @@ import hashlib
 import importlib.metadata
 import json
 import os
+import re
 import shutil
 import sys
 from pathlib import Path
 
 from training.cli.ball_box_measure import code_revision
+from training.data_prep import game_use
 
 EPOCHS = 19
 SEED = 0
@@ -412,6 +414,11 @@ def main() -> None:
         raise SystemExit(
             f"train annotations sha256 {digests['train']} is not the pinned one"
         )
+    for split, use in (("train", "train"), ("valid", "develop")):
+        coco = json.loads((a.dataset / split / "_annotations.coco.json").read_bytes())
+        names = {im["file_name"] for im in coco["images"]}
+        for game in sorted({re.sub(r"_\d+_\d+_\d+\.jpg$", "", n) for n in names}):
+            game_use.require(game, use)
     recipe = json.loads(a.recipe.read_bytes())
     if recipe.get("model_config_type") != "RFDETRSmallConfig":
         raise SystemExit("the recipe is not an RF-DETR Small run")

@@ -29,6 +29,7 @@ import threading
 import time
 from pathlib import Path
 
+from training.data_prep import game_use
 from training.data_prep.extract_frames import extract_frames
 from training.data_prep.game_registry import load_registry
 from training.data_prep.tile_frames import tile_frame
@@ -262,6 +263,9 @@ def mass_tile(
         if game_already_tiled(g, tiles_dir):
             logger.info("Already tiled: %s", g["game_id"])
             skipped += 1
+            continue
+        if why := game_use.refusal(g["game_id"]):  # before it is claimed or copied
+            logger.warning("Leaving out %s", why)
             continue
         to_process.append(g)
 

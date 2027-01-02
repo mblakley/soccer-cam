@@ -5,6 +5,7 @@ Every name here is made up: the repository is public, and the real register is n
 import json
 import subprocess
 import sys
+import threading
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -381,3 +382,139 @@ def test_the_reader_needs_nothing_but_python(tmp_path):
         text=True,
     )
     assert done.returncode == 0, done.stderr
+
+
+def test_a_set_that_mixes_games_is_as_closed_as_the_strictest_of_them(
+    register, tmp_path
+):
+    where = tmp_path / "packet_001"
+    where.mkdir()
+
+    def made_of(*games):
+        frames = [{"context": {"game_id": g}} for g in games]
+        doc = {"game_id": "packet_001", "frames": frames}
+        (where / "manifest.json").write_text(json.dumps(doc))
+        return game_use.refusal(where)
+
+    assert made_of(USED, TRAINED["recording"]) is None
+    assert "SEALED" in made_of(USED, SEALED)
+    assert "SEALED" in made_of(USED, "a game nobody knows")
+    assert "cannot tell" in made_of()
+
+
+def test_an_old_copy_is_not_trusted_with_a_name_that_can_gain_recordings(register):
+    mixed = {"kind": "derived", "name": "mixed_crops", "recordings": [USED]}
+    path = register(mixed)
+    used = ["/x/mixed_crops/1.jpg", "/x/Used game folder/whole.mp4"]
+    assert [game_use.refusal(w) for w in used] == [None, None]
+    path.unlink()
+    assert all("the register itself" in game_use.refusal(w) for w in used)
+    assert game_use.refusal(USED) is None
+
+
+def test_things_used_together_must_all_be_allowed(register):
+    assert game_use.refusal([USED, None, "/x/Used game folder"]) is None
+    assert game_use.refusal([USED, "/x/unplaced.json"]) is None
+    assert "SEALED" in game_use.refusal([USED, "/x/Kept folder/rows.json"])
+
+
+def test_many_askers_at_once_while_the_register_grows(register, tmp_path):
+    path = register()
+    answers = []
+
+    def ask():
+        for _ in range(40):
+            answers.append(game_use.refusal(USED))
+
+    threads = [threading.Thread(target=ask) for _ in range(6)]
+    for thread in threads:
+        thread.start()
+    for n in range(8):
+        game_use.add(path, [{**NOTE, "kind": "use", "n": n}])
+    for thread in threads:
+        thread.join()
+    assert answers == [None] * 240
+    assert sorted(p.name for p in (tmp_path / "home").iterdir()) == ["copy.jsonl"]
+
+
+def test_writers_at_the_same_time_take_turns(register):
+    path = register()
+    before = path.read_bytes().count(b"\n")
+
+    writers = [
+        subprocess.Popen(
+            [
+                sys.executable,
+                "-c",
+                "import sys; from pathlib import Path; "
+                "from training.data_prep import game_use; "
+                f"[game_use.add(Path(sys.argv[1]), [{ {**NOTE, 'kind': 'use'}!r}]) "
+                "for _ in range(5)]",
+                str(path),
+            ]
+        )
+        for _ in range(3)
+    ]
+    assert [w.wait(60) for w in writers] == [0, 0, 0]
+    game_use.parse(path.read_bytes())
+    assert path.read_bytes().count(b"\n") == before + 15
+    assert [p.name for p in path.parent.iterdir()] == [path.name]
+
+
+def test_one_protected_set_does_not_stop_the_others_from_merging(register, tmp_path):
+    from training.cli import merge_label_sets
+
+    registry = []
+    segments = [{"seg": "s", "global_offset": 0, "frames": 9}]
+    for name, gid in (("one", USED), ("two", SEALED)):
+        game = tmp_path / f"game {name}"
+        game.mkdir()
+        doc = {"game_id": gid, "segments": segments}
+        (game / "game.json").write_text(json.dumps(doc))
+        registry.append({"game_id": gid, "path": str(game)})
+        (tmp_path / name).mkdir()
+        made = {"game_id": gid, "clip": str(game / "combined.mp4")}
+        (tmp_path / name / "manifest.json").write_text(json.dumps(made))
+        (tmp_path / name / "labels.json").write_text("[]")
+    dirs = [tmp_path / "one", tmp_path / "two"]
+    planned, _, refused = merge_label_sets.plan(dirs, registry)
+    assert list(planned) == ["one"], refused
+    assert "SEALED" in refused["two"]
+
+
+def test_a_data_set_is_built_from_the_trained_games_only(register, tmp_path):
+    from training.data_prep.create_temporal_dataset import _scan_tile_index
+    from training.data_prep.organize_dataset import organize_dataset
+
+    tiles = tmp_path / "tiles"
+    for game in (USED, SEALED, TRAINED["recording"], "team_a__2002_vs_Trained__b"):
+        (tiles / game).mkdir(parents=True)
+        (tiles / game / "seg_frame_000008_r1_c1.jpg").write_bytes(b"jpg")
+    assert {k.split("/")[0] for k in _scan_tile_index(tiles)} == {
+        TRAINED["recording"],
+        "team_a__2002_vs_Trained__b",
+    }
+    organize_dataset(tiles, tmp_path / "labels", tmp_path / "out", val_split=0.5)
+    made = {p.parent.name for p in (tmp_path / "out" / "images").rglob("*.jpg")}
+    assert made == {TRAINED["recording"], "team_a__2002_vs_Trained__b"}
+    with pytest.raises(game_use.Refused):
+        organize_dataset(
+            tiles, tmp_path / "labels", tmp_path / "no", filter_games={SEALED}
+        )
+
+
+def test_a_crop_store_is_asked_about_by_what_its_crops_were_cut_from(
+    register, tmp_path
+):
+    heatmap = pytest.importorskip("training.data_prep.heatmap_dataset")
+    trained = TRAINED["recording"]
+    for name, source in (
+        (f"{trained}_f000012_pos.npy", trained),
+        (f"human_{trained}__set_f000012_hneg.npy", f"{trained}__set"),
+        (f"{SEALED}_f000012_hard1.npy", SEALED),
+    ):
+        assert heatmap.crop_source(name) == source
+    rows = [{"file": f"{SEALED}_f000012_neg0.npy", "x": None, "split": "train"}]
+    (tmp_path / "index.json").write_text(json.dumps({"summary": {}, "items": rows}))
+    with pytest.raises(game_use.Refused, match="SEALED"):
+        heatmap.HeatmapCropDataset(tmp_path, "train")

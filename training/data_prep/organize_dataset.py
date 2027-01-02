@@ -123,7 +123,17 @@ def organize_dataset(
     )
     if filter_games:
         game_dirs = [d for d in game_dirs if d.name in filter_games]
+    allowed = []
+    for game_dir in game_dirs:
+        if why := game_use.refusal(game_dir.name, "train"):
+            logger.warning("Leaving out %s", why)
+        else:
+            allowed.append(game_dir)
+    if game_dirs and not allowed:
+        raise game_use.Refused("refused: no game here may be trained on")
+    game_dirs = allowed
     if not game_dirs:
+        game_use.require(tiles_dir, "train")
         # Flat structure — treat tiles_dir itself as a single game
         game_dirs = [tiles_dir]
 
@@ -155,7 +165,6 @@ def organize_dataset(
                 if has_label:
                     labeled += 1
         if pairs:
-            game_use.require(game_id, "train")
             games[game_id] = pairs
             total_tiles += len(pairs)
             total_labeled += labeled

@@ -24,6 +24,7 @@ label costs ~one GOP of decode, corruption-isolated per segment.
 from __future__ import annotations
 
 import json
+import re
 from pathlib import Path
 
 import numpy as np
@@ -336,6 +337,11 @@ def build_heatmap_crops(
     return summary
 
 
+def crop_source(file: str) -> str:
+    """The game or labelling set a crop's file name says it was cut from."""
+    return re.sub(r"^human_|_f\d+_[a-z]+\d*\.npy$", "", file)
+
+
 class HeatmapCropDataset:
     """torch Dataset over pre-rendered crops; builds the Gaussian target at load."""
 
@@ -367,6 +373,9 @@ class HeatmapCropDataset:
         else:
             self.sigma = float(sigma)
         self.items = [r for r in data["items"] if r["split"] == split]
+        # a store outlives its hold-out list: ask about every game or set its crops were cut from
+        for source in sorted({crop_source(r["file"]) for r in self.items}):
+            game_use.require(source, "train" if split == "train" else "develop")
         # Horizontal-flip augmentation (train only): a mirrored field strip is a valid, different
         # soccer scene, so it adds real variety — cheaper diversity than pure oversampling.
         self.augment = (split == "train") if augment is None else augment

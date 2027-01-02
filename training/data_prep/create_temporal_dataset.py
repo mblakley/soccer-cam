@@ -33,6 +33,8 @@ def _scan_tile_index(
     index: dict[str, Path] = {}
     for game_dir in sorted(d for d in tiles_dir.iterdir() if d.is_dir()):
         game_id = game_dir.name
+        if game_use.refusal(game_id, "train"):
+            continue  # its tiles would be taken for pictures without a ball
         for entry in os.scandir(game_dir):
             if not entry.name.endswith(".jpg"):
                 continue
@@ -54,7 +56,9 @@ def _parse_label_index(
     entries = []
     for game_dir in sorted(d for d in labels_dir.iterdir() if d.is_dir()):
         game_id = game_dir.name
-        game_use.require(game_id, "train")
+        if why := game_use.refusal(game_id, "train"):
+            logger.warning("Leaving out %s", why)
+            continue
         for entry in os.scandir(game_dir):
             if not entry.name.endswith(".txt"):
                 continue

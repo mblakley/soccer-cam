@@ -516,7 +516,11 @@ class Orchestrator:
         if self.api.has_active_item("train"):
             return
 
-        trainable = self.api.get_trainable_games()
+        trainable = [
+            g
+            for g in self.api.get_trainable_games()
+            if not self._kept_for_testing(g["game_id"], "train")
+        ]
         if len(trainable) < self.cfg.orchestrator.min_new_games_for_retrain:
             return
 
@@ -560,9 +564,6 @@ class Orchestrator:
         """Build and enqueue a training task from trainable games."""
         self._last_train_time = time.time()
 
-        trainable = [
-            g for g in trainable if not self._kept_for_testing(g["game_id"], "train")
-        ]
         game_ids = [g["game_id"] for g in trainable]
         val_games = game_ids[:1]
         train_games = game_ids[1:]

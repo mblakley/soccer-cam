@@ -18,7 +18,10 @@ import os
 import statistics
 import sys
 
-from training.data_prep import game_use
+try:
+    from training.data_prep import game_use
+except ImportError:  # run from a copied folder: game_use.py lies beside this file
+    import game_use  # type: ignore[no-redef]
 
 REG = os.environ.get("GAME_REGISTRY", "")
 CACHE = os.environ.get("PHASE_CACHE", "")

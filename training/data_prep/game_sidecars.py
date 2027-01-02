@@ -123,7 +123,7 @@ def label_verdicts(
             return {}
         held = set(holdout.frames.get(gid, ()))
         held |= _frames_of_sets(rows, holdout.sets)
-    game_use.require(game_id or jsonl_path, "develop" if holdout is None else "train")
+    game_use.require([game_id, jsonl_path], "develop" if holdout is None else "train")
     verdicts: dict[tuple[str, int], dict] = {}
     for row in rows:
         if row.get("src") not in sources or row.get("seg") is None:

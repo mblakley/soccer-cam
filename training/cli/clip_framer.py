@@ -223,7 +223,7 @@ def main():
     args = p.parse_args()
     if args.dense_half and not args.game_id:
         p.error("--dense-half needs --game-id (it names the game for its field size)")
-    game_use.require(args.game_id or args.observations)
+    game_use.require([args.game_id, args.dense_half, args.observations])
     track_cfg, path_cfg = config_from_overrides(
         json.loads(args.config.read_bytes()) if args.config else {}
     )
@@ -232,6 +232,8 @@ def main():
         if args.dense_half
         else load_observations(args.observations)
     )
+    if obs.get("game"):
+        game_use.require(obs["game"])
     near = near_canvas = None
     game_bytes = args.game_json.read_bytes() if args.game_json else None
     if args.arm == "hybrid":

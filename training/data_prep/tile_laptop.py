@@ -22,7 +22,10 @@ import cv2
 import numpy as np
 import psutil
 
-from training.data_prep import game_use
+try:
+    from training.data_prep import game_use
+except ImportError:  # run from a copied folder: game_use.py lies beside this file
+    import game_use  # type: ignore[no-redef]
 from video_grouper.utils.video_rotation import (
     RotatedVideoError,
     apply_display_rotation,
@@ -137,6 +140,9 @@ def get_unclaimed_games():
         if (tiles_dir / gid).exists():
             continue
         if not list(game_dir.glob("*.mp4")):
+            continue
+        if why := game_use.refusal(gid):  # before it is claimed or copied
+            logger.warning("Leaving out %s", why)
             continue
         unclaimed.append(gid)
     return unclaimed

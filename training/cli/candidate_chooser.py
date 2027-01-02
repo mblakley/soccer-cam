@@ -1070,6 +1070,11 @@ def main() -> None:
     )
     if not reolink_games:
         raise SystemExit("No Reolink games found in manifest")
+    if UNSEEN_GAME not in reolink_games:
+        raise SystemExit(
+            f"refused: the pass rule compares on {UNSEEN_GAME}, which is not in the manifest or is "
+            "held out (training/docs/HOLDOUT-POLICY.md)"
+        )
 
     by_game: dict[str, list[FrameRecord]] = {}
     game_stats: dict[str, dict] = {}

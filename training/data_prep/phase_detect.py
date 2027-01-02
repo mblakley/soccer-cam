@@ -21,7 +21,10 @@ import sys
 import av
 import numpy as np
 
-from training.data_prep import game_use
+try:
+    from training.data_prep import game_use
+except ImportError:  # run from a copied folder: game_use.py lies beside this file
+    import game_use  # type: ignore[no-redef]
 
 try:
     from video_grouper.inference.phase_detector import (

@@ -514,12 +514,13 @@ def cmd_arms(a) -> None:
     by_file = {r["file"]: r for r in train_records}
     if len(by_file) != len(train_records):
         raise SystemExit("a train tile holds more than one measured label")
-    band_ratio, cell_ratio = fallback_ratios(
-        [r for r in by_file.values() if r["game"] not in EXCLUDED]
-    )
     names = {im["id"]: im for im in coco["images"]}
     found = {NAME.match(im["file_name"])["game"] for im in coco["images"]}
+    found |= {r["game"] for r in by_file.values()}
     left_out = {g for g in found if g in EXCLUDED or game_use.refusal(g, "train")}
+    band_ratio, cell_ratio = fallback_ratios(
+        [r for r in by_file.values() if r["game"] not in left_out]
+    )
     keep_ids = []
     dropped = {}
     for im in coco["images"]:

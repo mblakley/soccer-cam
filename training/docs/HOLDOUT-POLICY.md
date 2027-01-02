@@ -84,7 +84,7 @@ This paragraph was added after adoption.
 ## 5. Enforcement
 
 - The tools ask one guard before they use a recording or anything made from it. It **stops the program** when no verified register is at hand, when identity or origin cannot be resolved, or when the use is not authorized. No command-line option overrides it.
-- **When the register cannot be reached,** the guard may use the last copy whose hash chain it verified. Statuses only move toward less restriction and a recording without a line is sealed, so an old copy is as strict as the truth or stricter. With no verified copy the tool stops. Opening a game and deciding eligibility always need the register itself, because an exposure recorded since may have suspended eligibility.
+- **When the register cannot be reached,** the guard may use the last copy whose hash chain it verified. Statuses only move toward less restriction and a recording without a line is sealed, so for a recording an old copy is as strict as the truth or stricter. A folder's name, or something made from several recordings, can be restricted later: for these the copy is not enough. With no verified copy the tool stops. Opening a game and deciding eligibility always need the register itself, because an exposure recorded since may have suspended eligibility.
 - The guard covers the tools under `training/`, for recordings and for what is made from them. File facts (sizes, frame counts, times, joining files) need no permission. The product a customer installs does not contain the guard.
 - A test fails when a tool opens recordings without the guard.
 - Protected material is kept outside ordinary development search paths and agent workspaces, with separate read permission where practical.

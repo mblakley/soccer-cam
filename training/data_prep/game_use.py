@@ -37,10 +37,14 @@ To add lines, write them as JSON lines without ``prev`` and ``sum`` and run::
 from __future__ import annotations
 
 import argparse
+import contextlib
 import hashlib
 import json
 import os
 import re
+import sys
+import time
+import uuid
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -189,10 +193,16 @@ def current() -> Register:
             raw = place.read_bytes()
         except OSError:
             continue
-        reg = _check(
-            raw
-        )  # a damaged register is an error, never a reason to use the copy
-        _keep_copy(raw)
+        # a damaged register is an error, never a reason to use the copy
+        reg = _check(raw)
+        if not _continues_copy(raw):
+            # another program may have kept a newer one since: read it once more before saying so
+            raw = place.read_bytes()
+            reg = _check(raw)
+            if not _continues_copy(raw):
+                raise RegisterError(
+                    "it does not continue the copy kept here, so it was rewritten"
+                )
         reg.live = True
         return reg
     try:
@@ -204,23 +214,27 @@ def current() -> Register:
     return reg
 
 
-def _keep_copy(raw: bytes) -> None:
-    """Keep what was just checked. A register that no longer continues the copy was rewritten."""
+def _continues_copy(raw: bytes) -> bool:
+    """Whether ``raw``, which was just checked, continues the copy kept here; then it is the copy."""
     copy = HOME / "copy.jsonl"
     try:
         old = copy.read_bytes()
     except OSError:
         old = b""
     if old == raw:
-        return
+        return True
     if not raw.startswith(old):
-        raise RegisterError(
-            "it does not continue the copy kept here, so it was rewritten"
-        )
-    HOME.mkdir(parents=True, exist_ok=True)
-    part = copy.with_name(f"{copy.name}.{os.getpid()}.tmp")
-    part.write_bytes(raw)
-    os.replace(part, copy)
+        return False
+    # Another thread or program may be at it too. A copy that cannot be renewed now stays as it was:
+    # it is still a true earlier state.
+    part = copy.with_name(f"{copy.name}.{uuid.uuid4().hex}.tmp")
+    with contextlib.suppress(OSError):
+        HOME.mkdir(parents=True, exist_ok=True)
+        part.write_bytes(raw)
+        os.replace(part, copy)
+    with contextlib.suppress(OSError):
+        part.unlink(missing_ok=True)
+    return True
 
 
 def _in_name(reg: Register, name: str) -> set[str]:
@@ -245,43 +259,75 @@ def _in_name(reg: Register, name: str) -> set[str]:
     return found
 
 
-def _beside(path: Path) -> set[str]:
-    """The game that a ``game.json`` or a labelling set's ``manifest.json`` beside ``path`` names."""
+def _named(doc, top: str) -> list[list[str]]:
+    """What each part of a set's ``manifest.json`` says it is from: a set can mix games. A part that
+    only repeats the folder's own name, ``top``, says nothing."""
+    found = []
+    if isinstance(doc, dict):
+        said = [str(doc[k]) for k in ("game_id", "clip") if doc.get(k)]
+        if said and said != [top]:
+            found.append(said)
+    parts = doc.values() if isinstance(doc, dict) else doc
+    for part in parts if isinstance(doc, dict | list) else ():
+        found += _named(part, top)
+    return found
+
+
+def _beside(path: Path) -> list[list[str]]:
+    """What a ``game.json`` or a labelling set's ``manifest.json`` at or beside ``path`` names."""
     for folder in (path, path.parent):
-        found = set()
+        found: list[list[str]] = []
         for name in ("game.json", "manifest.json"):
             try:
                 doc = json.loads((folder / name).read_text(encoding="utf-8-sig"))
             except (OSError, ValueError):
                 continue
-            if isinstance(doc, dict):
-                found |= {str(doc[k]) for k in ("game_id", "clip") if doc.get(k)}
+            if name == "game.json" and isinstance(doc, dict):
+                doc = {"game_id": doc.get("game_id")}
+            found += _named(doc, folder.name)
         if found:
             return found
-    return set()
+    return []
 
 
 def recordings_of(reg: Register, what) -> set[str]:
     """Every recording ``what`` (a game id or a path) belongs to, by all the signs it carries."""
-    found: set[str] = set()
-    is_path = re.search(r"[\\/]", str(what)) is not None
-    for text in (str(what), *(_beside(Path(what)) if is_path else ())):
-        for name in re.split(r"[\\/]+", text):
-            found |= _in_name(reg, name)
+
+    def told(text: str) -> set[str]:
+        return {r for name in re.split(r"[\\/]+", text) for r in _in_name(reg, name)}
+
+    found = told(str(what))
+    if re.search(r"[\\/]", str(what)):
+        for said in _beside(Path(what)):
+            hits = {r for text in said for r in told(text)}
+            found |= hits or {
+                said[0]
+            }  # a part nobody can place is a recording without a line
     return found
 
 
+def _may_have_grown(reg: Register, what) -> bool:
+    """Whether ``what`` goes by a folder's or a mixture's name. Later lines can add recordings to such
+    a name, so an old copy of the register can be less strict about it than the register is."""
+    parts = re.split(r"[\\/]+", str(what).lower())
+    return any(p in reg.derived or p in reg.names for p in parts)
+
+
 def refusal(what, use: str = "develop") -> str | None:
-    """Why ``what`` may not be used this way, or ``None`` when it may. For a tool that leaves such a
+    """Why ``what`` may not be used this way, or ``None`` when it may. ``what`` is a game id, a path, or
+    a list of them that are used together: then every one it identifies must be allowed. For a tool that leaves such a
     game out and goes on, and for a server; any other tool calls :func:`require`. Without a readable
     register it raises :class:`RegisterError`: then no game may be used, which is not a reason to
     leave them out one by one."""
     if use not in ALLOWED:
         raise ValueError(f"unknown use {use!r}")
     reg = current()
-    found = recordings_of(reg, what)
+    signs = [w for w in (what if isinstance(what, list | tuple) else [what]) if w]
+    found = {r for w in signs for r in recordings_of(reg, w)}
     if not found:
         return f"{what}: cannot tell which recording it belongs to"
+    if not reg.live and any(_may_have_grown(reg, w) for w in signs):
+        return f"{what}: its name needs the register itself, not a copy of it"
     for recording in sorted(found):
         status = reg.status_of(recording)
         if status in ALLOWED[use]:
@@ -333,24 +379,63 @@ def chained(rows: list[dict], head: str = FIRST) -> bytes:
     return out
 
 
+#: Where the writer's lock lies in the register: past any length it will have, so that it stands in
+#: nobody's way who reads, and no second file is needed beside the register.
+LOCK_AT = 0x7FFF0000
+
+
+@contextlib.contextmanager
+def _only_writer(file, timeout: float = 30.0):
+    """Keep every other writer out, on this computer or another, while ``file`` is open here."""
+    deadline = time.monotonic() + timeout
+    while True:
+        try:
+            _lock(file, True)
+            break
+        except OSError:
+            if time.monotonic() > deadline:
+                raise RegisterError("somebody else is writing to it") from None
+            time.sleep(0.1)
+    try:
+        yield
+    finally:
+        _lock(file, False)
+
+
+def _lock(file, on: bool) -> None:
+    if sys.platform == "win32":
+        import msvcrt
+
+        file.seek(LOCK_AT)
+        msvcrt.locking(file.fileno(), msvcrt.LK_NBLCK if on else msvcrt.LK_UNLCK, 1)
+    else:
+        import fcntl
+
+        how = fcntl.LOCK_EX | fcntl.LOCK_NB if on else fcntl.LOCK_UN
+        fcntl.lockf(file, how, 1, LOCK_AT)
+
+
 def add(register: Path, rows: list[dict], *, create: bool = False) -> Register:
     """Append ``rows``, or nothing if any of them breaks a rule. What is already in the file is never
     written again. ``create`` starts a register, and only where no file is."""
-    # only the writer needs it: a worker that reads gets this file without the product's package
-    from video_grouper.utils.locking import FileLock
-
-    HOME.mkdir(parents=True, exist_ok=True)
-    # the lock lies here, not beside the register: nothing but the register is written there
-    with FileLock(str(HOME / "register"), timeout=30):
-        old = b"" if create else register.read_bytes()
-        new = chained(rows, parse(old).head if old else FIRST)
-        reg = parse(old + new)
-        with open(register, "xb" if create else "ab") as out:
-            out.write(new)
-            out.flush()
-            os.fsync(out.fileno())
-        if register.read_bytes() != old + new:
-            raise RegisterError("the file does not hold what was written")
+    if create:
+        parse(chained(rows))  # before there is a file
+    with open(register, "x+b" if create else "r+b", buffering=0) as file:
+        with _only_writer(file):
+            file.seek(0)
+            old = file.readall()
+            if old and create:
+                raise RegisterError("somebody else started it")
+            if not old and not create:
+                raise RegisterError("it is empty")
+            new = chained(rows, parse(old).head if old else FIRST)
+            reg = parse(old + new)
+            file.seek(len(old))
+            file.write(new)
+            os.fsync(file.fileno())
+            file.seek(0)
+            if file.readall() != old + new:
+                raise RegisterError("the file does not hold what was written")
     return reg
 
 
