@@ -3,6 +3,8 @@ package org.soccercam.livesender;
 import android.graphics.Bitmap;
 import android.graphics.Canvas;
 import android.graphics.Paint;
+import android.graphics.PorterDuff;
+import android.graphics.PorterDuffXfermode;
 import android.graphics.RectF;
 import android.opengl.GLES20;
 import android.opengl.GLUtils;
@@ -28,7 +30,8 @@ final class Scoreboard {
     private static final int DIGITS = 52;
     private static final int ROOM = 22;
     private static final int CELL = 64;
-    private static final int GAP = 18;
+    private static final int RULE = 3;
+    private static final int LINE = 0xff0f0f12;
 
     private final int width;
     private final int height;
@@ -79,35 +82,43 @@ final class Scoreboard {
         GLES20.glDisable(GLES20.GL_BLEND);
     }
 
-    /** "Flash 2 1 Fairport" in one row: the names on dark, the goals dark on white. */
+    /** "FLASH 2 1 FAIRPORT" in one row, home first: each name in the colour of its shirts, the goals dark on white. */
     private static Bitmap picture(Score.Board board, int videoWidth) {
         float s = (float) videoWidth / WIDE;
         Paint letters = ink(LETTERS * s, 0xffffffff);
-        Paint digits = ink(DIGITS * s, 0xff0f0f12);
-        String ours = String.valueOf(board.usGoals);
-        String theirs = String.valueOf(board.themGoals);
-        float names = ROOM * s;
-        float first = names + letters.measureText(board.us) + ROOM * s;
-        float cell = Math.max(CELL * s, Math.max(digits.measureText(ours), digits.measureText(theirs)) + ROOM * s);
-        float second = first + cell + GAP * s;
-        float after = second + cell + ROOM * s;
-        int wide = (int) Math.ceil(after + letters.measureText(board.them) + ROOM * s);
+        Paint digits = ink(DIGITS * s, LINE);
+        String home = board.home.name.toUpperCase(java.util.Locale.ROOT);
+        String away = board.away.name.toUpperCase(java.util.Locale.ROOT);
+        String homeGoals = String.valueOf(board.home.goals);
+        String awayGoals = String.valueOf(board.away.goals);
+        float line = Math.max(1, Math.round(RULE * s));
+        float first = Math.round(letters.measureText(home) + 2 * ROOM * s);
+        float cell = Math.round(Math.max(CELL * s, Math.max(digits.measureText(homeGoals), digits.measureText(awayGoals)) + ROOM * s));
+        float second = first + line + cell;
+        float after = second + line + cell;
+        int wide = (int) Math.ceil(after + line + letters.measureText(away) + 2 * ROOM * s);
         int high = Math.round(HIGH * s);
         Bitmap bitmap = Bitmap.createBitmap(wide, high, Bitmap.Config.ARGB_8888);
         Canvas canvas = new Canvas(bitmap);
         Paint fill = new Paint(Paint.ANTI_ALIAS_FLAG);
-        fill.setColor(0xe60f0f12);
+        // What shows between the parts is the line around the goals. The rest is painted only inside this shape.
+        fill.setColor(LINE);
         canvas.drawRoundRect(new RectF(0, 0, wide, high), 10 * s, 10 * s, fill);
+        fill.setXfermode(new PorterDuffXfermode(PorterDuff.Mode.SRC_ATOP));
+        fill.setColor(board.home.kit.behind());
+        canvas.drawRect(0, 0, first, high, fill);
+        fill.setColor(board.away.kit.behind());
+        canvas.drawRect(after + line, 0, wide, high, fill);
         fill.setColor(0xffffffff);
-        float edge = 6 * s;
-        for (float from : new float[] {first, second}) {
-            canvas.drawRect(from, edge, from + cell, high - edge, fill);
-        }
-        canvas.drawText(board.us, names, middle(letters, high), letters);
-        canvas.drawText(board.them, after, middle(letters, high), letters);
+        canvas.drawRect(first + line, 0, first + line + cell, high, fill);
+        canvas.drawRect(second + line, 0, second + line + cell, high, fill);
+        letters.setColor(board.home.kit.color);
+        canvas.drawText(home, ROOM * s, middle(letters, high), letters);
+        letters.setColor(board.away.kit.color);
+        canvas.drawText(away, after + line + ROOM * s, middle(letters, high), letters);
         digits.setTextAlign(Paint.Align.CENTER);
-        canvas.drawText(ours, first + cell / 2, middle(digits, high), digits);
-        canvas.drawText(theirs, second + cell / 2, middle(digits, high), digits);
+        canvas.drawText(homeGoals, first + line + cell / 2, middle(digits, high), digits);
+        canvas.drawText(awayGoals, second + line + cell / 2, middle(digits, high), digits);
         return bitmap;
     }
 

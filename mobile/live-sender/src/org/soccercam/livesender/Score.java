@@ -30,23 +30,35 @@ final class Score {
     /** What a new stream is to the score that is there. */
     enum Game { SAME, NEW, ASK }
 
-    /** What is on the video at one moment. */
-    static final class Board {
-        final String us;
-        final String them;
-        final int usGoals;
-        final int themGoals;
+    /** One team on the video. */
+    static final class Side {
+        final String name;
+        final Kit kit;
+        final int goals;
 
-        Board(String us, String them, int usGoals, int themGoals) {
-            this.us = us;
-            this.them = them;
-            this.usGoals = usGoals;
-            this.themGoals = themGoals;
+        Side(String name, Kit kit, int goals) {
+            this.name = name;
+            this.kit = kit;
+            this.goals = goals;
+        }
+
+        boolean same(Side other) {
+            return goals == other.goals && kit == other.kit && name.equals(other.name);
+        }
+    }
+
+    /** What is on the video at one moment: the home team is on the left, as on television. */
+    static final class Board {
+        final Side home;
+        final Side away;
+
+        Board(Side home, Side away) {
+            this.home = home;
+            this.away = away;
         }
 
         boolean same(Board other) {
-            return other != null && usGoals == other.usGoals && themGoals == other.themGoals && us.equals(other.us)
-                    && them.equals(other.them);
+            return other != null && home.same(other.home) && away.same(other.away);
         }
     }
 
@@ -82,6 +94,10 @@ final class Score {
     private Show show = Show.BY_ITSELF;
     private String us = US;
     private String them = THEM;
+    /** White letters on dark until the person picks the colour of the shirts. */
+    private Kit usKit = Kit.WHITE;
+    private Kit themKit = Kit.WHITE;
+    private boolean atHome = true;
     private String game = "";
     private String stream = "";
     /** When this game's score was last touched, by the phone's calendar. */
@@ -99,6 +115,28 @@ final class Score {
 
     synchronized String name(boolean ours) {
         return ours ? us : them;
+    }
+
+    synchronized Kit kit(boolean ours) {
+        return ours ? usKit : themKit;
+    }
+
+    /** The colour of a team's shirts. Like the sides, it acts at once. */
+    synchronized void kit(boolean ours, Kit kit) {
+        if (ours) {
+            usKit = kit;
+        } else {
+            themKit = kit;
+        }
+    }
+
+    /** Whether our team plays at home, and so is on the left. */
+    synchronized boolean atHome() {
+        return atHome;
+    }
+
+    synchronized void atHome(boolean home) {
+        atHome = home;
     }
 
     /** One goal more or, with -1, one less. `nowMs` is on the pictures' clock, `date` the calendar's milliseconds. */
@@ -130,7 +168,12 @@ final class Score {
             at--;
         }
         Step now = steps.get(at);
-        return shown(now) ? new Board(us, them, now.us, now.them) : null;
+        if (!shown(now)) {
+            return null;
+        }
+        Side ours = new Side(us, usKit, now.us);
+        Side theirs = new Side(them, themKit, now.them);
+        return atHome ? new Board(ours, theirs) : new Board(theirs, ours);
     }
 
     private boolean shown(Step now) {
@@ -165,6 +208,9 @@ final class Score {
             steps.clear();
             steps.add(new Step(Long.MIN_VALUE, 0, 0));
             show = Show.BY_ITSELF;
+            // Our own shirts stay as they were; the other team is another one.
+            themKit = Kit.WHITE;
+            atHome = true;
         }
         if (!same || usName != null || themName != null) {
             String[] brief = brief(usName, themName);
@@ -210,6 +256,8 @@ final class Score {
         all.put("them", them);
         all.put("goals", last().us + " " + last().them);
         all.put("show", show.name());
+        all.put("kits", usKit.name() + " " + themKit.name());
+        all.put("atHome", String.valueOf(atHome));
         all.put("touched", String.valueOf(touched));
         return Json.write(all);
     }
@@ -228,6 +276,13 @@ final class Score {
             stream = String.valueOf(all.get("stream"));
             show = kept;
             touched = when;
+            // Not there in what an earlier version kept.
+            if (all.get("kits") instanceof String) {
+                String[] kits = ((String) all.get("kits")).split(" ");
+                usKit = Kit.valueOf(kits[0]);
+                themKit = Kit.valueOf(kits[1]);
+                atHome = !"false".equals(all.get("atHome"));
+            }
             steps.clear();
             steps.add(step);
         } catch (IOException | RuntimeException e) {
