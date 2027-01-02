@@ -155,6 +155,34 @@ async def test_one_left_in_flight_is_handed_over_again(tmp_path, kind, handed_ov
     assert processor.add_work.await_count == int(handed_over)
 
 
+@pytest.mark.asyncio
+async def test_a_size_given_before_its_game_is_known_is_remembered_once_it_is(tmp_path):
+    group = _recording(tmp_path, status="combined")
+    info = (group / "match_info.ini").read_text()
+    (group / "match_info.ini").unlink()
+    await _take(tmp_path, {"size": SIZE | {"remember": True}})
+    spec = StepSpec("ball_select", "ball_select", {"select_clip_framer": True})
+    field_setup.with_answer(spec, group, tmp_path)
+    assert field_setup.remembered_size(tmp_path, "hawks @ home") is None
+
+    (group / "match_info.ini").write_text(info)
+    field_setup.with_answer(spec, group, tmp_path)
+    assert field_setup.remembered_size(tmp_path, "hawks @ home") == IN_METERS
+
+
+def test_stopping_halfway_never_leaves_the_old_video_with_the_new_size(
+    tmp_path, monkeypatch
+):
+    group = _recording(tmp_path)
+    monkeypatch.setattr(field_setup, "save_answer", MagicMock(side_effect=OSError))
+    with pytest.raises(OSError):
+        field_setup.set_size(
+            group, tmp_path, IN_METERS, remember=False, requested_by="test"
+        )
+    assert not field_setup.read_answer(group)
+    assert _status(group) == "pipeline_queued_reprocess"
+
+
 def test_a_new_size_does_not_search_for_the_ball_again(tmp_path):
     """Also in a game made steadier before, whose request would look for it again."""
     group = _recording(tmp_path)

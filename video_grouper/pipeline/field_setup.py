@@ -158,12 +158,16 @@ def save_answer(
     group_dir: Path, storage: Path, size: dict, *, remember: bool = False
 ) -> None:
     """Keep the size for this recording."""
-    update_json(
-        str(Path(group_dir) / SETUP_FILENAME),
-        lambda data: data.__setitem__("field_size_m", size),
-        strict=True,
-    )
     place = place_of(group_dir) if remember else None
+
+    def keep(data: dict) -> None:
+        data["field_size_m"] = size
+        data.pop("remember_later", None)
+        if remember and not place:
+            # Its game may not be known yet: with_answer looks again.
+            data["remember_later"] = True
+
+    update_json(str(Path(group_dir) / SETUP_FILENAME), keep, strict=True)
     if place:
         update_json(
             str(Path(storage) / REMEMBERED_FILENAME),
@@ -193,11 +197,13 @@ def set_size(
         size = known
     # A run with this size that failed or was cancelled made no video with it.
     same = same and status not in ("pipeline_failed", "pipeline_cancelled")
-    save_answer(group_dir, storage, size, remember=remember)
-    # The field is where it was, so the ball is not searched for again.
+    # First, so that stopping in between never leaves the old video with the new size. A run
+    # that has begun by then notices the size. The field is where it was, so the ball is not
+    # searched for again.
     again = not same and make_video_again(
         group_dir, requested_by=requested_by, reuse_detections=True
     )
+    save_answer(group_dir, storage, size, remember=remember)
     return Saved(same, again)
 
 
@@ -232,6 +238,10 @@ def with_answer(spec: StepSpec, group_dir: Path, storage: Path) -> StepSpec:
         # not alter a game that is already processed.
         save_answer(group_dir, storage, size)
         logger.info("field size of %s: the one kept for its place", group_dir)
+    elif read_json(str(Path(group_dir) / SETUP_FILENAME), {}).get(
+        "remember_later"
+    ) and place_of(group_dir):
+        save_answer(group_dir, storage, size, remember=True)
     return StepSpec(
         spec.step_id, spec.type, {**spec.config, "select_field_size_m": size}
     )
