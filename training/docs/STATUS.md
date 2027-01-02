@@ -1,12 +1,12 @@
 # Current Status
 
-## 2027-01-01 — A field's size from the recording: the near touchline perhaps, the width not
+## 2027-01-01 — A field's size from the recording: about half of fields within 10% at best
 
-- Players give the camera's tilt and a known height gives metres. On three games with hand-read points the near
-  touchline hardly depends on the tilt (1% for half a degree); the width does (12 to 23%).
-- The detected outline misses near corners by up to 7.7 degrees, which makes two of three touchlines 30 and 79% longer.
-- Players, centre circle and goal height agree within 14% on how high the camera stood.
-- Not connected to the product, and no accuracy claimed: no field has been measured. `FIELD_SIZE_ESTIMATE.md`.
+- Length from the near touchline needs both corners to half a degree, and the true lens angle: 1% off is 6 to 7% of the
+  length. The detected outline misses near corners by 1 to 8 degrees. Following the painted line found 3 of 5.
+- Width from the usual shape is within 10% for about 6 real fields in 10, even with the exact length.
+- Not connected to the product, and no accuracy claimed: no field has been measured. The tool keeps the assumed full
+  size when a corner is not seen, when the rulers disagree, or from 81 m up. `FIELD_SIZE_ESTIMATE.md`.
 
 ## 2027-01-01 — Games confirmed in Team Tech Tools are followed
 

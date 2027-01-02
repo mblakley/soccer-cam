@@ -10,12 +10,13 @@ Each experiment has: hypothesis, method, result, conclusion. Failures are as val
 
 ## EXP-SIZE-01: a field's size from the people on it (2027-01-01)
 
-**Question.** Do players' boxes and one known height give the size of the field?
-**Method.** Tilt from people in five development games; points read by eye in three; no measured field exists.
-**Result.** Near touchline steady against the tilt, width not. The detected near corners are off by up to 7.7 degrees.
-Flat ground with an ideal lens does not fit all of the field with one tilt.
-**Conclusion.** Not for the product yet; measure one field first. Numbers, limits and inputs in
-`FIELD_SIZE_ESTIMATE.md` (code 53d7de3a).
+**Question.** Do players' boxes and one known height give length and width to within 10%?
+**Method.** Tilt from people in five recordings; points read by eye in three; the needed accuracy on made-up cameras;
+the usual shape from published sizes and 2,680 mapped pitches. No measured field exists.
+**Result.** The length hangs on the near corners and the lens angle. The width from the usual shape is within 10% for
+6 fields in 10. Both together at best for half of the fields.
+**Conclusion.** Not for the product yet. Measure one field, which also gives the lens angle. Details in
+`FIELD_SIZE_ESTIMATE.md`.
 
 ---
 

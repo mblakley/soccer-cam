@@ -26,6 +26,9 @@ from video_grouper.inference.world_geometry import PanoramaProjection
 PERSON_BOX_M = 1.55
 MIN_IN_CELL, MAX_IN_CELL, MIN_CELLS = 40, 300, 20
 TILT_ERROR_DEG = 0.5
+#: Usual length per width, by the length it goes up to. From 2,680 mapped pitches, see the document.
+USUAL_SHAPE = ((62.0, 1.5), (78.0, 1.6), (float("inf"), 1.67))
+FULL_LENGTH_M = 95.0
 
 
 def axes(pitch: float, roll: float):
@@ -193,6 +196,32 @@ def points_of_outline(polygon) -> dict:
     }
 
 
+def width_from_length(length_m: float) -> float:
+    """The width a field of this length usually has."""
+    return length_m / next(shape for up_to, shape in USUAL_SHAPE if length_m <= up_to)
+
+
+def why_decline(
+    length_m: float,
+    person_m: float,
+    *,
+    corners_seen: bool,
+    goal_to_goal_m: float | None = None,
+) -> str:
+    """Why to keep the assumed full size, or nothing when the estimate may be used."""
+    if not corners_seen:
+        return "a near corner was not seen"
+    if not 18 <= length_m <= 125:
+        return "no field is this long"
+    if not 1.2 <= person_m <= 1.9:
+        return "players would not be this tall"
+    if goal_to_goal_m and abs(goal_to_goal_m / length_m - 1) > 0.15:
+        return "the touchline and the goals disagree"
+    if length_m >= 0.85 * FULL_LENGTH_M:
+        return "it can't be told from full size"
+    return ""
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("detections", type=Path)
@@ -239,6 +268,19 @@ def main() -> None:
                     for d in (-off, 0.0, off)
                 ]
                 for name in size_of(points, view, pitch, roll)
+            }
+            size = size_of(points, view, pitch, roll)
+            length = size["near_line"] * camera
+            across = size.get("goal_to_goal")
+            out[f"answer_from_{source}"] = {
+                "length_m": round(length, 1),
+                "usual_width_m": round(width_from_length(length), 1),
+                "keep_full_size_because": why_decline(
+                    length,
+                    person * camera,
+                    corners_seen="near_right" in points and source == "points",
+                    goal_to_goal_m=across * camera if across else None,
+                ),
             }
     print(json.dumps(out, indent=1, default=str))
 

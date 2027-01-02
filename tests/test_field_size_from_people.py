@@ -10,6 +10,8 @@ from training.cli.field_size_from_people import (
     points_of_outline,
     size_of,
     tilt_from_people,
+    why_decline,
+    width_from_length,
 )
 from video_grouper.inference.world_geometry import PanoramaProjection
 
@@ -83,3 +85,39 @@ def test_a_few_people_say_nothing():
     outline, boxes, _ = _scene(95, 60, 4.2)
     assert tilt_from_people(boxes[:200], outline, VIEW) is None
     assert tilt_from_people([], outline, VIEW) is None
+
+
+def test_the_near_line_needs_good_corners_and_a_known_lens():
+    """One degree at both corners, or one percent of the lens angle, is most of a 10% error."""
+    outline, _, _ = _scene(95, 60, 4.2)
+    points = points_of_outline(outline)
+    right = size_of(points, VIEW, PITCH, ROLL)["near_line"]
+    degree = VIEW.src_w / VIEW.hfov_deg
+    (u, v), (w, z) = points["near_left"], points["near_right"]
+    lower = points | {"near_left": [u, v + degree], "near_right": [w, z + degree]}
+    assert size_of(lower, VIEW, PITCH, ROLL)["near_line"] < 0.9 * right
+    lens = PanoramaProjection(VIEW.src_w, VIEW.src_h, 180 * 1.01)
+    assert size_of(points, lens, PITCH, ROLL)["near_line"] > 1.04 * right
+
+
+def test_the_usual_width():
+    assert width_from_length(95) == pytest.approx(57, abs=1)
+    assert width_from_length(68) == pytest.approx(42.5, abs=1)
+    assert width_from_length(30) == pytest.approx(20, abs=1)
+
+
+@pytest.mark.parametrize(
+    ("length", "person", "seen", "goals", "why"),
+    [
+        (50, 1.55, True, None, ""),
+        (50, 1.55, True, 54, ""),
+        (50, 1.55, False, None, "a near corner was not seen"),
+        (140, 1.55, True, None, "no field is this long"),
+        (50, 2.3, True, None, "players would not be this tall"),
+        (50, 1.55, True, 65, "the touchline and the goals disagree"),
+        (90, 1.55, True, None, "it can't be told from full size"),
+    ],
+)
+def test_when_to_keep_the_full_size(length, person, seen, goals, why):
+    got = why_decline(length, person, corners_seen=seen, goal_to_goal_m=goals)
+    assert got == why
