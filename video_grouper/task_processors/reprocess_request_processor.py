@@ -265,7 +265,8 @@ class ReprocessRequestProcessor(QueueProcessor):
             # nor its last is this game's, and the detector would look at them all.
             await self._report_failure(
                 request,
-                "Someone set when this game starts and ends, so the video stays as it is.",
+                "Someone set this game's start and end times, so Soccer-Cam can't "
+                "change them automatically.",
             )
             return
 
