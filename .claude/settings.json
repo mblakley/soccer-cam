@@ -34,7 +34,7 @@
         ]
       },
       {
-        "matcher": "Bash|PowerShell|Read|Grep|Glob",
+        "matcher": "Bash|PowerShell|Monitor|Read|Grep|Glob",
         "hooks": [
           {
             "type": "command",

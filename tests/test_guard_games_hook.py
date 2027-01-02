@@ -71,6 +71,7 @@ def ask(tmp_path, real_game_use_guard):
         f"ffprobe /videos/{KEPT_ID}/whole.mp4",
         f"ffprobe {KEPT_ID}/whole.mp4",
         f"ls /videos/{KEPT_ID}",
+        f"python tool.py --folder /videos/{KEPT_ID}",
         f"python -c \"open(r'D:\\videos\\{KEPT_ID}\\labels.json')\"",
         f"cat results/{KEPT_ID}.json",
         "ffprobe '/videos/Kept folder/whole.mp4'",
@@ -78,11 +79,25 @@ def ask(tmp_path, real_game_use_guard):
         "ffprobe /videos/CAM_20040101_100000.mp4",
         "cp /videos/CAM_20040101_110000_part.mp4 /elsewhere",
         "ls /videos/team_a__2004*",
+        "ls /videos/team_a__20*",
+        "ls /videos/team_a__2004_vs_K?pt",
+        "ls /videos/Kept*/",
+        f"cat /videos/{KEPT_ID}__some*",
+        "cat /videos/team_a__2005_vs_Nobody*",
+        "cp /videos/CAM_20040101_100000*.mp4 /elsewhere",
+        "cat /videos/Kept\\ folder/labels.json",
+        f"cat /videos/{KEPT_ID.upper()}/labels.json",
+        f"cat results/table_{KEPT_ID}-2.json",
+        f"cd {KEPT_ID}",
+        f"git status && ls -la {KEPT_ID}",
+        "Get-Content 'Kept folder'",
         f"cd /videos/{KEPT_ID}/ && ls",
         f"cat /videos/{COUNTED['recording']}/game.json",
         "cat /videos/team_a__2005_vs_Nobody_Wrote_A_Line/game.json",
         # the question beside it does not open the rest of the line
         f"python -m training.data_prep.game_use ask {KEPT_ID}; cat /videos/{KEPT_ID}/a.json",
+        f"python -m training.data_prep.game_use ask $(cat /videos/{KEPT_ID}/a.json)",
+        f"python -m training.data_prep.game_use ask x < /videos/{KEPT_ID}/a.json",
     ],
 )
 @pytest.mark.parametrize("tool", ["Bash", "PowerShell"])
@@ -99,6 +114,10 @@ def test_a_command_on_a_kept_game_is_blocked(ask, tool, command):
         "ffprobe '/videos/Used game folder/whole.mp4'",
         "ffprobe /videos/CAM_20010101_100000.mp4",
         "ls /videos/team_a__2001*",
+        f"cd {OPEN_ID} && ls",
+        "ls /videos/*",  # says nothing by itself: a limit the policy names
+        f"cat results/table_{OPEN_ID}-2.json",
+        "uv run pytest tests/test_*.py -k 'kept or trained'",
         # a name that is no path: a message, a search for the word, the question itself
         f"git commit -m 'say why {KEPT_ID} stays closed'",
         f"grep -rn {KEPT_ID} training/docs",
@@ -129,10 +148,23 @@ def test_a_record_beside_the_file_says_whose_it_is(ask, tmp_path):
     folder = tmp_path / "a name that says nothing"
     folder.mkdir()
     (folder / "game.json").write_text(json.dumps({"game_id": KEPT_ID}))
-    (folder / "table.json").write_text("{}")
-    assert ask("Read", file_path=str(folder / "table.json"))
+    for name in ("table.json", "picture.webp", "notes.pdf", "page.html"):
+        (folder / name).write_text("{}")
+        assert ask("Read", file_path=str(folder / name))
     (folder / "game.json").write_text(json.dumps({"game_id": OPEN_ID}))
     assert ask("Read", file_path=str(folder / "table.json")) is None
+    (folder / "game.json").write_text("not finished")  # a record that tells nothing
+    assert ask("Read", file_path=str(folder / "table.json"))
+
+
+def test_a_link_speaks_for_what_it_leads_to(ask, tmp_path):
+    (tmp_path / KEPT_ID).mkdir()
+    (tmp_path / KEPT_ID / "table.json").write_text("{}")
+    try:
+        (tmp_path / "short").symlink_to(tmp_path / KEPT_ID, target_is_directory=True)
+    except OSError:
+        pytest.skip("this account cannot make links")
+    assert ask("Read", file_path=str(tmp_path / "short/table.json"))
 
 
 def test_a_search_by_file_name_is_read_and_one_by_words_is_not(ask):
@@ -156,16 +188,43 @@ def test_a_permitted_count_opens_its_game_and_no_other(ask):
     assert ask("Bash", command=path.format(KEPT_ID))
 
 
+def test_a_permit_does_not_count_on_a_copy(ask):
+    ask.write(permit(COUNTED, "count", "rules/a.md"))
+    ask.env["GAME_USE_COPY"] = ask.env.pop("GAME_USE_REGISTER")
+    assert ask("Bash", command=f"ls /videos/{COUNTED['recording']}/")
+    assert ask("Bash", command=f"ls /videos/{OPEN_ID}/") is None
+
+
 def test_a_permit_for_something_else_opens_nothing(ask):
     ask.write(permit(KEPT, "prepare", "outline"))
     assert ask("Bash", command=f"ls /videos/{KEPT_ID}/")
 
 
-def test_a_register_that_cannot_be_read_stops_every_video(ask):
+def test_a_register_that_cannot_be_read_stops_every_video(ask, tmp_path):
     ask.register.write_bytes(ask.register.read_bytes()[:-20])
     for name in (OPEN_ID, "anything"):
-        assert "no video may be opened" in ask("Bash", command=f"ffprobe {name}.MP4")
-    assert ask("Bash", command="git status") is None
+        for ending in ("MP4", "webm", "m4v", "dav"):
+            assert "no video" in ask("Bash", command=f"ffprobe {name}.{ending}")
+    assert "outside the repository" in ask("Read", file_path=str(tmp_path / "a.json"))
+    assert ask("Read", file_path=str(ROOT / "README.md")) is None
+    assert ask("Bash", command="git status; cat web/page.ts") is None
+
+
+def test_a_hook_that_breaks_refuses(ask, tmp_path):
+    """Claude Code lets a call go on after any exit code but 2."""
+    alone = tmp_path / "a/b/guard-games.py"  # without the guard it needs
+    alone.parent.mkdir(parents=True)
+    shutil.copy(HOOK, alone)
+    for program, call in ((alone, "{}"), (HOOK, "no call")):
+        got = subprocess.run(
+            [sys.executable, str(program)],
+            input=call,
+            env=ask.env,
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        assert got.returncode == 2 and "was not asked" in got.stderr
 
 
 def test_a_computer_never_told_of_a_register_is_left_alone(ask):
@@ -191,7 +250,7 @@ def test_the_hook_is_set_for_every_tool_that_opens_something():
         for entry in settings["hooks"]["PreToolUse"]
         if any("guard-games.sh" in hook["command"] for hook in entry["hooks"])
     ]
-    assert tools == [{"Bash", "PowerShell", "Read", "Grep", "Glob"}]
+    assert tools == [{"Bash", "PowerShell", "Monitor", "Read", "Grep", "Glob"}]
     assert SHELL.exists() and game_use.__file__
 
 
