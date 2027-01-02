@@ -38,6 +38,7 @@ from pathlib import Path
 
 import numpy as np
 
+from training.data_prep import game_use
 from training.data_prep.field_warp import FieldWarp, warp_frame
 from video_grouper.utils.video_rotation import (
     apply_display_rotation,
@@ -335,6 +336,7 @@ def iter_video_frames(
     Uses PyAV (not a subprocess ffmpeg CLI). Decodes sequentially and keeps every
     ``frame_interval``-th frame. Frames are upright: ``video_rotation`` (game.json) when given, else the file's tag.
     """
+    game_use.require(video_path, "train")
     import av  # lazy: only needed for the integration path
 
     container = av.open(str(video_path))

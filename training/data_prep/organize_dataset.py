@@ -22,6 +22,8 @@ import shutil
 import time
 from pathlib import Path
 
+from training.data_prep import game_use
+
 logger = logging.getLogger(__name__)
 
 DEFAULT_VAL_SPLIT = 0.15
@@ -121,7 +123,17 @@ def organize_dataset(
     )
     if filter_games:
         game_dirs = [d for d in game_dirs if d.name in filter_games]
+    allowed = []
+    for game_dir in game_dirs:
+        if why := game_use.refusal(game_dir.name, "train"):
+            logger.warning("Leaving out %s", why)
+        else:
+            allowed.append(game_dir)
+    if game_dirs and not allowed:
+        raise game_use.Refused("refused: no game here may be trained on")
+    game_dirs = allowed
     if not game_dirs:
+        game_use.require(tiles_dir, "train")
         # Flat structure — treat tiles_dir itself as a single game
         game_dirs = [tiles_dir]
 

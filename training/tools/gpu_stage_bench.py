@@ -22,7 +22,8 @@ Measurement only: it changes no detection code and writes no training data.
 
 Run from a checkout with ``python -m training.tools.gpu_stage_bench ...``, or run
 this file by path with ``PYTHONPATH`` set to another checkout, to measure that
-checkout's detection code (it imports nothing else from ``training``).
+checkout's detection code. ``detect`` also needs the guard over the games kept for testing: if that
+checkout has none, put ``training/data_prep/game_use.py`` beside this file.
 """
 
 from __future__ import annotations
@@ -506,6 +507,11 @@ def open_session(model: Path, *, cpu: bool, cuda_options: dict[str, str]):
 
 
 def cmd_detect(a) -> None:
+    try:
+        from training.data_prep import game_use  # noqa: PLC0415
+    except ImportError:  # the measured checkout is from before the guard
+        import game_use  # noqa: PLC0415
+    game_use.require(a.video)
     import onnxruntime as ort  # noqa: PLC0415
 
     payload = json.loads(Path(a.polygon or a.game_json).read_text(encoding="utf-8"))

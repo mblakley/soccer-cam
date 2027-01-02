@@ -6,6 +6,30 @@ Append-only. Never delete entries — if a decision is reversed, add a new entry
 third-party detector file names use the generic `ball_detector` name. Text-only rename; no entry's
 content or decision changed.*
 
+## 2027-01-01: Games are kept for testing by one register, and the tools enforce it
+
+**Decision.** `HOLDOUT-POLICY.md` is the one rule for which games may be looked at, developed on, measured and trained
+on. One append-only register holds each game's status. A game without a line is sealed. The register is private,
+because this repository is public; neither its place nor any recording's name is written here.
+
+**How it is kept.** Every tool under `training/` that shows a recording's pictures or runs something on them asks
+`training/data_prep/game_use.py` first. File facts (sizes, frame counts, times, joining files) need no permission. The
+guard stops when the answer is no, when the register is damaged or cannot be reached, or when something it was asked
+about cannot be identified. There is no switch to turn it off and no cache. Marking a set, preparing an input and counting are three
+separate permits. One computer writes the register; a computer that cannot reach it is given a copy by hand.
+What the guard cannot enforce is listed in section 5 of the policy.
+`tests/test_game_use_coverage.py` fails when a new file opens a recording without it.
+
+**Why.** Games were kept out of training by lists in several files that did not agree, and nothing stopped a tool from
+opening a game meant for testing. A game that has been looked at cannot test anything again.
+
+**Replaces.** The game names in `training/holdouts/far_heatmap.json` and the name list in `cli/candidate_chooser`.
+
+**Not covered.** Files outside `training/`: the product works on its owner's own recordings. Somebody who opens a file by
+hand, or with a program of their own, is bound by the policy and not stopped by the guard. Tools that work on
+tiles, packs and databases cut earlier are guarded where they build training data or start a run, not at each read.
+Older training scripts that are handed a ready picture set do not ask; `tests/test_game_use_coverage.py` names them.
+
 ## 2027-01-01: A game split off from a recording is its own folder
 
 **Decided.** One recording with several games becomes several folders: the first game stays, each other game gets a

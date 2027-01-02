@@ -144,18 +144,13 @@ counts as no ball in play. `cli/build_human_crops` does not centre its negative 
 
 ## Holding labels out
 
-**Which held-out games earlier models had already seen (traced from the run records, 2026-12-30).**
-The shipped Detector B was trained on Pittsford 05.07 (533 ball boxes) and picked its checkpoint on
-Cleveland 05.09, so neither is a clean test of it, and Pittsford 05.07 left the locked test set. The
-locked test set is now Lakefront 07.08, West Seneca 05.31 and Fairport 06.06. West Seneca 05.31 and
-Fairport 06.06 are clean for the shipped models by the records; earlier unshipped runs used the game.
-The shipped small search model was trained on no held-out game, but the scorer shipped beside it was
-fitted on Fairport 05.30, a judged game. Before that date these far-labeler answers on held-out games
-were loaded by unshipped runs: Pittsford 05.07, Cleveland 05.09, Fairport 06.06 and Sullivan 06.06 (a
-July crop store). For West Seneca 05.31 and Fairport 2025.07.22 the game was used in training, and
-whether their answers were loaded cannot be shown.
+**Which games may be trained on is not an experiment's choice.** `HOLDOUT-POLICY.md` is the rule, and the
+private register of game use holds each game's status. `load_holdout` adds every game the register keeps
+from training to the experiment's own list, and the readers refuse a game without a line.
+Which games earlier models had already seen is in the register too; the list that stood here until 2027-01-01 is
+superseded.
 
-**Holding labels out is the training process's job, not labelling's.** Each experiment keeps its own
+**Holding further labels out is the training process's job, not labelling's.** Each experiment keeps its own
 list in a committed file and passes it to the reader:
 
 ```json
@@ -184,7 +179,7 @@ Both lists are required; empty is fine. `training/holdouts/` is the place for th
 
 A new training tool that reads labels must do the same. Exclusions already written into code
 (name tokens in `train_v4_heatmap`, `--exclude` in `build_human_crops`, the game lists in
-`cli/ball_box_measure` and `cli/candidate_chooser`) still apply on top.
+`cli/ball_box_measure`) still apply on top of the register; none of them allows a game it protects.
 
 ## Exceptions: tools that still read a set's answers
 

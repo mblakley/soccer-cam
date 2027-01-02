@@ -45,6 +45,12 @@ def test_heatmapnet_forward_and_peak():
 
 def _mk_store(tmp_path, summary):
     (tmp_path / "crops").mkdir()
+    for name in (
+        "a.npy",
+        "b.npy",
+        "c.npy",
+    ):  # an index may only name crops that are there
+        (tmp_path / "crops" / name).touch()
     index = {
         "summary": summary,
         "items": [{"file": "a.npy", "x": 10.0, "y": 12.0, "split": "train"}],

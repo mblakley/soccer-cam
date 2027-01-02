@@ -325,15 +325,21 @@ def step_build_dataset(state: dict) -> dict:
     """Step 5: Rebuild YOLO dataset from current labels."""
     logger.info("=== BUILD: Rebuilding dataset ===")
 
+    from training.data_prep import game_use
     from training.data_prep.organize_dataset import organize_dataset
-
-    # Clear old dataset
-    if DATASET_DIR.exists():
-        shutil.rmtree(DATASET_DIR)
 
     tiles_dir = TILES_DIR
     if not tiles_dir.exists():
         tiles_dir = Path("F:/training_data/tiles_640")
+
+    # before the old dataset goes: without a game to build from, or a register to ask, it stays
+    games = [d.name for d in tiles_dir.iterdir() if d.is_dir()]
+    if not any(game_use.refusal(g, "train") is None for g in games):
+        raise game_use.Refused("refused: no game here may be trained on")
+
+    # Clear old dataset
+    if DATASET_DIR.exists():
+        shutil.rmtree(DATASET_DIR)
 
     labels_dir = LABELS_DIR
     if not labels_dir.exists():

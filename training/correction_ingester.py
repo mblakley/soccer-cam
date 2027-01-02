@@ -10,6 +10,8 @@ import logging
 from dataclasses import dataclass
 from pathlib import Path
 
+from training.data_prep import game_use
+
 logger = logging.getLogger(__name__)
 
 
@@ -52,6 +54,7 @@ def ingest_annotations(
     if not results_path.exists():
         raise FileNotFoundError(f"No annotation results found at {results_path}")
 
+    game_use.check(packet_dir)  # every game its manifest names
     with open(manifest_path) as f:
         manifest = json.load(f)
     with open(results_path) as f:

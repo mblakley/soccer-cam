@@ -21,6 +21,7 @@ from pathlib import Path
 # Add script directory to path for local imports
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
+import game_use  # standalone copy of training/data_prep/game_use.py
 from extract_frames import extract_frames
 from map_share import map_share
 from tile_frames import tile_frame
@@ -182,6 +183,10 @@ def main():
 
         # Skip already tiled
         if (tiles_base / game_id).exists():
+            continue
+
+        if why := game_use.refusal(game_id):  # before it is claimed
+            logger.warning("Leaving out %s", why)
             continue
 
         # Claim

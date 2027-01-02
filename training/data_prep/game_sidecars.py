@@ -13,6 +13,8 @@ import json
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from training.data_prep import game_use
+
 LABELS_FILE = "ball_labels.jsonl"
 HUMAN_SRC = "human"
 ACTIONS = ("ball", "not_visible", "out_of_play", "obscured")
@@ -113,12 +115,16 @@ def label_verdicts(
     if isinstance(sources, str) or not sources:
         raise ValueError("sources must be a non-empty tuple of src names")
     excluded = _excluded_rows(include_known_wrong)
+    gid = (game_id or _game_id_beside(jsonl_path)) if holdout else game_id
+    if holdout and gid in holdout.games:
+        return {}
+    game_use.require(
+        [jsonl_path, gid] if gid else jsonl_path,
+        "develop" if holdout is None else "train",
+    )
     rows = read_label_rows(jsonl_path)
     held: set[tuple[str, int]] = set()
     if holdout:
-        gid = game_id or _game_id_beside(jsonl_path)
-        if gid in holdout.games:
-            return {}
         held = set(holdout.frames.get(gid, ()))
         held |= _frames_of_sets(rows, holdout.sets)
     verdicts: dict[tuple[str, int], dict] = {}
@@ -218,6 +224,7 @@ def append_label_rows(jsonl_path, rows: list[dict], *, game_id: str) -> None:
     if not rows:
         return
     path = Path(jsonl_path)
+    game_use.require([game_id, path])
     old = path.read_bytes() if path.exists() else b""
     if not old:
         meta = {
@@ -497,7 +504,7 @@ def copy_origin(
 @dataclass(frozen=True)
 class HoldOut:
     """What one experiment keeps out of training. Build it with :func:`load_holdout`, which
-    checks the names; an empty one holds nothing out."""
+    checks the names and adds every game the register of game use keeps from training."""
 
     sets: frozenset[str] = frozenset()
     games: frozenset[str] = frozenset()
@@ -581,8 +588,9 @@ def load_holdout(
     path, *, registry_path=REGISTRY, far_label_dir=FAR_LABEL_DIR
 ) -> HoldOut:
     """An experiment's committed hold-out file: ``{"sets": [...], "games": [...]}``, both lists
-    given even when empty. An unknown set or game name raises, and so does a held set whose frames
-    cannot all be placed. The registry and the labelling sets are read only when something is held
+    given even when empty, and every game the register of game use keeps from training
+    (``training/docs/HOLDOUT-POLICY.md``): the file can only leave out more. An unknown set or game
+    name in the file raises, and so does a held set whose frames cannot all be placed. The registry and the labelling sets are read only when something is held
     out."""
     raw = Path(path).read_bytes()
     doc = json.loads(raw)
@@ -594,8 +602,9 @@ def load_holdout(
         raise ValueError(f"{path}: unknown keys {sorted(unknown_keys)}")
     sets, games = frozenset(doc["sets"]), frozenset(doc["games"])
     base = {"file": str(path), "sha256": hashlib.sha256(raw).hexdigest()}
+    protected = game_use.held_out()
     if not sets and not games:
-        return HoldOut(**base)
+        return HoldOut(games=protected, **base)
 
     registry = json.loads(Path(registry_path).read_text(encoding="utf-8-sig"))
     unknown = games - {g["game_id"] for g in registry}
@@ -646,7 +655,7 @@ def load_holdout(
         )
     return HoldOut(
         sets=sets,
-        games=games,
+        games=games | protected,
         frames={k: frozenset(v) for k, v in frames.items()},
         **base,
     )
@@ -684,10 +693,13 @@ def held_set_frames(
     set_dir, holdout: HoldOut, *, registry_path=REGISTRY
 ) -> set[int] | None:
     """For tools that train on a set's own frames: the ``frame_idx`` values to leave out of this
-    set, or ``None`` to leave out the whole set (a test set, or it or its game is held out). Raises when a
-    hold-out is given and the set's frames cannot be checked against it."""
+    set, or ``None`` to leave out the whole set (a test set, or it or its game is held out, or the
+    register of game use keeps its game from training); then the caller says that it did. Raises when
+    a hold-out is given and the set's frames cannot be checked against it."""
     set_dir = Path(set_dir)
     if is_test_set(set_dir.name):  # whatever the hold-out says
+        return None
+    if game_use.refusal(set_dir, "train"):  # nor this, for what the set's record names
         return None
     tests = _copied_from_tests(set_dir, registry_path)
     if not holdout:

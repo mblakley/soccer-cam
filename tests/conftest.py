@@ -34,6 +34,7 @@ import ipaddress  # noqa: E402
 import socket  # noqa: E402
 import tempfile  # noqa: E402
 import traceback  # noqa: E402
+from pathlib import Path  # noqa: E402
 
 import pytest  # noqa: E402
 import pytest_asyncio  # noqa: E402
@@ -271,6 +272,45 @@ def readable_full_field_videos(monkeypatch):
     import video_grouper.task_processors.tasks.upload.youtube_upload_task as yt
 
     monkeypatch.setattr(yt, "_video_unreadable", lambda path: None)
+
+
+@pytest.fixture(autouse=True)
+def game_use_allows_made_up_games(request, tmp_path_factory):
+    """Tests use made-up games that stand in no register, and never read the real one. Only what is
+    made up is allowed: something that lies on this disk outside the temporary folder and this
+    repository is refused. A test of the guard itself takes ``real_game_use_guard``.
+
+    Not with ``monkeypatch``: asking for it here would start it before the mocks below and so undo it
+    after them, and a test's own patch of ``av.open`` would then put the mock back for good."""
+    if "real_game_use_guard" in request.fixturenames:
+        yield
+        return
+    from training.data_prep import game_use
+
+    temporary = (tempfile.gettempdir(), tmp_path_factory.getbasetemp())
+    own = [Path(p).resolve() for p in (*temporary, Path(__file__).parents[1])]
+
+    def made_up(what, use="develop", scope=None):
+        for item in what if isinstance(what, list | tuple) else [what]:
+            path = Path(str(item))
+            try:
+                path.stat()
+            except (OSError, ValueError):
+                continue
+            if not any(path.resolve().is_relative_to(p) for p in own):
+                return f"{item} is real: a test uses made-up recordings only"
+        return None
+
+    with (
+        patch.object(game_use, "refusal", made_up),
+        patch.object(game_use, "held_out", frozenset),
+    ):
+        yield
+
+
+@pytest.fixture
+def real_game_use_guard():
+    """Leave the guard over the games kept for testing as it is."""
 
 
 @pytest.fixture(autouse=True)

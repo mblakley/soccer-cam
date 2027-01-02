@@ -23,6 +23,8 @@ from pathlib import Path
 import cv2
 import numpy as np
 
+from training.data_prep import game_use
+
 logger = logging.getLogger(__name__)
 
 # Detection parameters
@@ -125,6 +127,7 @@ def detect_ball_from_video(
     Returns:
         List of detections: [{frame_idx, x, y, area, intensity}]
     """
+    game_use.require(video_path)
     cap = cv2.VideoCapture(str(video_path))
     if not cap.isOpened():
         logger.error("Cannot open video: %s", video_path)

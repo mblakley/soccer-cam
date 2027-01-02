@@ -30,6 +30,8 @@ from pathlib import Path
 
 import numpy as np
 
+from training.data_prep import game_use
+
 
 def sample_grid(
     ranges: list[tuple[int, int]], stride: int, total_frames: int
@@ -147,6 +149,7 @@ def main() -> None:
     from video_grouper.inference.iso_warp import BandStabilizer, expand_polygon
 
     gd = Path(args.game_dir)
+    game_use.require(gd)
     out = Path(args.out)
     out.mkdir(parents=True, exist_ok=True)
     gj = json.loads((gd / "game.json").read_text(encoding="utf-8", errors="ignore"))

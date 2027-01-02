@@ -28,6 +28,7 @@ from dataclasses import dataclass
 
 import numpy as np
 
+from training.data_prep import game_use
 from training.data_prep.field_warp import build_field_warp
 from training.data_prep.field_warp import warp_frame as _aniso_frame
 from training.data_prep.field_warp import warp_points as _aniso_points
@@ -209,6 +210,8 @@ def generate_yolo_dataset(
     if rows is None or sizes is None:
         rows, sizes = DEFAULT_REOLINK_GRADIENT
 
+    for g in games:  # all of them before anything is made
+        game_use.require([g.game_id, g.video_path], "train")
     out_dir = Path(out_dir)
     for sub in ("images/train", "images/val", "labels/train", "labels/val"):
         (out_dir / sub).mkdir(parents=True, exist_ok=True)
@@ -218,6 +221,7 @@ def generate_yolo_dataset(
     out_shape = None
 
     for g in games:
+        game_use.require(g.video_path, "train")
         warp = make_warp(
             warp_kind,
             rows,

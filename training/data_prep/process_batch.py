@@ -9,6 +9,7 @@ import logging
 import time
 from pathlib import Path
 
+from training.data_prep import game_use
 from training.data_prep.extract_frames import extract_frames
 from training.data_prep.tile_frames import tile_frame
 
@@ -233,6 +234,9 @@ def main():
 
     for i, (video_path, game_id) in enumerate(VIDEOS[args.start : args.end], start=1):
         logger.info("=== [%d/%d] %s ===", i, total_videos, game_id)
+        if why := game_use.refusal([game_id, video_path]):
+            logger.warning("Leaving out %s", why)
+            continue
         try:
             result = process_video(video_path, game_id, args.frames_dir, args.tiles_dir)
             if result["status"] == "skipped":

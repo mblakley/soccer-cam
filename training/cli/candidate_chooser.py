@@ -26,6 +26,7 @@ from pathlib import Path
 import cv2
 import numpy as np
 
+from training.data_prep import game_use
 from training.data_prep.holdout_args import add_holdout_args, holdout_from_args
 from video_grouper.inference.world_geometry import build_field_geometry
 
@@ -39,19 +40,6 @@ VEL_MAX_LINK_PX = 250.0
 BAND_SPLIT_DEPTH = 0.5
 
 UNSEEN_GAME = "heat__2026.05.31_vs_West_Seneca_Sc_away_14.40"
-
-# Locked evaluation games: hard-fail if any of these ever appear in an input manifest.
-LOCKED_GAME_TOKENS = (
-    "irondequoit",
-    "chili_vortex",
-    "hilton",
-    "sullivan",
-    "cleveland",
-    "2026.06.01_vs_pittsford",
-    "2026.06.06_vs_fairport",
-    "spencerport",
-    "niagara",
-)
 
 CORE_FEATURES = (
     "b_score",
@@ -113,11 +101,6 @@ class FrameRecord:
     cand_dist_to_target: np.ndarray  # (N,)
     features: np.ndarray  # (N, len(ALL_FEATURES))
     labels: np.ndarray  # (N,) binary, 1 for nearest candidate within attr_radius
-
-
-def is_locked_game(game_id: str) -> bool:
-    low = game_id.lower()
-    return any(tok in low for tok in LOCKED_GAME_TOKENS)
 
 
 def nms_near_rows(
@@ -459,8 +442,7 @@ def load_game_records(
     s2_game_dir: Path,
 ) -> tuple[list[FrameRecord], dict]:
     """Load all stage-2 chunks for one Reolink game and build FrameRecords."""
-    if is_locked_game(game_id):
-        raise SystemExit(f"Refusing to load locked game: {game_id}")
+    game_use.require(game_id, "train")
     if game_manifest.get("camera") != "reolink":
         raise SystemExit(
             f"Refusing non-Reolink game {game_id} (camera={game_manifest.get('camera')})"
@@ -1088,6 +1070,11 @@ def main() -> None:
     )
     if not reolink_games:
         raise SystemExit("No Reolink games found in manifest")
+    if UNSEEN_GAME not in reolink_games:
+        raise SystemExit(
+            f"refused: the pass rule compares on {UNSEEN_GAME}, which is not in the manifest or is "
+            "held out (training/docs/HOLDOUT-POLICY.md)"
+        )
 
     by_game: dict[str, list[FrameRecord]] = {}
     game_stats: dict[str, dict] = {}

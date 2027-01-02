@@ -20,6 +20,7 @@ import argparse
 import json
 from pathlib import Path
 
+from training.data_prep import game_use
 from training.data_prep.game_sidecars import (
     REGISTRY,
     HoldOut,
@@ -93,6 +94,11 @@ def assemble_games(
             continue
         if want is not None and d.name not in want:
             continue
+        if why := game_use.refusal(d, "train"):
+            print(f"  LEFT OUT {d.name}: {why}", flush=True)
+            if applied is not None:
+                applied["sets_skipped"].append(d.name)
+            continue
         m = json.loads(man.read_text())
         if _is_held_out(d.name, m.get("clip", "")):
             # CRITICAL eval-leak guard: spc_normal1 (+ any Spencerport set) is the
@@ -104,6 +110,7 @@ def assemble_games(
             continue
         held = held_set_frames(d, holdout, registry_path=registry_path)
         if held is None:
+            print(f"  LEFT OUT {d.name}: held out from training", flush=True)
             if applied is not None:
                 applied["sets_skipped"].append(d.name)
             continue
