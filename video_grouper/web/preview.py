@@ -457,15 +457,15 @@ def render_all() -> dict[str, str]:
         "Process this game",
         game_details.render_form(group, [], details, ask_size=True),
     )
-    for name, answer, finished in (
-        ("field-size.html", {}, False),
-        ("field-size-finished.html", {}, True),
+    for name, finished in (
+        ("field-size.html", False),
+        ("field-size-finished.html", True),
     ):
         pages[name] = chrome.notice_page(
             "Soccer Cam",
             "Field size",
             field_page.render_page(
-                group, overview.when(group), answer, {}, finished=finished
+                group, overview.when(group), {}, {}, finished=finished
             ),
         )
     pages["choose-game.html"] = chrome.notice_page(
