@@ -59,7 +59,10 @@ final class Relay implements Job {
         final int width;
         final int height;
         static final int BITS_PER_SECOND = 5_000_000;
+        /** For the camera's small stream, which is encoded a second time. */
+        static final int WHOLE_BITS_PER_SECOND = 3_000_000;
         final int bitsPerSecond;
+        final Score score;
         volatile ViewPath path;
         /** Show a panorama as a normal camera would, and how far that camera looks down. */
         volatile boolean straighten = true;
@@ -71,10 +74,18 @@ final class Relay implements Job {
         /** Where the marked field is; while following, the view stays on it. */
         volatile double[] field;
 
-        CutSettings(int width, int height, int bitsPerSecond) {
+        CutSettings(int width, int height, int bitsPerSecond, Score score) {
             this.width = width;
             this.height = height;
             this.bitsPerSecond = bitsPerSecond;
+            this.score = score;
+        }
+
+        /** The camera's whole picture as it is, with only the score added. */
+        static CutSettings whole(PictureSize size, Score score) {
+            CutSettings all = new CutSettings(size.width, size.height, WHOLE_BITS_PER_SECOND, score);
+            all.straighten = false;
+            return all;
         }
 
         synchronized void lookAt(double toX, double toY, double toZoom) {
@@ -177,6 +188,13 @@ final class Relay implements Job {
 
     /** Set before start, or null: a person points the view. */
     Follower follower;
+    /**
+     * Set before start, or null. For a stream that is passed on unchanged: puts the score on it, which means encoding it again.
+     * Used from the first complete picture at which `overlayWanted` says so. If it fails the stream goes on unchanged.
+     */
+    StageMaker overlay;
+    java.util.function.BooleanSupplier overlayWanted = () -> false;
+    Runnable overlayFailed = () -> {};
     private final String camera;
     private final String destination;
     private final RtspSource.Login login;
@@ -397,11 +415,11 @@ final class Relay implements Job {
 
     /** One picture or sound that has waited long enough. */
     private void pass(Frame frame, Headers headers) throws IOException {
-        if (maker == null || !frame.video) {
-            if (frame.video) {
-                sps = headers.sps;
-                pps = headers.pps;
-            }
+        if (maker == null && frame.video) {
+            unchangedOrScored(frame, headers);
+            return;
+        }
+        if (!frame.video) {
             add(frame);
             return;
         }
@@ -414,6 +432,36 @@ final class Relay implements Job {
             making.rate(rate.bitsPerSecond());
         }
         making.accept(frame);
+    }
+
+    /** Without the cut-out. The score is never worth the stream: whatever goes wrong with it, the camera's own pictures go on. */
+    private void unchangedOrScored(Frame frame, Headers headers) {
+        try {
+            if (making == null && overlay != null && frame.key && headers.sps != null && headers.pps != null
+                    && overlayWanted.getAsBoolean()) {
+                making = overlay.make(headers, new StageOut());
+                making.rate(rate.bitsPerSecond());
+            }
+            if (making != null) {
+                making.accept(frame);
+                return;
+            }
+        } catch (IOException | RuntimeException e) {
+            VideoStage broken = making;
+            making = null;
+            overlay = null;
+            if (broken != null) {
+                broken.close();
+                synchronized (queue) {
+                    // Some pictures are lost with it: on from the next complete one.
+                    needKey = true;
+                }
+            }
+            overlayFailed.run();
+        }
+        sps = headers.sps;
+        pps = headers.pps;
+        add(frame);
     }
 
     /** The end: what is still held back goes out at its normal speed, so viewers see the last seconds too. */
@@ -460,8 +508,12 @@ final class Relay implements Job {
 
     private void add(Frame frame) {
         boolean changed = false;
+        if (frame.video && frame.key) {
+            frame.sps = sps;
+            frame.pps = pps;
+        }
         synchronized (queue) {
-            if (frame.video && maker != null) {
+            if (frame.video && (maker != null || making != null)) {
                 changed = rate.update(now(), queue.isEmpty() ? 0 : frame.timeMs - queue.peekFirst().timeMs, bytesSent);
             }
         }
@@ -524,8 +576,8 @@ final class Relay implements Job {
                 internetConnections++;
                 internetState = "Sending";
                 RtspSource from = source;
-                byte[] sentSps = sps;
-                byte[] sentPps = pps;
+                byte[] sentSps = first.sps;
+                byte[] sentPps = first.pps;
                 if (sentSps == null || sentPps == null || sentSps.length < 4) {
                     throw new IOException("The camera did not describe its video");
                 }
@@ -546,8 +598,8 @@ final class Relay implements Job {
                         }
                         continue;
                     }
-                    byte[] newSps = sps;
-                    byte[] newPps = pps;
+                    byte[] newSps = frame.sps;
+                    byte[] newPps = frame.pps;
                     if (frame.video && frame.key
                             && !(java.util.Arrays.equals(sentSps, newSps) && java.util.Arrays.equals(sentPps, newPps))) {
                         sentSps = newSps;

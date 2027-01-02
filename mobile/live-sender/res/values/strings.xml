@@ -129,7 +129,7 @@
     <string name="youtube_none">Add the stream key</string>
     <string name="youtube_key">Stream key saved</string>
     <string name="youtube_address">Stream address filled in</string>
-    <string name="picture_full">The full picture, unchanged</string>
+    <string name="picture_full">The full picture</string>
     <string name="picture_hand">Close-up, moved by hand</string>
     <string name="picture_follow">Follows the play, field marked</string>
     <string name="picture_mark">Follows the play: mark the field</string>
@@ -193,6 +193,49 @@
     <string name="locked">Controls locked</string>
     <string name="unlock">Hold to unlock</string>
     <string name="locked_status">Camera %1$s \u00B7 Internet %2$s \u00B7 %3$s</string>
+    <string name="score_show">Show the score on the video</string>
+    <string name="score_more">+1</string>
+    <string name="score_less">\u22121</string>
+    <string name="score_more_says">Goal for %1$s: hold</string>
+    <string name="score_less_says">One goal less for %1$s: hold</string>
+    <string name="score_hint">Hold a button. Viewers see it a few seconds later.</string>
+    <string name="score_hold">Hold the button a little longer.</string>
+    <string name="score_refused">This phone can\'t put the score on the video.</string>
+    <string name="score_ask">Is this the same game?</string>
+    <string name="score_ask_what">Last score: %1$s %2$d, %3$s %4$d</string>
+    <string name="score_same">Same game</string>
+    <string name="score_new">New game</string>
+    <string name="clock_kick_off">Kick-off</string>
+    <string name="clock_half_time">Half-time</string>
+    <string name="clock_second_half">2nd half</string>
+    <string name="clock_full_time">Full time</string>
+    <string name="clock_over">Game over</string>
+    <string name="card_yellow_says">Yellow card for %1$s: hold</string>
+    <string name="card_red_says">Red card for %1$s: hold</string>
+    <string name="back">Take back: %1$s</string>
+    <string name="back_yellow">Take back: yellow card, %1$s %2$s</string>
+    <string name="back_red">Take back: red card, %1$s %2$s</string>
+    <string name="kits">Colours and sides</string>
+    <string name="kits_side">%1$s: home or away?</string>
+    <string name="kits_home">Home (left)</string>
+    <string name="kits_away">Away (right)</string>
+    <string name="kits_shirts">%1$s: shirt colour</string>
+    <string name="kits_says">%1$s: %2$s shirts</string>
+    <!-- In the order of Kit. -->
+    <string-array name="kit_names">
+        <item>white</item>
+        <item>black</item>
+        <item>grey</item>
+        <item>red</item>
+        <item>maroon</item>
+        <item>orange</item>
+        <item>yellow</item>
+        <item>green</item>
+        <item>light blue</item>
+        <item>blue</item>
+        <item>navy</item>
+        <item>purple</item>
+    </string-array>
     <string name="stop_ask">Stop streaming?</string>
     <string name="stop_ask_what">Viewers stop getting the picture.</string>
     <string name="keep_streaming">Keep streaming</string>
