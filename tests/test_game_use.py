@@ -3,6 +3,7 @@
 Every name here is made up: the repository is public, and the real register is not in it."""
 
 import json
+import os
 import platform
 import shutil
 import subprocess
@@ -427,6 +428,31 @@ def test_another_entry_does_not_finish_a_write_that_broke_off(
         assert not list((game_use.HOME / "writing").iterdir())
 
 
+@pytest.mark.parametrize("noted", [True, False])
+def test_a_shorter_entry_does_not_pass_for_one_that_broke_off(register, noted):
+    """The write stopped right after a whole line. Every line says how many of its entry still follow,
+    so the first line of two is not the line of an entry of one, and no reader takes it for whole."""
+    path = register()
+    before = path.read_bytes()
+    after = head_of(before)
+    rows = [USE, {**USE, "purpose": "another"}]
+    new = game_use.chained(rows, after)
+    broken = before + new[: new.index(b"\n") + 1]
+    path.write_bytes(broken)
+    if noted:
+        begun = game_use.HOME / "writing" / after
+        begun.parent.mkdir(parents=True)
+        begun.write_text(game_use.line_hash(new))
+    with pytest.raises(game_use.Unfinished, match="lacks 1"):
+        game_use.parse(broken)
+    with pytest.raises(game_use.RegisterError, match="already goes on"):
+        game_use.add(path, rows[:1], after=after)
+    assert path.read_bytes() == broken
+    if noted:  # the note of what was begun is still there, and finishes it
+        game_use.add(path, rows, after=after)
+        assert path.read_bytes() == before + new
+
+
 def test_nothing_is_written_when_the_entry_cannot_be_noted(register):
     path = register()
     before = path.read_bytes()
@@ -767,6 +793,83 @@ def test_a_link_speaks_for_what_it_leads_to(register, tmp_path):
         doc = {"game_id": USED, "clip": clip}
         (made / "manifest.json").write_text(json.dumps(doc))
         assert why in game_use.refusal(made), clip
+
+
+def _link_a_folder(link, target):
+    """A link to a folder; on Windows a junction, which needs no special right."""
+    if sys.platform == "win32":
+        import _winapi
+
+        _winapi.CreateJunction(str(target), str(link))
+    else:
+        link.symlink_to(target, target_is_directory=True)
+
+
+@pytest.fixture
+def linked_set(register, tmp_path):
+    """A set, and folders called after the used game that are links into the kept game's folder."""
+    kept, made = tmp_path / "Kept folder", tmp_path / "a_set"
+    (kept / "part").mkdir(parents=True)
+    (made / "parts").mkdir(parents=True)
+    _link_a_folder(tmp_path / USED, kept)
+    _link_a_folder(made / "parts" / USED, kept)
+
+    def says(clip):
+        doc = {"game_id": USED, "clip": clip}
+        (made / "manifest.json").write_text(json.dumps(doc))
+        return game_use.refusal(made)
+
+    return says
+
+
+@pytest.mark.parametrize("end", ["whole.mp4", "part/whole.mp4", "gone/whole.mp4"])
+def test_a_linked_folder_is_followed_though_the_file_is_not_there(
+    linked_set, tmp_path, end
+):
+    """The name says the used game, the folder leads into the kept one, and the file is missing."""
+    assert not (tmp_path / USED / end).exists()
+    assert "SEALED" in linked_set(str(tmp_path / USED / end))
+    assert "SEALED" in linked_set(f"parts/{USED}/{end}")  # from the manifest's folder
+
+
+def test_a_linked_folder_that_leads_nowhere_known_refuses(linked_set, tmp_path):
+    (tmp_path / "nobody").mkdir()
+    (tmp_path / "there").mkdir()
+    _link_a_folder(tmp_path / "there" / USED, tmp_path / "nobody")
+    clip = str(tmp_path / "there" / USED / "whole.mp4")
+    assert "leads to" in linked_set(clip)
+    (tmp_path / "nobody").rmdir()  # and the same when what it leads to is gone
+    assert "leads to" in linked_set(clip)
+
+
+def test_a_whole_path_is_followed_also_through_the_folder_it_is_seen_from(tmp_path):
+    """A tool can be started in a folder that is itself a link."""
+    (tmp_path / "kept").mkdir()
+    _link_a_folder(tmp_path / "here", tmp_path / "kept")
+    clip = tmp_path / "here" / "whole.mp4"
+    leads = game_use._leads_to(tmp_path / "here", str(clip))
+    assert leads == os.path.join(os.path.realpath(tmp_path / "kept"), "whole.mp4")
+    assert game_use._leads_to(tmp_path / "here", "whole.mp4") is None
+
+
+def test_a_path_that_is_not_on_this_computer_is_told_by_its_name(linked_set, tmp_path):
+    assert linked_set(f"X:/videos/{USED}/whole.mp4") is None
+    assert linked_set(str(tmp_path / "gone" / USED / "whole.mp4")) is None
+    assert linked_set("whole.mp4") is None
+
+
+def test_an_origin_that_cannot_be_followed_refuses(linked_set, tmp_path, monkeypatch):
+    clip = str(tmp_path / "elsewhere" / USED / "whole.mp4")
+    assert linked_set(clip) is None
+    real = os.path.realpath
+
+    def closed(path, *, strict=False):
+        if strict and "elsewhere" in str(path):
+            raise PermissionError("no access")
+        return real(path, strict=strict)
+
+    monkeypatch.setattr(os.path, "realpath", closed)
+    assert "cannot be followed" in linked_set(clip)
 
 
 def test_a_register_moves_to_another_writer_by_saying_every_line_again(register):

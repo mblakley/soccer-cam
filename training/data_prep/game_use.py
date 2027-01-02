@@ -480,8 +480,9 @@ class _Unplaced(Exception):
 
 
 def _gathered(doc: dict, folder: str) -> bool:
-    """The one shape whose own ``game_id`` and ``source_video`` say nothing: a review packet of tiles
-    from many games. It is called by its folder's name, has no video, and each frame names its game."""
+    """Whether a manifest declares the one shape whose own ``game_id`` and ``source_video`` say nothing:
+    its ``packet_type`` is one of :data:`GATHERED`, its ``game_id`` is its folder's name, its
+    ``source_video`` is null and each of its frames names a game. Nothing here tells who made it."""
     frames = doc.get("frames")
     return (
         doc.get("packet_type") in GATHERED
@@ -498,6 +499,26 @@ def _gathered(doc: dict, folder: str) -> bool:
     )
 
 
+def _leads_to(base: Path, said: str) -> str | None:
+    """Where ``said``, seen from ``base``, really is, or ``None`` when no part of it is there. The
+    links of the folders that are there are followed also when what should lie in them is not. Raises
+    ``OSError`` or ``ValueError`` when that cannot be found out."""
+    path = base / said
+    for up in (path, *path.parents):
+        if up == base and not Path(said).anchor:
+            break
+        try:
+            real = os.path.realpath(up, strict=True)
+        except FileNotFoundError:
+            try:
+                os.lstat(up)
+            except FileNotFoundError:
+                continue
+            real = os.path.realpath(up)  # a link to something that is gone
+        return os.path.normpath(os.path.join(real, path.relative_to(up)))
+    return None
+
+
 def _origin(reg: Register, said, key: str, folder: Path) -> set[str]:
     """The recordings one declared origin names, by itself and by what it leads to; empty for the
     ordinary name of a file, which says nothing."""
@@ -507,9 +528,14 @@ def _origin(reg: Register, said, key: str, folder: Path) -> set[str]:
     told = _told(reg, said)
     if not told and not ordinary:
         raise _Unplaced(f"its manifest's {key!r} names {said!r}")
-    for path in (Path(said), folder / said):
-        if os.path.lexists(path):
-            real = os.path.realpath(path)
+    for base in (Path.cwd(), folder):
+        try:
+            real = _leads_to(base, said)
+        except (OSError, ValueError) as e:
+            raise _Unplaced(
+                f"its manifest's {key!r} cannot be followed: {e!r}"
+            ) from None
+        if real is not None:
             leads = _told(reg, real)
             if not leads:
                 raise _Unplaced(f"its manifest's {key!r} leads to {real!r}")
@@ -743,7 +769,8 @@ def add(register: Path, rows: list[dict], *, after: str | None) -> Register:
     Nothing in the file is ever written again. Before the first byte, the hash of the whole entry is
     written down in this computer's own folder. If the write broke off, only the entry with that hash
     is finished: the same call with the same ``rows``, which the writer keeps until the end. If it was
-    finished, the same call changes nothing. The name of the writer's computer guards against a
+    finished, the same call changes nothing. A shorter or longer entry never fits what is there, not
+    even after a whole line, because each line says how many of its entry still follow. The name of the writer's computer guards against a
     mistake, not against somebody who wants to write."""
     if not rows:
         raise RegisterError("there is nothing to add")
