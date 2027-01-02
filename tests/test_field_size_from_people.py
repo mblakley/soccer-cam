@@ -304,17 +304,17 @@ def test_a_marking_without_a_stated_size_takes_no_part(small):
     del marks["circle_m"], marks["goal_m"]
     out = measure(field, people, points=field.points(**marks))
     assert out["decision"]["accepted"]
-    assert out["diagnostics"]["rulers_checked"] == ["goal to goal"]
+    assert out["diagnostics"]["rulers_that_can_refuse"] == ["goal to goal"]
 
 
 def test_the_players_height_is_only_checked_when_it_is_not_the_scale(small):
     field, people = small
     out = measure(field, people, points=field.points())
     assert out["diagnostics"]["person_box_m"] == pytest.approx(1.55)
-    assert out["diagnostics"]["rulers_checked"] == []
+    assert out["diagnostics"]["rulers_that_can_refuse"] == []
     out = measure(field, people, points=field.points(), camera_m=4.0)
     assert out["decision"]["accepted"]
-    assert out["diagnostics"]["rulers_checked"] == ["person height"]
+    assert out["diagnostics"]["rulers_that_can_refuse"] == ["person height"]
     out = measure(field, people, points=field.points(), camera_m=6.0)
     assert declined(out) == "players would not be this tall"
 

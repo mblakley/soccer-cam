@@ -12,9 +12,9 @@ Each experiment has: hypothesis, method, result, conclusion. Failures are as val
 
 **Question.** Do players' boxes and one known height give length and width to within 10%?
 **Method.** Tilt from people in five recordings; points read by eye in three; the needed accuracy on made-up cameras;
-the usual shape from published sizes and 2,680 mapped pitches. No measured field exists.
+the usual shape from published sizes and 2,680 mapped pitches (© OpenStreetMap contributors). No measured field exists.
 **Result.** The length hangs on the near corners and the lens angle. The width from the usual shape is within 10% for
-6 fields in 10. Both together at best for half of the fields.
+6 fields in 10. Both together, in a simulation with assumed errors, at best for half of the fields.
 **Conclusion.** Not for the product yet. Measure one field, which also gives the lens angle. Details in
 `FIELD_SIZE_ESTIMATE.md`.
 

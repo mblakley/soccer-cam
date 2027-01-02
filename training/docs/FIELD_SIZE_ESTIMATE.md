@@ -1,7 +1,12 @@
 # Estimating a field's size from the recording
 
 State on 2027-01-01: research. The product does not use it, and nothing waits for it
-(`docs/FIELD_AND_GAMES.md`, part 1). **No accuracy is claimed: no recorded game has a measured field.**
+(`docs/FIELD_AND_GAMES.md`, part 1).
+
+**What this does not show.** No recorded game has a measured field. So there is no accuracy on real
+recordings here, and nothing that confirms the scale from outside. The metres rest on assumptions: the height
+of a player's box, the sizes of the markings, a 180 degree lens and flat ground. None of it is calibrated.
+The rulers tried do not all agree with each other.
 
 Results from real recordings are given here only as ranges. The games, points and tables are kept
 outside the public repo. Everything that can be shown on made-up cameras is in
@@ -30,9 +35,10 @@ Tool: `training/cli/field_size_from_people.py`.
 
 ## Length: the near touchline
 
-Made-up camera, 95 m field, lens 4 m up and 5 m behind the line. Error of the length from each cause:
+Made-up camera, 95 m field, lens 4 m up and 5 m behind the line. How much the length changes with each
+thing, which is how sensitive it is, not how wrong it was in any recording:
 
-| Cause | Error of the length |
+| Change | Change of the length |
 | --- | --- |
 | One corner half a degree off | 3 to 4% |
 | One corner one degree off | 6 to 10% |
@@ -55,8 +61,9 @@ fit worse. So either the lens or the idea of flat ground is off, and it is not k
 - **The detected outline: not well enough.** Its near corners were 1 to 8 degrees off in three recordings.
 - **Following the painted line: sometimes.** On a picture with the players averaged away, the fitted line
   passed within 1 degree of every corner. Following its paint outwards found 3 of 5 visible corners within
-  0.4 degrees. The other two stopped more than 10 degrees short, at shadows and people. Both corners were
-  found in one recording of three. It was adjusted on these same recordings, so new ones will do worse.
+  0.4 degrees of where they were read by eye. The other two stopped more than 10 degrees short, at shadows
+  and people. Both corners were found in one recording of three. It was adjusted on these same recordings,
+  so new ones will probably do worse.
 - **The edge of the picture: no.** It only says that a corner beyond it can't be seen.
 - **A person's corrected outline: should do,** if the corners are placed on an enlarged picture. How
   exactly people place them has not been measured.
@@ -73,8 +80,8 @@ Age group gives the format, and the format a range. Published sizes, in yards:
 | 11v11 (U13 and older) | 100-130 x 50-100 (Laws of the Game) | 90 x 55, 100 x 60, 110 x 70 |
 
 The recommended shapes are all close to 1.5 or 1.6 long for 1 wide. Real fields vary more. In 2,680
-soccer pitches mapped in six US cities (OpenStreetMap, January 2027; cities chosen away from any recorded
-game), the width taken from the exact length with the usual shape of that length:
+soccer pitches mapped in six US cities (© OpenStreetMap contributors, January 2027; cities chosen away from
+any recorded game), the width taken from the exact length with the usual shape of that length:
 
 | Length | Usual shape | Width within 10% | Within 15% | 9 in 10 within |
 | --- | --- | --- | --- | --- |
@@ -84,11 +91,12 @@ game), the width taken from the exact length with the usual shape of that length
 | 78-90 m | 1.73 | 48% | 67% | 33% |
 | 90-125 m | 1.67 | 63% | 80% | 21% |
 
-The maps have errors of their own, and some show the turf and not the lines, so the true spread is
-probably somewhat smaller. Knowing the age group as well as the length adds little: the length already
-tells the format.
+The maps have errors of their own, and some show the turf and not the lines, so they may overstate the
+spread. The tool itself uses the shape of the nearest format in `field_size.py`. Knowing the age group as
+well as the length adds little: the length already tells the format.
 
-**All errors together**, drawn at random over those pitches, with the lens angle taken as right:
+**Everything together, simulated** over those pitches. The errors are assumed, not measured, and the lens
+angle is taken as right:
 
 | | Length within 10% | Width within 10% | Both |
 | --- | --- | --- | --- |
@@ -100,25 +108,37 @@ tells the format.
 The width could also be read from the picture, but half a degree of tilt changes it by 12 to 23%, and no
 single tilt fits all of the field.
 
-## When it should decline
+## When it declines
 
-It keeps the assumed full size, and says why, when:
+The output has one decision, accepted or declined. A declined one has a reason and no size. What was worked
+out on the way is under `diagnostics` and is not an answer. Declined means: keep the assumed full size.
 
-1. too few people were seen to give the tilt;
-2. a near corner was not seen: outside the picture, hidden, or only known from the detected outline;
-3. the length is outside 18-125 m;
-4. with a known height of the lens, players would be under 1.2 or over 1.9 m tall;
-5. the touchline and the way from goal to goal differ by more than 15%, when the goals are known;
-6. the length is 81 m or more: that can't be told from full size well enough to be worth changing.
+1. **The tilt is not settled:** too few people; the fit failed, or ended at the edge of what a tripod can
+   have; no tilt makes people equally tall; the tilt is unsure by more than half a degree.
+2. **The picture makes no sense:** a point of the ground at or above the horizon, a marking without a size.
+3. **Nobody saw both near corners.** The same for read points and for an outline: a corner counts when a
+   person says so. The detected outline alone never does. Half a touchline is not doubled.
+4. **No field is this long:** outside 18-125 m.
+5. **A ruler disagrees,** see below.
+6. **It can't be told from full size:** 81 m or more.
 
-`why_decline` in the tool. The limits are judgment, not fitted. By these rules it would decline in all
-three recordings with read points.
+| Ruler | Refuses when | Takes part |
+| --- | --- | --- |
+| Players' height | under 1.2 or over 1.9 m | only when the lens height is the scale. When players are the scale, they have the assumed height by definition, and that checks nothing |
+| Goal to goal | more than 15% from the touchline | when both goals are read |
+| Centre circle, goal width, goal height | the lens height they give is more than 15% from the one used | when read and their real size is stated |
+
+With players as the scale and no markings read, **no ruler checks the scale at all**. An accepted answer then
+rests on the assumed height alone. The output lists which rulers can refuse.
+
+The limits are judgment, not fitted. All five recordings are declined: three because nobody saw both corners,
+one because the rulers disagree, one because it can't be told from full size.
 
 ## What follows
 
 - **The first real check** is a field measured on the day: near touchline, width, height of the lens.
-  A measured touchline also gives the lens angle. That belongs to the camera, so it then counts for every
-  recording made with it.
+  A touchline and a lens height measured together should also give the lens angle. That belongs to the camera,
+  so it then counts for every recording made with it.
 - If the lens angle turns out right or can be corrected: near corners from the painted line, confirmed or
   moved by the person on the field outline page.
 - For the width, asking stays better than guessing. One number from a person is worth more than all of this.
@@ -128,8 +148,9 @@ three recordings with read points.
 
 ## Other findings
 
-- Players, centre circle and goal height agree within 14% on how high the lens was, in three recordings.
-  The owner's stated normal height did not fit those three.
+- In three recordings the height of the lens came out within 14% by players, centre circle and goal height,
+  but up to 38% lower by the width of the goals. They all use the same tilt, so the first three do not
+  confirm each other. The owner's stated normal height did not fit those three.
 - Towards the sides of a panorama people lean. Taking heads to be straight above feet made the length 5 to
   8% too long on made-up cameras.
 - Making the centre circle round needs another tilt than the goals do. A field that is higher in the middle
@@ -138,10 +159,14 @@ three recordings with read points.
 
 ## Sources
 
-- U.S. Soccer, Player Development Initiatives (4v4, 7v7, 9v9 field sizes):
+- *Player Development Initiatives*, U.S. Soccer (4v4, 7v7, 9v9 field sizes):
   <https://www.azsoccerassociation.org/wp-content/uploads/sites/186/2024/08/US-Soccer-Player-Development-Initiatives-PDI.pdf>
-- U.S. Soccer, game formats by age: <https://www.ussoccer.com/us-way/player-development/game/game-formats>
-- The FA Handbook 2025-26, section 38, goalpost and pitch sizes:
+- *Game formats*, U.S. Soccer, by age: <https://www.ussoccer.com/us-way/player-development/game/game-formats>
+- *The FA Handbook 2025-26*, section 38, *Goalpost and pitch sizes and line marking*, The Football
+  Association:
   <https://www.thefa.com/-/media/files/thefaportal/governance-docs/rules-of-the-association/2025-26/38---goalpost-and-pitch-sizes-and-line-marking.ashx>
-- Laws of the Game, Law 1 (11v11: 90-120 x 45-90 m): <https://www.theifab.com/laws/latest/the-field-of-play/>
-- Mapped pitches: © OpenStreetMap contributors, <https://www.openstreetmap.org/copyright>
+- *Laws of the Game*, Law 1, The IFAB (11v11: 90-120 x 45-90 m): <https://www.theifab.com/laws/latest/the-field-of-play/>
+- Mapped pitches: © OpenStreetMap contributors, <https://www.openstreetmap.org/copyright>, Open Database
+  License
+
+The raw map files and the documents are kept privately, not in this repo.

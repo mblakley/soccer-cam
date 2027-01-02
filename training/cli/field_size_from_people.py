@@ -363,7 +363,7 @@ def measure(
         }
         length = size["near_line"] * camera if "near_line" in size else None
         across = size["goal_to_goal"] * camera if "goal_to_goal" in size else None
-        diagnostics["rulers_checked"] = [
+        diagnostics["rulers_that_can_refuse"] = [
             *(["person height"] if camera_m else []),
             *(["goal to goal"] if across is not None else []),
             *marks,

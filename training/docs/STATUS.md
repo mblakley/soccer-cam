@@ -1,12 +1,13 @@
 # Current Status
 
-## 2027-01-01 — A field's size from the recording: about half of fields within 10% at best
+## 2027-01-01 — A field's size from the recording: in a simulation half of fields within 10% at best
 
 - Length from the near touchline needs both corners to half a degree, and the true lens angle: 1% off is 6 to 7% of the
-  length. The detected outline misses near corners by 1 to 8 degrees. Following the painted line found 3 of 5.
-- Width from the usual shape is within 10% for about 6 real fields in 10, even with the exact length.
-- Not connected to the product, and no accuracy claimed: no field has been measured. The tool keeps the assumed full
-  size when a corner is not seen, when the rulers disagree, or from 81 m up. `FIELD_SIZE_ESTIMATE.md`.
+  length. The detected outline misses near corners by 1 to 8 degrees. Following the painted line found 3 of 5 read by eye.
+- Width from the usual shape is within 10% for about 6 in 10 mapped pitches (© OpenStreetMap contributors), even with
+  the exact length.
+- Not connected to the product. No field has been measured, so there is no accuracy on real recordings and nothing
+  confirms the scale. The tool gives one decision and declined all five recordings tried. `FIELD_SIZE_ESTIMATE.md`.
 
 ## 2027-01-01 — Games confirmed in Team Tech Tools are followed
 
