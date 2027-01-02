@@ -44,6 +44,10 @@ class SplitError(ValueError):
     """What is wrong with the games, for the person who entered them."""
 
 
+class UndatedError(SplitError):
+    """Nothing says when the recording was made, so times of day can't be found in it."""
+
+
 @dataclass(frozen=True)
 class Game:
     """One game, in whole seconds of the joined video."""
@@ -79,6 +83,9 @@ HELD = "games_held"
 CONFIRMED = "confirmed"  # in Team Tech Tools, and about to be made
 SEVERAL = "several"  # on the schedule; a person has to say which are in it
 REFUSED = "refused"  # confirmed, but they don't fit the recording
+UNDATED = "undated"  # confirmed, but nothing says when the recording was made
+
+UNUSABLE = (REFUSED, UNDATED)
 
 
 def held(group_dir: str | Path) -> dict[str, Any]:

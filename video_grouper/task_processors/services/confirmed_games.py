@@ -24,7 +24,11 @@ from video_grouper.integrations.recordings.base import (
 from video_grouper.models import DirectoryState, MatchInfo
 from video_grouper.models.match_info import details_entered, enter_match_info
 from video_grouper.task_processors.services import split_recording
-from video_grouper.task_processors.services.split_recording import Game, SplitError
+from video_grouper.task_processors.services.split_recording import (
+    Game,
+    SplitError,
+    UndatedError,
+)
 from video_grouper.utils.paths import get_match_info_path
 
 logger = logging.getLogger(__name__)
@@ -42,9 +46,14 @@ MESSAGES = {
         "games in Team Tech Tools, or enter them on the Status page in Soccer-Cam.",
     ),
     split_recording.REFUSED: (
-        "Check the games in a recording",
-        "{text} Correct the games in Team Tech Tools, or enter them on the Status page "
-        "in Soccer-Cam.",
+        "Check the games in this recording",
+        "{text} Fix the games in Team Tech Tools, or enter them on the Status page in "
+        "Soccer-Cam.",
+    ),
+    split_recording.UNDATED: (
+        "Check the games in this recording",
+        "Soccer-Cam can't tell when this recording was made. Enter the games on the "
+        "Status page in Soccer-Cam.",
     ),
 }
 
@@ -178,6 +187,11 @@ class ConfirmedGamesService:
                 self._keep_whole(group, confirmed.games[0])
             else:
                 folders = [group, *await self._split(group, confirmed)]
+        except UndatedError:
+            logger.warning("Nothing says when %s was made", name)
+            watch.done()
+            self._hold(group, split_recording.UNDATED)
+            return False
         except SplitError as exc:
             # Only another answer can help, and that moves the counter.
             logger.warning("The games confirmed for %s don't fit: %s", name, exc)
@@ -233,7 +247,7 @@ class ConfirmedGamesService:
         spans = await split_recording.spans_of(group, self._storage)
         files = DirectoryState(str(group), str(self._storage)).files.values()
         if not spans or not any(f.start_time and not f.skip for f in files):
-            raise SplitError("Soccer-Cam can't tell when this recording was filmed.")
+            raise UndatedError
         cuts = self._cuts(confirmed.games)
         games = split_recording.checked(
             [
@@ -291,7 +305,7 @@ class ConfirmedGamesService:
         cuts: list[tuple[datetime, datetime]] = []
         for i, game in enumerate(games):
             if game.start is None or game.end is None:
-                raise SplitError("One of the games has no start or end time.")
+                raise SplitError("One of the games is missing a start or end time.")
             start, end = game.start - BESIDE_GAME, game.end + BESIDE_GAME
             if cuts:
                 start = max(start, cuts[-1][1])

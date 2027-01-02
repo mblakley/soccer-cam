@@ -2659,7 +2659,7 @@ def create_app(
             or (
                 confirmed_games
                 and not games
-                and held != split_recording.REFUSED
+                and held not in split_recording.UNUSABLE
                 and await confirmed_games.holds_several(group_dir)
             )
         ):
@@ -2682,7 +2682,7 @@ def create_app(
                 if (
                     confirmed_games
                     and len(games) > 1
-                    and held != split_recording.REFUSED
+                    and held not in split_recording.UNUSABLE
                 ):
                     games = await confirmed_games.report(
                         group_dir, games, others, times

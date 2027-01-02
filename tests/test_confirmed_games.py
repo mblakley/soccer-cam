@@ -348,7 +348,7 @@ async def test_a_recording_without_its_camera_files_is_not_tried_forever(tmp_pat
     for _ in range(3):
         service._watches[GROUP]._retry_at = 0.0
         assert await service.follow(str(group))
-    assert split_recording.held(group)["why"] == split_recording.REFUSED
+    assert split_recording.held(group)["why"] == split_recording.UNDATED
     assert ttt.reads == 1
 
 

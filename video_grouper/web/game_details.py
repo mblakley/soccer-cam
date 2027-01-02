@@ -14,6 +14,7 @@ from video_grouper.task_processors.services.split_recording import (
     HELD,
     REFUSED,
     SEVERAL,
+    UNDATED,
     Span,
     group_start,
     held,
@@ -113,12 +114,18 @@ def why_held(group: Path) -> str:
     if mark.get("why") == SEVERAL:
         return (
             "More than one game was on the schedule during this recording. Add each "
-            "game that is in it."
+            "game in this recording."
         )
     if mark.get("why") == REFUSED:
         return (
             "Soccer-Cam couldn't use the games from Team Tech Tools. "
-            f"{mark.get('text', '')} Correct them there, or enter the games here."
+            f"{mark.get('text', '')} Fix the games in Team Tech Tools, or enter them "
+            "below."
+        )
+    if mark.get("why") == UNDATED:
+        return (
+            "Soccer-Cam can't tell when this recording was made, so it couldn't use the "
+            "games from Team Tech Tools. Enter the games below."
         )
     return ""
 
