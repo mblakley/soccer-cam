@@ -86,6 +86,8 @@ Amendment 2's conditions stand. Added: the procedure is frozen, the release has 
 
 No game is eligible yet. Of the two further games one is eligible in prospect, its inputs still to be made. The other is unresolved again: whether the owner has seen an outline suggested for it is not established. If that cannot be cleared it is excluded under amendment 4. The list with its reasons is kept privately, sha256 `cad74c019eeccbec29ca296d86bd1978f4a6d38ec0c3f92b97cb464f303519bd`; it replaces the fifth list.
 
+*Note of 2027-01-01, later the same day, nothing opened:* the unresolved game is **excluded**. That the owner saw an outline suggested for it is not ruled out, and the rule keeps a game only on a clear "no". It stays untouched. One game remains eligible in prospect; the qualification opening needs three. Seventh list, private, sha256 `480a70f454685b4ffc876a77bb3e99af9548d3a7ded7e9fd1c324c1a6ec1eff3`.
+
 ### Added to section 5 of the rule, "may not"
 
 - **Development figures beside the result.** Any development figure quoted beside it was made with recorded outlines and is labelled so, until the development games have been run again on the shipped path.
