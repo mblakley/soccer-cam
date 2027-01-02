@@ -40,7 +40,7 @@ and how fast a ball can move. It used to take 95 x 60 m when nobody had said oth
 5. full size (11v11, 95 x 60 m), as before. The plan then says `prior:11v11 (no size given)`.
 
 The last one is right for many fields and wrong for small ones, so it is never hidden: the Status page
-says "Field taken as full size" beside that game, with the way to add the real size. There is no phone
+says "Assumed full-size field" beside that game, with the way to add the size. There is no phone
 message about it, since nothing waits for the answer.
 
 **What is asked.** First the kind of field, which most people know: full size (11v11), 9v9, 7v7, or a

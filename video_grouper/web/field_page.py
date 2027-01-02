@@ -100,9 +100,9 @@ def render_page(
         now = f"<p>Soccer-Cam uses {html.escape(field_setup.in_words(size))}.</p>"
     else:
         now = (
-            "<p>Nobody has given the size of this field, so Soccer-Cam takes it as full "
-            "size. If it&rsquo;s smaller, the video can show too much or too little, or "
-            "lose the ball. Add the size to correct that.</p>"
+            "<p>No field size was entered for this game, so Soccer-Cam assumes a "
+            "full-size field. If the field is smaller, the video may show too much or "
+            "too little, or lose the ball. Enter the field size below to fix it.</p>"
         )
     problem = f'<p class="err" role="alert">{html.escape(error)}</p>' if error else ""
     again = (
