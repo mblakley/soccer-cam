@@ -1,5 +1,7 @@
 package org.soccercam.livesender;
 
+import java.util.Arrays;
+
 /**
  * The part of the camera's picture that viewers see. It moves smoothly towards where it is asked
  * to look and never leaves the picture. All positions are parts of the picture, from 0 to 1. Only zoomed out past the widest
@@ -171,8 +173,15 @@ final class ViewPath {
         if (to == null) {
             return held(goalX, size, on, 0);
         }
-        double[] middles = to.middles(size, goalY, on);
+        // On the way to new limits only in steps, which the view's own move smooths: this takes longer than drawing a picture.
+        boolean moving = on != null && on != within;
+        double[] near = moving ? Arrays.stream(on).map(ViewPath::step).toArray() : on;
+        double[] middles = to.middles(moving ? step(size) : size, goalY, near);
         return clamp(goalX, middles[0], middles[1]);
+    }
+
+    private static double step(double v) {
+        return Math.round(v * 50) / 50.0;
     }
 
     /** How wide the view may be: with bars only as far as the field goes. */

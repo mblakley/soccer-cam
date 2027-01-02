@@ -794,8 +794,14 @@ final class Checks {
             Dewarp dewarp = new Dewarp(7680, 2160, 1920, 1080);
             Relay.CutSettings view = new Relay.CutSettings(1920, 1080, 1, new Score());
             ViewPath path = new ViewPath(7680, 2160, 1920, 1080);
+            double[][] last = {null};
+            int[] worked = {0};
             if (straight) {
-                path.reach((width, y, on) -> dewarp.middles(width, y, 20, on));
+                path.reach((width, y, on) -> {
+                    double[] now = dewarp.middles(width, y, 20, on);
+                    worked[0] += now == last[0] ? 0 : 1;
+                    return last[0] = now;
+                });
             }
             view.path = path;
             view.field = Outline.bounds(Outline.whole());
@@ -805,8 +811,8 @@ final class Checks {
             ViewPath.Box seen = path.at(0);
             double most = 0;
             int t = 0;
-            // The field is marked, marked again elsewhere, seen wider, and the following is switched off.
-            for (int step = 0; step < 5; step++) {
+            // The field is marked, marked again elsewhere, seen wider, marked again, and the following is switched off.
+            for (int step = 0; step < 6; step++) {
                 if (step == 1) {
                     view.field = new double[] {0.3, 0.2, 0.9, 0.9};
                 } else if (step == 2) {
@@ -814,6 +820,8 @@ final class Checks {
                 } else if (step == 3) {
                     view.lookAt(view.goal(), view.down(), -1);
                 } else if (step == 4) {
+                    view.field = new double[] {0.04, 0.2, 0.9, 0.9};
+                } else if (step == 5) {
                     view.following(false);
                 }
                 view.apply();
@@ -823,7 +831,7 @@ final class Checks {
                     seen = next;
                 }
                 double[] on = path.within();
-                check(step == 4 ? on == null : on == view.field, "the view has the newest outline, step " + step);
+                check(step == 5 ? on == null : on == view.field, "the view has the newest outline, step " + step);
                 if (!straight && (step == 1 || step == 2)) {
                     double[] may = ViewPath.middles(view.field, seen.right - seen.left, path.widest);
                     check(Math.abs((seen.left + seen.right) / 2 - Math.max(0.25, may[0])) < 0.005, "and stays on it, step " + step);
@@ -833,6 +841,7 @@ final class Checks {
                 }
             }
             check(most < 0.03, "never with a jump: " + most);
+            check(worked[0] < 100, "the slow part is not worked out again for every picture: " + worked[0]);
         }
 
         // Players left and right; then only the right half is the field.
