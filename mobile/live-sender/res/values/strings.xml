@@ -232,11 +232,11 @@
     <string name="score_same">Same game</string>
     <string name="score_new">New game</string>
     <string name="kits">Colours and sides</string>
-    <string name="kits_side">%1$s play</string>
+    <string name="kits_side">%1$s: home or away?</string>
     <string name="kits_home">Home (left)</string>
     <string name="kits_away">Away (right)</string>
-    <string name="kits_shirts">Shirts of %1$s</string>
-    <string name="kits_says">Shirts of %1$s: %2$s</string>
+    <string name="kits_shirts">%1$s: shirt colour</string>
+    <string name="kits_says">%1$s: %2$s shirts</string>
     <!-- In the order of Kit. -->
     <string-array name="kit_names">
         <item>white</item>

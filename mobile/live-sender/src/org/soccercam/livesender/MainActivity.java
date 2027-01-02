@@ -560,7 +560,10 @@ public final class MainActivity extends Activity {
             LinearLayout team = look.column();
             scoreTeams[i] = team;
             scoreNames[i] = look.add(team, look.text("", 16, look.text), 0);
-            scoreNames[i].setGravity(Gravity.CENTER);
+            // As wide as the name, so that the colour is right beside it.
+            LinearLayout.LayoutParams name = (LinearLayout.LayoutParams) scoreNames[i].getLayoutParams();
+            name.width = LinearLayout.LayoutParams.WRAP_CONTENT;
+            name.gravity = Gravity.CENTER_HORIZONTAL;
             scoreNames[i].setSingleLine(true);
             scoreNames[i].setEllipsize(android.text.TextUtils.TruncateAt.END);
             scoreGoals[i] = look.add(team, look.head("", 48, look.text), 0);
