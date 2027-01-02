@@ -12,6 +12,8 @@ _UPLOADED = {"complete", "archived"}
 _READY = {"pipeline_complete", "ball_tracking_complete"}
 _FAILED = {"download_failed", "pipeline_failed", "upload_blocked"}
 _NO_GAME = {"skipped", "not_a_game"}
+# Its video is no longer here to process.
+_GONE = _NO_GAME | {"archived"}
 
 
 @dataclass(frozen=True)
@@ -177,6 +179,8 @@ def label(game: dict, labels: dict[str, str]) -> str:
     """The game's status in words. A joined recording whose details are known waits
     for nobody: it is being cut to the game."""
     status = str(game["status"])
+    if game.get("needs_field_size"):
+        return "Waiting for the field size"
     cutting = status == "combined" and game.get("match_info_populated")
     if game.get("running") or cutting:
         return "Working on it"
@@ -197,6 +201,12 @@ def games_list(
         action = ""
         if need:
             action = f'<a class="btn btn-sm" href="{html.escape(need.href)}">{html.escape(need.label)}</a>'
+        elif g.get("without_field_size") and status not in _GONE:
+            action = (
+                '<span class="hint">Made as a full-size field.</span>'
+                f'<a class="btn btn-sm btn-secondary" href="/recordings/{html.escape(g["name"])}/field">'
+                "Add the field size</a>"
+            )
         elif status in _FAILED or status == "pipeline_cancelled":
             action = '<a class="btn btn-sm btn-secondary" href="#game-controls">Try again</a>'
         rows += (

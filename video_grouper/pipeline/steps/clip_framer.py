@@ -6,13 +6,17 @@ import json
 from hashlib import sha256
 from itertools import pairwise
 from pathlib import Path
-from typing import Literal
+from typing import Any, Literal
 
 import numpy as np
 from pydantic import BaseModel, Field
 
 from video_grouper.inference.camera_planner import save_camera_path
-from video_grouper.inference.field_size import FORMATS, FieldSize
+from video_grouper.inference.field_size import (
+    FORMATS,
+    FieldSize,
+    ball_for_length,
+)
 from video_grouper.inference.near_detector import NearCanvas
 from video_grouper.inference.world_geometry import polygon_sha256
 from video_grouper.utils.atomic_json import write_json
@@ -38,7 +42,12 @@ MIN_PIXELS_ACROSS = 900
 
 class ClipFramerSettings(BaseModel):
     select_clip_framer: bool | None = None
-    select_framer_field_format: Literal["11v11", "9v9", "7v7"] = "11v11"
+    # The size of the field. What a person said for the recording (pipeline/field_setup.py) comes first, then a
+    # size kept with the outline, then the format. There is no default: a size is never assumed.
+    select_field_size_m: dict[str, Any] | None = None
+    select_framer_field_format: Literal["11v11", "9v9", "7v7", "small"] | None = None
+    # The person chose to go on without a size: the field is taken as full size.
+    select_without_field_size: bool = False
     select_framer_fps: float | None = Field(default=None, gt=0)
     select_framer_global_offset: int = Field(default=0, ge=0)
     select_framer_observation_start: int = Field(default=0, ge=0)
@@ -69,15 +78,20 @@ def view_for_recording(view: str, width: int) -> dict:
     return CLOSER_VIEW
 
 
-def field_size_for_clip(field: dict, field_format: str) -> FieldSize:
-    prior = FORMATS[field_format]
-    measured = field.get("field_size_m")
+def field_size_for_clip(field: dict, settings: ClipFramerSettings) -> FieldSize:
+    field_format = settings.select_framer_field_format
+    measured = settings.select_field_size_m or field.get("field_size_m")
     if measured:
+        ball_m = (
+            FORMATS[field_format].ball_m
+            if field_format
+            else ball_for_length(float(measured["length"]))
+        )
         size = FieldSize(
             float(measured["length"]),
             float(measured["width"]),
             str(measured.get("source") or "measured"),
-            ball_diameter_m=float(measured.get("ball_diameter", prior.ball_m)),
+            ball_diameter_m=float(measured.get("ball_diameter", ball_m)),
         )
         if (
             not np.isfinite([size.length_m, size.width_m, size.ball_diameter_m]).all()
@@ -87,9 +101,13 @@ def field_size_for_clip(field: dict, field_format: str) -> FieldSize:
                 "clip framer: field size and ball diameter must be positive and finite"
             )
         return size
-    return FieldSize(
-        *prior.nominal, f"prior:{field_format}", prior.length, prior.width, prior.ball_m
-    )
+    source = f"prior:{field_format}"
+    if field_format is None:
+        if not settings.select_without_field_size:
+            raise ValueError("clip framer: the size of the field is not known")
+        field_format, source = "11v11", "prior:11v11 (no size given)"
+    prior = FORMATS[field_format]
+    return FieldSize(*prior.nominal, source, prior.length, prior.width, prior.ball_m)
 
 
 def _normalized_box(box: list[float], width: int, height: int) -> list[float]:
@@ -307,7 +325,7 @@ def solve_clip_framer(
         "hybrid": bool(near),
         "track_cfg": track_cfg,
         "path_cfg": path_cfg,
-        "field_size": field_size_for_clip(field, settings.select_framer_field_format),
+        "field_size": field_size_for_clip(field, settings),
         "near_canvas": NearCanvas.from_artifact(art, (obs["width"], obs["height"])),
         "recover_camera_track": not reference,
         "reference_projection": reference,

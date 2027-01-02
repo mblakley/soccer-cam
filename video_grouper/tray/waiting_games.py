@@ -1,4 +1,5 @@
-"""Tells the person, once for each recording, that a game waits for its details."""
+"""Tells the person, once for each recording and question, that a game waits for an
+answer: who played, or how big the field is."""
 
 import json
 import logging
@@ -10,6 +11,9 @@ from datetime import datetime
 from pathlib import Path
 
 logger = logging.getLogger(__name__)
+
+#: After the name of a recording that waits for its field size, not its game.
+FIELD = "/field"
 
 
 def told_file() -> Path:
@@ -44,7 +48,11 @@ class WaitingGamesPoller(threading.Thread):
         while not self._stop_event.is_set():
             try:
                 with urllib.request.urlopen(self._url(), timeout=10) as answer:
-                    self.look(json.loads(answer.read())["waiting"])
+                    found = json.loads(answer.read())
+                self.look(
+                    found["waiting"]
+                    + [name + FIELD for name in found.get("field_size", [])]
+                )
             except Exception as exc:  # starting, or an older service
                 logger.debug("Could not ask for waiting games: %s", exc)
             self._stop_event.wait(self.SECONDS)
@@ -81,13 +89,21 @@ def message(names: list[str]) -> tuple[str, str, str]:
     if len(names) > 1:
         return (
             f"{len(names)} games are waiting for details",
-            "Click to say who played, and Soccer-Cam will process them.",
+            "Click to answer, and Soccer-Cam will process them.",
             "/#games",
         )
-    start = datetime.strptime(names[0], "%Y.%m.%d-%H.%M.%S")
+    name = names[0].removesuffix(FIELD)
+    start = datetime.strptime(name, "%Y.%m.%d-%H.%M.%S")
+    if names[0] != name:
+        return (
+            "How big is the field?",
+            f"Recorded {start:%A} {start.day} {start:%B}, {start:%H:%M}. "
+            "Click to answer, and Soccer-Cam will finish the video.",
+            f"/recordings/{name}/field",
+        )
     return (
         "A game is waiting for details",
         f"Recorded {start:%A} {start.day} {start:%B}, {start:%H:%M}. "
         "Click to say who played, and Soccer-Cam will process it.",
-        f"/recordings/{names[0]}/details",
+        f"/recordings/{name}/details",
     )

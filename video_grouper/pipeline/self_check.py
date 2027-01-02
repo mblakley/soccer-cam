@@ -96,7 +96,13 @@ async def run_check(work: Path) -> dict:
     write_clip(source)
     outline = group / "outline.json"
     outline.write_text(
-        json.dumps({"source_size": [WIDTH, HEIGHT], "polygon": _field_outline()}),
+        json.dumps(
+            {
+                "source_size": [WIDTH, HEIGHT],
+                "polygon": _field_outline(),
+                "field_size_m": {"length": 95.0, "width": 60.0, "source": "generated"},
+            }
+        ),
         encoding="utf-8",
     )
     small_model = bundled_model()

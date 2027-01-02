@@ -34,7 +34,7 @@ from typing import TYPE_CHECKING, Any
 from pydantic import TypeAdapter, ValidationError
 
 from video_grouper.integrations.recordings import StepReport
-from video_grouper.pipeline import create_step, get_step_meta
+from video_grouper.pipeline import create_step, field_setup, get_step_meta
 from video_grouper.pipeline.base import StepContext, StepSpec
 from video_grouper.pipeline.manifest import PipelineManifest
 
@@ -71,7 +71,8 @@ class PipelineResult:
 
     - ``complete``: every step finished and the final output exists.
     - ``awaiting``: stopped at a step that must run in ``awaiting_runtime``
-      (cross-session handoff); not an error.
+      (cross-session handoff), or that needs an answer from the person
+      (``field_size``, see :mod:`video_grouper.pipeline.field_setup`); not an error.
     - ``cancelled``: a ``cancel_request.json`` marker was observed
       between steps; the in-flight step completed but no further steps
       ran. The pipeline_processor reports this back to the dashboard.
@@ -216,6 +217,9 @@ class PipelineRunner:
                     failed_step=spec.step_id,
                     error="cancelled by user request",
                 )
+            # Looked up here, not before the first step, so an answer given while
+            # the ball was being searched for still counts.
+            spec = field_setup.with_answer(spec, ctx.group_dir, ctx.storage_path)
             fp = fingerprint(spec)
 
             # Resume: skip an unchanged, already-complete step whose outputs survive.
@@ -286,6 +290,16 @@ class PipelineRunner:
                     spec.step_id,
                     f"step {spec.type!r} unavailable in this bundle (needs {missing})",
                     spec.type,
+                )
+
+            if field_setup.size_missing(spec, manifest.get("field_polygon_path")):
+                asked = field_setup.is_waiting(ctx.group_dir)
+                manifest.mark_awaiting(spec.step_id, spec.type, field_setup.FIELD_SIZE)
+                logger.info("pipeline: step %s needs the field size", spec.step_id)
+                if not asked and ctx.notify is not None:
+                    await ctx.notify(*field_setup.QUESTION)
+                return PipelineResult(
+                    "awaiting", awaiting_runtime=field_setup.FIELD_SIZE
                 )
 
             # From here on every step re-runs (an upstream artifact changed).
@@ -388,7 +402,10 @@ class PipelineRunner:
             stabilization_request_id=(
                 req.request_id
                 if req is not None
-                and any(spec.type == "motion_analysis" for spec in specs)
+                and (
+                    req.replace_upload
+                    or any(spec.type == "motion_analysis" for spec in specs)
+                )
                 else None
             ),
         )

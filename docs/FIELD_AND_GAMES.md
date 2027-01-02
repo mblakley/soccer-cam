@@ -38,17 +38,18 @@ With none of these, processing stops before `ball_select` and waits. The steps b
 need the size and have already run, so an answer given meanwhile costs no time. The Status page asks,
 and one phone message is sent when phone messages are set up. The full-field video does not wait.
 
-**What is asked.** Length and width, in yards, feet or metres. If only one side is known, the other
-is worked out from the usual shape of a field of that kind, and the page says so. If neither is
-known, a rough kind: full size (11v11), 9v9, 7v7, or a small or indoor pitch (3v3 to 5v5). A small
-pitch is a kind of its own and is never rounded up to 7v7. The unit has no preset choice: feet taken
-for yards would be wrong by three times.
+**What is asked.** First the kind of field, which most people know: full size (11v11), 9v9, 7v7, or a
+small or indoor pitch (3v3 to 5v5). A small pitch is a kind of its own and is never rounded up to 7v7.
+Then the length and the width, in yards, feet or meters, for those who know them; they count for more
+than the kind. If only one side is known, the other is worked out from the usual shape of a field of
+that kind. The unit has no preset choice: feet taken for yards would be wrong by three times.
 
 **Going on without it.** The person can choose this, and the page says what it means: Soccer-Cam
 treats the field as full size, the video can be wrong on a smaller one, and the game has to be
 processed again once the size is known. The Status page keeps saying so beside that game, with the
 way to add the size. Saving a size for a finished game processes it again from `ball_select`; the
-ball is not searched for again.
+ball is not searched for again. An ordinary re-run keeps the video that is already on YouTube, so
+this one asks for a new upload (`replace_upload`). The old video stays until the new one plays.
 
 **Remembering it.** Only when the person ticks the box, and only for a named place or for home
 games. "Away" is not a place. A place can have fields of several sizes, so this is never done unasked.
@@ -153,7 +154,10 @@ its own `file_group`. Every row carries
 - 409: the version is no longer current, or a split made here meets one confirmed there. Nothing was
   changed; Soccer-Cam reads `confirmed_games` again.
 - Each row in the answer repeats `split_from` with `recording_id` and `game_id` when it was applied.
-- All parts are registered before anything is cut. The first one registered fixes the split.
+  Its `game_id` is the one that counts: the manager may have changed the part's game since, or the
+  game was canceled (null).
+- All parts are registered before anything is cut, in any order. The first one fixes the split.
 
 **Who can split.** The check-in's `p_health` carries `"can_split_recordings": true`. Team Tech Tools
-offers a split only when the computer that registered the recording sends it.
+offers a split only when the computer that registered the recording sends it. It also stands for
+following a single chosen game, so the version that first sends it does both.

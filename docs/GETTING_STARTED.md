@@ -218,13 +218,32 @@ Soccer-Cam notifies you once when a recording is waiting for details. Click the 
 1. Enter your team and the opponent, and choose Home or Away.
 2. Enter the kickoff time if you know it, using the time of day (for example, 10:00). The video
    starts one minute before kickoff. Leave it empty to process the whole recording.
-3. Select **Process this game**.
+3. Choose the kind of field, and add its length or width if you know them. Soccer-Cam asks only when it makes the video that follows the ball
+   itself, not with AutoCam.
+4. Select **Process this game**.
 
 Soccer-Cam keeps what you enter, even if a schedule or phone reply comes in later. For a camera test
 with no game, choose **Process as a test** instead.
 
 If several teams share the camera through Team Tech Tools, choose the game under **Choose game**
 instead (see Step 6).
+
+### How Big Is the Field?
+
+Soccer-Cam needs the field size to follow the ball and to choose how much of the field to show. It
+never guesses. When it doesn't know the size, it finds the ball first and then waits, and the Status
+page shows **Waiting for the field size**. The full-field video doesn't wait.
+
+Choose **Add the field size** beside the recording:
+
+- Measuring helps most on a small or indoor field, because those differ a lot. Pacing it out is fine.
+- If the team plays there again, tick **Use this size for this team's other games at this place**.
+- If you don't know the size, choose **Go on without the size**. Soccer-Cam then treats the field as
+  full size, and on a smaller field the video can be wrong. Add the size later and Soccer-Cam
+  processes the game again. It doesn't have to find the ball again, so this is much quicker.
+
+To change the size of a game you already have, open **Status**, then **Advanced**, and choose
+**Field size** beside it.
 
 ### From Your Schedule
 

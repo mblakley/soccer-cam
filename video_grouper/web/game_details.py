@@ -12,6 +12,7 @@ from video_grouper.models import DirectoryState, MatchInfo
 from video_grouper.models.match_info import TEST_MATCH_DETAILS
 from video_grouper.utils.paths import get_combined_video_path, get_match_info_path
 from video_grouper.utils.recording_timeline import camera_spans
+from video_grouper.web import field_page
 
 GROUP_NAME = re.compile(r"\d{4}\.\d{2}\.\d{2}-\d{2}\.\d{2}\.\d{2}")
 
@@ -138,14 +139,19 @@ def waiting_games(storage: Path) -> list[str]:
     )
 
 
-def _when(spans: list[Span], name: str) -> str:
+def recorded(spans: list[Span], name: str) -> str:
     start = spans[0][0] if spans else group_start(name)
     text = f"{start:%A} {start.day} {start:%B %Y}, {start:%H:%M}"
     return f"{text}&ndash;{spans[-1][1]:%H:%M}" if spans else text
 
 
 def render_form(
-    name: str, spans: list[Span], values: dict[str, str], error: str = ""
+    name: str,
+    spans: list[Span],
+    values: dict[str, str],
+    error: str = "",
+    *,
+    ask_size: bool = False,
 ) -> str:
     location = values["location"] or "Home"
     places = ["Home", "Away"]
@@ -166,9 +172,16 @@ def render_form(
         )
 
     named = 'required maxlength="100" autocomplete="off"'
+    size = (
+        f"{field_page.size_fields(values)}"
+        '<p class="hint">If you leave the size empty, Soccer-Cam finds the ball first '
+        "and then asks you again, unless you saved a size for this place.</p>"
+        if ask_size
+        else ""
+    )
     problem = f'<p class="err" role="alert">{html.escape(error)}</p>' if error else ""
     return (
-        f"<p>Recorded {_when(spans, name)}.</p>{problem}"
+        f"<p>Recorded {recorded(spans, name)}.</p>{problem}"
         f'<form method="post" action="/recordings/{name}/details" class="col">'
         f"{box('my_team', 'Your team', 'text', named)}"
         f"{box('opponent', 'Opponent', 'text', named)}"
@@ -177,6 +190,7 @@ def render_form(
         f"{box('kickoff', 'Kickoff time (optional)', 'time', '')}"
         '<p class="hint">The video starts one minute before kickoff. Leave it empty '
         "to process the whole recording.</p>"
+        f"{size}"
         '<div class="row"><button class="btn" type="submit">Process this game</button>'
         '<a class="btn btn-ghost" href="/#games">Back to Status</a></div></form>'
     )

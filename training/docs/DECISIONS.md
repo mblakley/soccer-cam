@@ -6,6 +6,20 @@ Append-only. Never delete entries — if a decision is reversed, add a new entry
 third-party detector file names use the generic `ball_detector` name. Text-only rename; no entry's
 content or decision changed.*
 
+## 2027-01-01: The field size is never assumed
+
+**Decided (Mark).** "We should NOT be assuming a field size, and we should be able to roughly detect the field size
+from the image. If we can't do that, we need to ask the user questions before we process, or accept that they will
+need to reprocess after providing the correct info." `select_framer_field_format` has no default any more. `ball_select`
+waits until a person gave the size or chose to go on without it. The design is in `docs/FIELD_AND_GAMES.md`.
+
+**Chosen.** The wait is before `ball_select`, not before the first step: the steps before it do not use the size, and
+the ball search takes hours. A size is used again for other games only when the person asks for that, because one
+place can have fields of several sizes. 3v3 to 5v5 is a kind of its own.
+
+**Not covered.** `ball_detect`, the confirmation of weak finds, the recovery of lost stretches and the older selector
+still build the field at 95 x 60 m. Their limits were tuned at that size; the real size has to be measured there first.
+
 ## 2026-12-30: Test sets are never training labels
 
 **Decision.** A labelling set named `__test_` or `__oldcam_` is a test set. Its answers are never merged into a game's

@@ -9,6 +9,8 @@ fix a field's shape only up to scale, so a size comes from one of, in order:
 2. the age group's format: the team's birth year and the game's date give the U-age, which gives
    the format (11v11 from U13, 9v9 at U11-U12, 7v7 at U9-U10) and its size range.
 
+Soccer-Cam itself has no age group to go by, so it asks the person (``pipeline/field_setup.py``).
+
 A prior is labelled as such (``source`` starts with ``prior:``) so every metric result can say
 which kind of size it stands on.
 """
@@ -20,7 +22,8 @@ from dataclasses import dataclass
 # 11v11: the Laws of the Game range (90-120 x 45-90 m); nominal 95 x 60 m, the youth size the
 # framer assumed for every game before per-game sizes. 7v7: U.S. Soccer's small-sided standard
 # (55-65 x 35-45 yd). 9v9: U.S. Soccer's small-sided standard (70-80 x 45-55 yd). Nominal at
-# the middle of each small-sided range. Ball: size 5 (0.22 m) from U13, size 4 (about 0.205 m,
+# the middle of each small-sided range. small: 3v3 to 5v5, indoors too. From U.S. Soccer's shortest
+# 4v4 field (25 x 15 yd) to the largest futsal court (42 x 25 m), so its nominal says little. Ball: size 5 (0.22 m) from U13, size 4 (about 0.205 m,
 # 63.5-66 cm round) below.
 BALL_SIZE_5_M = 0.22
 
@@ -37,7 +40,13 @@ FORMATS = {
     "11v11": Format((90.0, 120.0), (45.0, 90.0), (95.0, 60.0), BALL_SIZE_5_M),
     "9v9": Format((64.0, 73.2), (41.1, 50.3), (68.6, 45.7), 0.205),
     "7v7": Format((50.3, 59.4), (32.0, 41.1), (54.9, 36.6), 0.205),
+    "small": Format((22.9, 42.0), (13.7, 25.0), (30.0, 20.0), 0.205),
 }
+
+
+def ball_for_length(length_m: float) -> float:
+    """The ball of a field whose players' age is not known: size 4 on small-sided fields."""
+    return BALL_SIZE_5_M if length_m > FORMATS["9v9"].length[1] else 0.205
 
 
 @dataclass(frozen=True)

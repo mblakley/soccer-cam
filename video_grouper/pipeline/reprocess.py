@@ -43,6 +43,7 @@ import os
 from datetime import UTC
 from pathlib import Path
 from typing import Any
+from uuid import uuid4
 
 from pydantic import BaseModel
 
@@ -151,6 +152,9 @@ class ReprocessRequest(BaseModel):
     requested_at: str | None = None
     requested_by: str | None = None  # e.g. "tray" or "ttt:user-uuid"
     request_id: str | None = None
+
+    # The video made by this request replaces the one already uploaded.
+    replace_upload: bool = False
 
 
 REFUSED_REQUEST_FILENAME = "reprocess_request.refused.json"
@@ -448,6 +452,27 @@ def nudge_to_reprocess(group_dir: Path) -> bool:
             "reprocess: could not nudge state.json at %s (%s)", state_path, exc
         )
     return False
+
+
+def make_video_again(group_dir: Path, *, requested_by: str) -> bool:
+    """Process a finished recording again and upload the new video in place of the
+    old one. Returns False for a recording that is not finished: it picks up what
+    changed by itself. What was asked for earlier, such as steadier video, stays."""
+    if _read_status(group_dir) not in REQUEUE_TERMINAL_STATUSES:
+        return False
+    earlier = read_reprocess_request(group_dir) or ReprocessRequest()
+    request = earlier.model_copy(
+        update={
+            "request_id": f"local-{uuid4().hex}",
+            "replace_upload": True,
+            "requested_at": _now_iso(),
+            "requested_by": requested_by,
+        }
+    )
+    (Path(group_dir) / REPROCESS_REQUEST_FILENAME).write_text(
+        request.model_dump_json(exclude_none=True), encoding="utf-8"
+    )
+    return nudge_to_reprocess(group_dir)
 
 
 def invalidate_pipeline_from(
