@@ -10,11 +10,12 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
-from unittest.mock import MagicMock
+from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 
 from video_grouper.integrations.work.fake import FakeWorkSource
+from video_grouper.models.match_info import enter_match_info
 from video_grouper.task_processors.reprocess_request_processor import (
     ReprocessRequestProcessor,
 )
@@ -281,6 +282,42 @@ async def test_truncated_start_reruns_and_repushes(
     assert payload["times"]["kickoff"] == 0.0
     assert not (group / "reprocess_request.json").exists()  # not the stabilization path
     assert _outcome(work)[0] == "complete"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("kind", ["truncated_start", "truncated_end"])
+async def test_a_game_with_a_start_and_end_someone_set_keeps_them(
+    tmp_path: Path, monkeypatch, fake_integrations, kind
+):
+    """Its joined video can hold another game before or after it."""
+    group = _seed_group(tmp_path, "grp-1")
+    (group / "combined.mp4").write_bytes(b"x")
+    enter_match_info(
+        str(group),
+        str(tmp_path),
+        my_team_name="Hawks",
+        opponent_team_name="Falcons",
+        location="Home",
+        start_time_offset="01:40:00",
+        total_duration="01:10:00",
+    )
+    before = (group / "match_info.ini").read_text()
+    work = _mk_work(_claim(kind=kind, phases=None))
+
+    import video_grouper.task_processors.phase_game_start as pgs
+
+    detector = AsyncMock()
+    monkeypatch.setattr(pgs, "_run_detector", detector)
+    await _mk_processor(tmp_path, work).process_item(
+        ReprocessRequestTask(
+            ttt_id="req-1", payload={"id": "req-1", "recording_id": "rec-1"}
+        )
+    )
+
+    detector.assert_not_awaited()
+    assert (group / "match_info.ini").read_text() == before
+    assert fake_integrations.recordings.phase_payloads == []
+    assert _outcome(work)[0] == "fail"
 
 
 @pytest.mark.asyncio

@@ -223,6 +223,11 @@ Soccer-Cam notifies you once when a recording is waiting for details. Click the 
    when AutoCam does.
 4. Select **Process this game**.
 
+If the recording has more than one game, like a tournament morning, choose **Add another game**.
+Enter the opponent for each game, and set its start and end: drag the slider until the picture
+shows the right moment, or type the time of day. Then choose **Process these games**. Each game gets
+its own video with its own title, and the time outside the games is left out.
+
 Soccer-Cam keeps what you enter, even if a schedule or phone reply comes in later. For a camera test
 with no game, choose **Process as a test** instead.
 

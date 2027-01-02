@@ -26,7 +26,7 @@ import secrets
 import sys
 import time
 import uuid
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Sequence
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -62,8 +62,10 @@ from video_grouper.web import (
     field_page,
     folder_list,
     game_details,
+    games_picker,
     outline_page,
     overview,
+    stills,
     waiting_page,
 )
 from video_grouper.web import chrome as _chrome
@@ -2433,10 +2435,13 @@ def create_app(
 
     app.include_router(outline_page.build_router(storage, _recording, _add_flash))
 
-    async def _go_on(group_dir: Path, save: Callable[[], None]) -> Response:
+    async def _go_on(
+        group_dir: Path, save: Callable[[], None], others: Sequence[Path] = ()
+    ) -> Response:
         """Save the details of a waiting recording and process it. Saving and
         dropping the phone question happen without a pause between them, so no
-        schedule or phone answer gets in."""
+        schedule or phone answer gets in. *others*: the folders of the other games
+        in it."""
         import configparser
 
         try:
@@ -2450,8 +2455,16 @@ def create_app(
         if cancel_questions:
             cancel_questions(str(group_dir))
         if resume_recording:
-            await resume_recording(str(group_dir))
-        return RedirectResponse("/#games", status_code=303)
+            for folder in (group_dir, *others):
+                await resume_recording(str(folder))
+        if not others:
+            return RedirectResponse("/#games", status_code=303)
+        token = _add_flash(
+            "ok",
+            f"Soccer-Cam is making {len(others) + 1} videos from this recording, one "
+            "for each game.",
+        )
+        return RedirectResponse(f"/?flash={token}#games", status_code=303)
 
     @app.get("/api/waiting-games")
     def waiting_games() -> dict[str, list[str]]:
@@ -2488,6 +2501,8 @@ def create_app(
                     error,
                     ask_size=_asks_field_size(config_path),
                 ),
+                extra_css=games_picker.CSS if spans else "",
+                extra_js=games_picker.JS if spans else "",
             ),
             status_code=422 if error else 200,
         )
@@ -2519,6 +2534,17 @@ def create_app(
             game_details.known_details(group_dir, storage),
         )
 
+    @app.get("/recordings/{name}/still")
+    def recording_still(name: str, at: float = 0.0) -> Response:
+        """The picture at a moment of a recording that waits for its details."""
+        from video_grouper.utils.paths import get_combined_video_path
+
+        group_dir = _recording(name)
+        if _shares_teams() or not game_details.is_waiting(group_dir, storage):
+            raise HTTPException(409, "This recording isn't waiting for details.")
+        video = Path(get_combined_video_path(str(group_dir), str(storage)))
+        return stills.response(video, lambda: stills.still_at(video, at))
+
     @app.post("/recordings/{name}/details")
     async def process_game(
         name: str,
@@ -2526,14 +2552,19 @@ def create_app(
         opponent: str = Form(""),
         location: str = Form("Home"),
         kickoff: str = Form(""),
+        games: str = Form(""),
         field_length: str = Form(""),
         field_width: str = Form(""),
         field_unit: str = Form(""),
         field_kind: str = Form(""),
         field_remember: str = Form(""),
     ) -> Response:
-        """Process a waiting recording as the game someone describes here."""
+        """Process a waiting recording as the game, or the games, someone describes
+        here."""
+        import asyncio
+
         from video_grouper.models.match_info import enter_match_info
+        from video_grouper.task_processors.services import split_recording
 
         group_dir = _recording(name)
         values = {
@@ -2541,6 +2572,7 @@ def create_app(
             "opponent": " ".join(opponent.split())[:100],
             "location": " ".join(location.split())[:200] or "Home",
             "kickoff": kickoff.strip(),
+            "games": games[:10_000],
             "field_length": field_length.strip()[:10],
             "field_width": field_width.strip()[:10],
             "field_unit": field_unit,
@@ -2550,7 +2582,19 @@ def create_app(
         size: dict | None = None
         spans = await _spans(group_dir)
         error, offset = "", "00:00:00"
-        if any(v.lower() in ("", "unknown") for v in list(values.values())[:2]):
+        found_games: list[split_recording.Game] = []
+        others: list[Path] = []
+        if games.strip():
+            try:
+                found_games = split_recording.read_games(
+                    values["games"], games_picker.length_of(spans)
+                )
+            except split_recording.SplitError as exc:
+                error = str(exc)
+                values["games"] = games_picker.shown_again(values["games"])
+            if values["my_team"].lower() in ("", "unknown"):
+                error = "Enter your team."
+        elif any(v.lower() in ("", "unknown") for v in list(values.values())[:2]):
             error = "Enter your team and the opponent."
         elif values["kickoff"]:
             try:
@@ -2570,27 +2614,64 @@ def create_app(
                 size = field_page.size_of(values)
             except field_setup.SizeError as exc:
                 error = str(exc)
+        times = [
+            (
+                games_picker.moment_at(spans, game.start),
+                games_picker.moment_at(spans, game.end),
+            )
+            for game in found_games
+        ]
+        if not error and game_details.is_waiting(group_dir, storage):
+            try:
+                others = await asyncio.to_thread(
+                    split_recording.prepare,
+                    group_dir,
+                    storage,
+                    [start for start, _ in times[1:]],
+                )
+            except OSError as exc:
+                logger.warning("could not split %s: %s", group_dir, exc)
+                error = (
+                    "Soccer-Cam could not make a folder for each game. Check that the "
+                    "drive with your videos has room, then try again."
+                )
         # Looked up last: from here to the saved details nothing else runs.
         if _shares_teams() or not game_details.is_waiting(group_dir, storage):
+            split_recording.discard(others)
             return _not_waiting()
         if error:
             return _details_page(group_dir, spans, values, error)
 
         def save() -> None:
-            enter_match_info(
-                str(group_dir),
-                str(storage),
-                my_team_name=values["my_team"],
-                opponent_team_name=values["opponent"],
-                location=values["location"],
-                start_time_offset=offset,
-            )
-            if size:
+            if found_games:
+                try:
+                    split_recording.finish(
+                        group_dir,
+                        storage,
+                        found_games,
+                        others,
+                        times,
+                        my_team_name=values["my_team"],
+                        location=values["location"],
+                    )
+                except Exception:
+                    split_recording.discard(others)
+                    raise
+            else:
+                enter_match_info(
+                    str(group_dir),
+                    str(storage),
+                    my_team_name=values["my_team"],
+                    opponent_team_name=values["opponent"],
+                    location=values["location"],
+                    start_time_offset=offset,
+                )
+            for folder in (group_dir, *others) if size else ():
                 field_setup.save_answer(
-                    group_dir, storage, size, remember=bool(field_remember)
+                    folder, storage, size, remember=bool(field_remember)
                 )
 
-        return await _go_on(group_dir, save)
+        return await _go_on(group_dir, save, others)
 
     def _field_page(
         group_dir: Path, values: dict[str, str], error: str = ""

@@ -6,6 +6,16 @@ Append-only. Never delete entries — if a decision is reversed, add a new entry
 third-party detector file names use the generic `ball_detector` name. Text-only rename; no entry's
 content or decision changed.*
 
+## 2027-01-01: A game split off from a recording is its own folder
+
+**Decided.** One recording with several games becomes several folders: the first game stays, each other game gets a
+folder with a hard link of the joined video. Cutting, processing, titles, uploads, clips and archiving all treat a
+folder as one game, and keep doing so unchanged. Several games inside one folder would have needed a list of games in
+each of them.
+
+**Consequence.** Archiving copies the joined video once per game. The camera files stay in the recording's folder, so a
+game whose own joined video is gone can only be made again while the recording's is there.
+
 ## 2027-01-01: A person can correct the field outline, and is always offered to
 
 **Decided.** The Status page offers the outline of every recording until someone confirmed or corrected it. No

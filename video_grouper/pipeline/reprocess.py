@@ -588,6 +588,9 @@ def apply_restart(
     whose result settles this restart. ``{}`` otherwise.
     """
     group_dir = Path(group_dir)
+    if from_step in (COMBINE_STEP, DOWNLOAD_STEP) and _is_part(group_dir):
+        return _restart_part(group_dir)
+
     if from_step == TRIM_STEP:
         # TrimTask needs populated match info; "combined" re-queues it.
         from video_grouper.models import MatchInfo
@@ -690,6 +693,33 @@ _KEEP_FILE_STATUSES = frozenset({"skipped"})
 _NOT_ON_DISK_STATUSES = frozenset(
     {"pending", "downloading", "download_failed", "abandoned"}
 )
+
+
+def _is_part(group_dir: Path) -> bool:
+    from video_grouper.models import DirectoryState
+
+    return bool(DirectoryState(str(group_dir)).part_of)
+
+
+def _restart_part(group_dir: Path) -> dict:
+    """A game split off from a recording has no camera files of its own to fetch or
+    join: take the recording's joined video again if its own is gone, and cut it."""
+    from video_grouper.task_processors.services.split_recording import (
+        link_video,
+        part_of,
+    )
+
+    original, combined = part_of(group_dir), group_dir / "combined.mp4"
+    if not combined.exists() and original is not None:
+        source = original / combined.name
+        if not source.exists():
+            raise ValueError(
+                f"This game is part of the recording {original.name}, and that "
+                "recording's video is no longer on the computer."
+            )
+        link_video(source, combined)
+    write_group_status(group_dir, "combined")
+    return {}
 
 
 def _restart_download(group_dir: Path) -> dict:

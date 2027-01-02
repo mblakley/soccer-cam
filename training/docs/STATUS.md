@@ -1,5 +1,13 @@
 # Current Status
 
+## 2027-01-01 — One recording can hold several games
+
+- "Process this game" has *Add another game*. Each game gets an opponent and a start and end, set on a slider with a
+  still of that moment. Each then has its own folder, cut, title and upload; what is between the games is not
+  processed. An end set there always cuts, also with `trim_end_enabled` off. Design in `docs/FIELD_AND_GAMES.md`.
+- Tested with a made-up recording: joined, split in the browser page, and cut into two videos that start and end where
+  they were set. Not tried on a real morning with two games.
+
 ## 2027-01-01 — A save of a recording's state no longer undoes what another part wrote
 
 - The downloader keeps its copy of a recording's `state.json` for a whole download, and its saves wrote that copy back

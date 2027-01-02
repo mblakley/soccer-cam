@@ -91,6 +91,8 @@ class MatchInfo:
     # Someone gave the details on the status page. They stand: no schedule, phone
     # answer or whistle found later changes them, and the video keeps its end.
     entered: bool = False
+    # Someone also set where the game ends: the video is cut there.
+    end_entered: bool = False
 
     def __hash__(self):
         """Make MatchInfo hashable so it can be used in sets and as dictionary keys."""
@@ -144,6 +146,8 @@ class MatchInfo:
                 ttt_team_id=config.get("MATCH", "ttt_team_id", fallback=""),
                 ttt_endpoint=config.get("MATCH", "ttt_endpoint", fallback=""),
                 entered=config.get("MATCH", "entered", fallback="").lower() == "true",
+                end_entered=config.get("MATCH", "end_entered", fallback="").lower()
+                == "true",
                 date=_match_date(config.get("MATCH", "date", fallback="")),
             )
         except (configparser.Error, KeyError) as e:
@@ -572,8 +576,10 @@ def enter_match_info(
     opponent_team_name: str,
     location: str,
     start_time_offset: str,
+    total_duration: str | None = None,
 ) -> None:
-    """Save the details someone gave for a waiting recording."""
+    """Save the details someone gave for a waiting recording. With *total_duration*
+    its video ends there."""
     path = get_match_info_path(group_dir, storage_path)
     config = _read_config(path)
     if "MATCH" not in config:
@@ -583,6 +589,10 @@ def enter_match_info(
         # Another game than the schedule named: don't attach the video to that one.
         for key in ("ttt_game_id", "ttt_team_id", "ttt_endpoint"):
             match.pop(key, None)
+    if total_duration is not None:
+        match["total_duration"] = total_duration
+        match["end_entered"] = "true"
+        match.pop("full_capture", None)
     for key, value in {
         "my_team_name": my_team_name,
         "opponent_team_name": opponent_team_name,
