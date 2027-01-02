@@ -66,8 +66,8 @@ jobs:
       id: version
       run: |
         # A tag build is that release (build number 0). Any other build is a dev
-        # build of the next patch release, numbered by its commit count; the app
-        # reports it as VERSION.devBUILD_NUMBER (scripts/stamp_version.py).
+        # build of the next release, numbered by its commit count; the app
+        # reports it as VERSION-dev.BUILD_NUMBER (scripts/stamp_version.py).
         $stamp = uv run python scripts/stamp_version.py
         if ($LASTEXITCODE -ne 0) { throw "stamp_version.py failed" }
         $VERSION = (($stamp | Select-String '^VERSION=') -replace '^VERSION=', '').Trim()
@@ -518,6 +518,9 @@ jobs:
           $null = Wait-For "the v0.6.0 dashboard" 180 { Invoke-WebRequest "$base/config" -TimeoutSec 5 }
 
           Install $new
+          $expected = "$(uv run python -c "from video_grouper.version import get_version; print(get_version())")".Trim()
+          $shown = (Get-ItemProperty "HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\SoccerCam").DisplayVersion
+          Expect $shown "^$([regex]::Escape($expected))$" "Windows lists the version the app reports ($expected)"
           Expect (sc.exe qc SoccerCamService) "NT SERVICE\\SoccerCamService" "the service has its own account"
           Expect (sc.exe qc SoccerCamUpdater) "(?s)DEMAND_START.*--updater.*LocalSystem" "the updater is registered"
           $privileges = (sc.exe qprivs SoccerCamService) -join "`n"

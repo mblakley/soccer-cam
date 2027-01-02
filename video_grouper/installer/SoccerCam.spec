@@ -36,7 +36,7 @@ ICON_PATH = os.path.join(PROJECT_ROOT, "video_grouper", "icon.ico")
 # importing the rest of the package (which would pull in PyQt6 / cv2
 # / etc. just for a string constant).
 sys.path.insert(0, PROJECT_ROOT)
-from video_grouper.version import VERSION, BUILD_NUMBER  # noqa: E402
+from video_grouper.version import VERSION, BUILD_NUMBER, get_version  # noqa: E402
 
 
 def _version_tuple() -> tuple[int, int, int, int]:
@@ -83,7 +83,7 @@ VSVersionInfo(
           StringStruct('LegalCopyright', 'Copyright (c) 2026 Soccer-Cam'),
           StringStruct('OriginalFilename', '{original_filename}'),
           StringStruct('ProductName', 'Soccer-Cam'),
-          StringStruct('ProductVersion', '{VERSION}.{BUILD_NUMBER}'),
+          StringStruct('ProductVersion', '{get_version()}'),
         ],
       ),
     ]),

@@ -9,6 +9,13 @@
 !ifndef BUILD_NUMBER
     !define BUILD_NUMBER "0"
 !endif
+; What people see: the version the app reports (video_grouper/version.py).
+!if "${BUILD_NUMBER}" == "0"
+    !define APP_VERSION "${VERSION}"
+!else
+    !define APP_VERSION "${VERSION}-dev.${BUILD_NUMBER}"
+!endif
+; What Windows needs in a file's properties: four numbers.
 !define FULL_VERSION "${VERSION}.${BUILD_NUMBER}"
 
 ; Application information
@@ -64,15 +71,15 @@ VIAddVersionKey "ProductName" "${DISPLAYNAME}"
 VIAddVersionKey "CompanyName" "${COMPANYNAME}"
 VIAddVersionKey "FileDescription" "${DESCRIPTION}"
 VIAddVersionKey "FileVersion" "${FULL_VERSION}"
-VIAddVersionKey "ProductVersion" "${FULL_VERSION}"
+VIAddVersionKey "ProductVersion" "${APP_VERSION}"
 VIAddVersionKey "LegalCopyright" "Copyright (C) 2026 ${COMPANYNAME}"
 
 ; Interface Settings
 !define MUI_ABORTWARNING
 !define MUI_ICON "..\icon.ico"
 !define MUI_UNICON "..\icon.ico"
-!define MUI_WELCOMEPAGE_TITLE "Welcome to ${DISPLAYNAME} ${FULL_VERSION} Setup"
-!define MUI_WELCOMEPAGE_TEXT "This will install ${DISPLAYNAME} ${FULL_VERSION} on your computer: a Windows service that starts with Windows, and a task that starts the tray icon when you sign in.$\r$\n$\r$\nAfter installation, a setup wizard will guide you through configuration.$\r$\n$\r$\nClick Next to continue."
+!define MUI_WELCOMEPAGE_TITLE "Welcome to ${DISPLAYNAME} ${APP_VERSION} Setup"
+!define MUI_WELCOMEPAGE_TEXT "This will install ${DISPLAYNAME} ${APP_VERSION} on your computer: a Windows service that starts with Windows, and a task that starts the tray icon when you sign in.$\r$\n$\r$\nAfter installation, a setup wizard will guide you through configuration.$\r$\n$\r$\nClick Next to continue."
 
 ; Pages (simplified - configuration is handled by the onboarding wizard)
 !insertmacro MUI_PAGE_WELCOME
@@ -495,7 +502,7 @@ Section "Install" SecInstall
     ; caller's process actually waits for the uninstall to finish.
     WriteRegStr HKLM "Software\Microsoft\Windows\CurrentVersion\Uninstall\${APPNAME}" "QuietUninstallString" "$\"$INSTDIR\uninstall.exe$\" /S _?=$INSTDIR"
     WriteRegStr HKLM "Software\Microsoft\Windows\CurrentVersion\Uninstall\${APPNAME}" "DisplayIcon" "$INSTDIR\icon.ico"
-    WriteRegStr HKLM "Software\Microsoft\Windows\CurrentVersion\Uninstall\${APPNAME}" "DisplayVersion" "${FULL_VERSION}"
+    WriteRegStr HKLM "Software\Microsoft\Windows\CurrentVersion\Uninstall\${APPNAME}" "DisplayVersion" "${APP_VERSION}"
     WriteRegStr HKLM "Software\Microsoft\Windows\CurrentVersion\Uninstall\${APPNAME}" "Publisher" "${COMPANYNAME}"
     WriteRegStr HKLM "Software\Microsoft\Windows\CurrentVersion\Uninstall\${APPNAME}" "InstallLocation" "$INSTDIR"
 

@@ -68,7 +68,6 @@ def mock_config(tmp_path):
 
 
 @patch("video_grouper.tray.main.get_version", return_value="1.0.0")
-@patch("video_grouper.tray.main.get_full_version", return_value="1.0.0-test")
 @patch("video_grouper.tray.main.get_shared_data_path")
 @patch("video_grouper.tray.main.load_config")
 @patch("video_grouper.tray.main.QSystemTrayIcon.__init__")
@@ -80,7 +79,6 @@ def test_system_tray_icon_initialization(
     mock_super_init,
     mock_load_config,
     mock_get_shared_data_path,
-    mock_get_full_version,
     mock_get_version,
     mock_config,
     tmp_path,
@@ -101,7 +99,6 @@ def test_system_tray_icon_initialization(
     # Assertions
     mock_super_init.assert_called_once()
     assert tray_icon.version == "1.0.0"
-    assert tray_icon.full_version == "1.0.0-test"
     assert tray_icon.config_path == config_file
     mock_load_config.assert_called_once_with(config_file)
     assert tray_icon.config == mock_config

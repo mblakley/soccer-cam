@@ -17,12 +17,13 @@ On 0.6.0 and older, set Settings -> APP -> update_api_url on the dashboard.
 The release is advertised under the installer's OWN version, read from the
 ``version.json`` CI writes beside it. Once the install has updated, it runs the
 version it is offered, so its next check finds nothing newer: no reinstall
-loop. ``--version`` may only repeat that version. Remove the address when
+loop. A dev build's tag is written ``vX.Y.Z.devN``, the one way that installs up
+to 1.0.0 read too. ``--version`` may only repeat that version. Remove the address when
 done.
 
 ``--legacy-bootstrap`` is for an install from before dev builds carried their
 own version: it reports 0.0.0 and reads only vX.Y.Z tags, so it can never take
-a ``vX.Y.Z.devN`` release. This advertises the build as v0.0.1 instead, which
+a dev build's release. This advertises the build as v0.0.1 instead, which
 that install takes once; the build it installs reports its real dev version,
 which is above 0.0.1, so it is not offered the build again.
 
@@ -99,7 +100,7 @@ def build_app(
                 "X-GitHub-Media-Type": "github.v3; format=json",
             },
             content={
-                "tag_name": f"v{version}",
+                "tag_name": f"v{Version(version)}",
                 "name": f"Soccer-Cam {version}",
                 "published_at": datetime.now(UTC).isoformat(),
                 "body": f"Local test release v{version}. Served by serve_test_release.py.",

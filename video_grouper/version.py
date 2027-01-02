@@ -28,9 +28,10 @@ VERSION_INFO = {
 
 def app_version_string(version: str, build_number: str) -> str:
     """The version the updater compares: ``version`` for a release (build number
-    "0"), else the PEP 440 dev version ``{version}.dev{build_number}``.
+    "0"), else the SemVer pre-release ``{version}-dev.{build_number}``. The updater's
+    ``packaging.Version`` reads that as the dev release of ``version``.
 
-    Dev builds are stamped with the patch release they lead up to and their
+    Dev builds are stamped with the release they lead up to and their
     commit count, so two dev builds compare in commit order, each one sorts
     below the release it leads up to, and an install can tell the build it
     runs from the one it is offered.
@@ -38,7 +39,7 @@ def app_version_string(version: str, build_number: str) -> str:
     build = str(build_number or "0").strip()
     if build in ("", "0"):
         return version
-    return f"{version}.dev{build}"
+    return f"{version}-dev.{build}"
 
 
 def get_version():
