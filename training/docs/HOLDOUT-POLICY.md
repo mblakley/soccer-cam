@@ -44,7 +44,7 @@ This list is complete. Everything else is forbidden. Each use is registered.
    - Outside the tracking pipeline (transfer, storage, combining, trimming as a file operation, upload): the length of a recording, that a stage failed and the type of the error. This may be reported to the product side and repaired.
    - Inside the pipeline (field outline, start time and phases, ball finding and choosing, camera planning, rendering): only whether a film was produced, yes or no. Which step failed and how goes to the register and the owner only, and acting on it needs the owner to spend the unit.
 3. Ordinary film production by the installed release, and the owner and the team watching that film.
-4. The owner's preparation under section 4.
+4. Preparation under section 4.
 
 No research access, no help specific to the game, and no use of observations or feedback to guide development.
 
@@ -55,6 +55,17 @@ No research access, no help specific to the game, and no use of observations or 
 ## 4. Preparation and opening
 
 **Early preparation.** The owner may set and lock playing times and outline early: from the original without sound, from fixed defaults, before seeing, after adoption, the delivered film, any suggestion or any reference output. Earlier exposure is recorded. Preparation authorizes no sampling and no scoring. Inputs not prepared early are made at opening under the same conditions. Watching the delivered film of any of the installed product's engines after adoption, and before the inputs are locked, disqualifies the unit if the viewer is the person who prepares those inputs. Viewing before adoption is judged under section 1, by the rules committed at the time.
+
+**Independent preparation.** When an unresolved exposure concerns only the person who would prepare a unit's evaluation inputs, someone else may prepare them. This holds for every such unit, now and later.
+
+- The preparer has seen no outline, film, reference output, suggestion or result for that day and place. Who they are, and their own statement of what they have and have not seen, is registered before they begin. The preparer is a person, not an agent. The preparer has had no part in developing or evaluating the tracker.
+- The preparer sets both the outline and the playing times, from the original without sound, with the frozen instruction and from the fixed defaults.
+- The owner gives no guidance, review or correction, and does not choose among preparations. There is one preparation.
+- The inputs are locked and registered before any evaluation.
+- The original exposure stays on the register and is disclosed with the verdict.
+- This cures no exposure that influenced detector development or evaluation choices, and it reopens no exclusion already ruled.
+
+This paragraph was added after adoption. One sealed unit with such an exposure was the reason for it. It was committed before anything further of any sealed unit was opened.
 
 **Before opening,** all of these:
 
