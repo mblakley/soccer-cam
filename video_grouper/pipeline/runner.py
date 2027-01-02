@@ -293,11 +293,20 @@ class PipelineRunner:
                 )
 
             if field_setup.size_missing(spec, manifest.get("field_polygon_path")):
-                asked = field_setup.is_waiting(ctx.group_dir)
+                waiting = field_setup.is_waiting(ctx.group_dir)
                 manifest.mark_awaiting(spec.step_id, spec.type, field_setup.FIELD_SIZE)
                 logger.info("pipeline: step %s needs the field size", spec.step_id)
-                if not asked and ctx.notify is not None:
-                    await ctx.notify(*field_setup.QUESTION)
+                if not waiting:
+                    await self._report_step(
+                        spec.step_id,
+                        spec.type,
+                        "pending",
+                        config={"Waiting for": field_setup.WAITING_FOR},
+                    )
+                if ctx.notify is not None and manifest.question_due(spec.step_id):
+                    manifest.question_asked(
+                        spec.step_id, bool(await ctx.notify(*field_setup.QUESTION))
+                    )
                 return PipelineResult(
                     "awaiting", awaiting_runtime=field_setup.FIELD_SIZE
                 )
@@ -440,6 +449,7 @@ class PipelineRunner:
         step_type: str,
         status: str,
         error: str | None = None,
+        config: dict[str, str] | None = None,
     ) -> None:
         """Best-effort step report. Never raises; never blocks the pipeline."""
         if self._recordings is None or self._group_dir is None:
@@ -454,6 +464,7 @@ class PipelineRunner:
                     label=label,
                     status=status,
                     error=error,
+                    config=config,
                     pipeline_preset=self._pipeline_preset,
                 ),
             )

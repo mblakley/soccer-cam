@@ -34,6 +34,9 @@ QUESTION = (
     "Open the Status page to answer.",
 )
 
+#: The same for someone who looks at the recording elsewhere.
+WAITING_FOR = "the field size. Add it on the Status page in Soccer-Cam"
+
 METERS = {"yards": 0.9144, "feet": 0.3048, "meters": 1.0}
 #: In meters. Smaller or larger is a typing mistake or the wrong unit.
 LENGTHS, WIDTHS = (12.0, 130.0), (8.0, 100.0)
@@ -101,6 +104,17 @@ def in_words(size: dict) -> str:
     return (
         f"{about}{long:.0f} x {short:.0f} meters "
         f"({long / yard:.0f} x {short / yard:.0f} yards)"
+    )
+
+
+def same_size(one: dict | None, other: dict | None) -> bool:
+    """To the nearest few centimeters, and as exactly known."""
+    if not one or not other:
+        return one == other
+    rough = [str(size.get("source")).startswith("prior:") for size in (one, other)]
+    return rough[0] == rough[1] and all(
+        abs(float(one[side]) - float(other[side])) < 0.05
+        for side in ("length", "width")
     )
 
 
