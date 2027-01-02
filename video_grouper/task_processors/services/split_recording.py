@@ -15,11 +15,12 @@ from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from pathlib import Path
+from typing import Any
 
 from video_grouper.integrations.recordings.base import RegisteredPart
 from video_grouper.models import DirectoryState
 from video_grouper.models.match_info import enter_match_info
-from video_grouper.utils.atomic_json import replace_file
+from video_grouper.utils.atomic_json import read_json, replace_file
 from video_grouper.utils.paths import get_combined_video_path
 from video_grouper.utils.recording_timeline import camera_spans
 
@@ -71,6 +72,22 @@ def working_on(group_dir: Path) -> Iterator[None]:
         yield
     finally:
         _busy.discard(name)
+
+
+#: In ``state.json``: why nothing but a person says which game a recording is.
+HELD = "games_held"
+CONFIRMED = "confirmed"  # in Team Tech Tools, and about to be made
+SEVERAL = "several"  # on the schedule; a person has to say which are in it
+REFUSED = "refused"  # confirmed, but they don't fit the recording
+
+
+def held(group_dir: str | Path) -> dict[str, Any]:
+    """``why``, and for :data:`REFUSED` what is wrong in ``text``; else nothing. Kept on
+    disk, so it also holds right after a restart."""
+    path = Path(group_dir) / "state.json"
+    state = read_json(str(path), {}) if path.is_file() else {}
+    mark = state.get(HELD) if isinstance(state, dict) else None
+    return mark if isinstance(mark, dict) else {}
 
 
 def group_start(name: str) -> datetime:
@@ -166,7 +183,7 @@ def read_games(text: str, length: float) -> list[Game]:
             for entry in json.loads(text)
         ]
     except (KeyError, OverflowError, TypeError, ValueError) as exc:
-        raise SplitError("The games are not complete. Load the page again.") from exc
+        raise SplitError("Some game info is missing. Reload the page.") from exc
     return checked(games, length)
 
 
@@ -176,9 +193,11 @@ def checked(games: list[Game], length: float) -> list[Game]:
         raise SplitError(f"Enter between 1 and {MAX_GAMES} games.")
     for number, game in enumerate(games, 1):
         if game.opponent.lower() in ("", "unknown"):
-            raise SplitError(f"Enter the opponent of game {number}.")
+            raise SplitError(f"Enter the opponent for game {number}.")
         if game.start < 0 or game.end > length + 1:
-            raise SplitError(f"Game {number} is not inside this recording.")
+            raise SplitError(
+                f"Game {number} starts or ends outside this recording. Check its times."
+            )
         if game.end - game.start < MIN_SECONDS:
             raise SplitError(
                 f"Game {number} needs to end at least a minute after it starts."

@@ -11,8 +11,12 @@ from pathlib import Path
 from video_grouper.models import MatchInfo
 from video_grouper.models.match_info import TEST_MATCH_DETAILS
 from video_grouper.task_processors.services.split_recording import (
+    HELD,
+    REFUSED,
+    SEVERAL,
     Span,
     group_start,
+    held,
 )
 from video_grouper.utils.paths import get_match_info_path
 from video_grouper.web import field_page, games_picker
@@ -92,7 +96,31 @@ def is_waiting(group: Path, storage: Path) -> bool:
         return False
     path = get_match_info_path(str(group), str(storage))
     info = MatchInfo.from_file(path) if os.path.isfile(path) else None
+    if state.get(HELD):  # a phone answer that came in since doesn't count
+        return not (info and info.entered)
     return not (info and info.is_populated())
+
+
+CONFIRMED_THERE = (
+    "The games in this recording are already in Team Tech Tools. Edit them there, and "
+    "Soccer-Cam will make a video for each."
+)
+
+
+def why_held(group: Path) -> str:
+    """Why the person is asked although games are known, for the form."""
+    mark = held(group)
+    if mark.get("why") == SEVERAL:
+        return (
+            "More than one game was on the schedule during this recording. Add each "
+            "game that is in it."
+        )
+    if mark.get("why") == REFUSED:
+        return (
+            "Soccer-Cam couldn't use the games from Team Tech Tools. "
+            f"{mark.get('text', '')} Correct them there, or enter the games here."
+        )
+    return ""
 
 
 def waiting_games(storage: Path) -> list[str]:
@@ -118,6 +146,7 @@ def render_form(
     error: str = "",
     *,
     ask_size: bool = False,
+    note: str = "",
 ) -> str:
     location = values["location"] or "Home"
     places = ["Home", "Away"]
@@ -140,14 +169,15 @@ def render_form(
     named = 'required maxlength="100" autocomplete="off"'
     size = (
         f"{field_page.size_fields(values)}"
-        '<p class="hint">If you leave the size empty, Soccer-Cam finds the ball first '
-        "and then asks you again, unless you saved a size for this place.</p>"
+        '<p class="hint">If you leave this blank, Soccer-Cam finds the ball first '
+        "and asks again, unless you saved a size for this team at this place.</p>"
         if ask_size
         else ""
     )
+    about = f"<p>{html.escape(note)}</p>" if note else ""
     problem = f'<p class="err" role="alert">{html.escape(error)}</p>' if error else ""
     return (
-        f"<p>Recorded {recorded(spans, name)}.</p>{problem}"
+        f"<p>Recorded {recorded(spans, name)}.</p>{about}{problem}"
         f'<form method="post" action="/recordings/{name}/details" class="col">'
         f"{box('my_team', 'Your team', 'text', named)}"
         f"<div data-one>{box('opponent', 'Opponent', 'text', named)}</div>"

@@ -49,7 +49,9 @@ def from_corners(corners: Outline, width: int, height: int) -> Outline:
             raise np.linalg.LinAlgError
         back = np.linalg.inv(fit)
     except np.linalg.LinAlgError:
-        raise OutlineError("Those corners can't be the corners of a field.") from None
+        raise OutlineError(
+            "Those dots can't form a field. Move the four big dots to the corners."
+        ) from None
     points = view.rays_to_pixels(np.column_stack([world, np.ones(len(world))]) @ back.T)
     outline = np.clip(points, 0, [width - 1, height - 1]).round(1)
     outline[list(CORNERS)] = corners
@@ -65,7 +67,7 @@ def starting_outline(width: int, height: int) -> Outline:
 def checked(points: Any, width: int, height: int, count: int = 10) -> Outline:
     """*points* as numbers inside the picture; raises :class:`OutlineError`."""
     if not isinstance(points, list) or len(points) != count:
-        raise OutlineError("The outline is not complete. Load the page again.")
+        raise OutlineError("The field outline isn't complete. Reload the page.")
     out = []
     for point in points:
         if (
@@ -73,7 +75,7 @@ def checked(points: Any, width: int, height: int, count: int = 10) -> Outline:
             or len(point) != 2
             or any(type(v) not in (int, float) or not isfinite(v) for v in point)
         ):
-            raise OutlineError("The outline is not complete. Load the page again.")
+            raise OutlineError("The field outline isn't complete. Reload the page.")
         x, y = point
         out.append([min(max(x, 0), width - 1), min(max(y, 0), height - 1)])
     return out
@@ -103,17 +105,17 @@ def check_shape(outline: Outline, width: int, height: int) -> None:
     )
 
     if _crosses_itself(outline):
-        raise OutlineError("The line crosses itself. Move the points apart.")
+        raise OutlineError("The lines cross. Move the dots so they don't.")
     if not _polygon_ordering_ok(np.asarray(outline)):
         raise OutlineError(
             "The side nearest the camera has to be lower in the picture and longer "
-            "than the far side. Check that each point is on its own corner."
+            "than the far side. Check that each dot is on its own corner."
         )
     # The fit is the same for a field of any size.
     if not build_field_geometry(np.asarray(outline), image_size=(width, height)).valid:
         raise OutlineError(
             "This doesn't look like a field seen from the camera. Check that the "
-            "points are on the corners of the field."
+            "dots are on the corners of the field."
         )
 
 
@@ -139,6 +141,13 @@ def _saved(group_dir: Path) -> dict:
 def outline_of(group_dir: Path) -> Outline | None:
     """The recording's outline: the corrected one, else the one that was found."""
     return (_saved(group_dir) or _found(group_dir)).get("polygon")
+
+
+def same_outline(one: Outline, other: Outline | None) -> bool:
+    """Nobody moved a dot."""
+    return other is not None and bool(
+        np.abs(np.asarray(one) - np.asarray(other)).max() < 0.5
+    )
 
 
 def state(group_dir: Path) -> str:

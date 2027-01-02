@@ -2530,6 +2530,7 @@ def create_app(
                     values,
                     error,
                     ask_size=_asks_field_size(config_path),
+                    note=game_details.why_held(group_dir),
                 ),
                 extra_css=games_picker.CSS if spans else "",
                 extra_js=games_picker.JS if spans else "",
@@ -2629,8 +2630,8 @@ def create_app(
                     alone.enter_context(split_recording.working_on(group_dir))
                 except split_recording.Busy:
                     error = (
-                        "Soccer-Cam is already making the games of this recording. "
-                        "Look at the Status page in a minute."
+                        "Soccer-Cam is already processing this recording. "
+                        "Check the Status page in a minute."
                     )
             return await _process(
                 group_dir, spans, values, error, offset, size, found_games, times
@@ -2652,6 +2653,17 @@ def create_app(
         from video_grouper.models.match_info import enter_match_info
 
         others: list[Path] = []
+        held = split_recording.held(group_dir).get("why")
+        if not error and (
+            held == split_recording.CONFIRMED
+            or (
+                confirmed_games
+                and not games
+                and held != split_recording.REFUSED
+                and await confirmed_games.holds_several(group_dir)
+            )
+        ):
+            error = game_details.CONFIRMED_THERE
         if not error and games and game_details.is_waiting(group_dir, storage):
             games = [
                 replace(
@@ -2666,16 +2678,18 @@ def create_app(
                     storage,
                     [start for start, _ in times[1:]],
                 )
-                if confirmed_games and len(games) > 1:
+                # Games that don't fit are still confirmed there, and would be refused.
+                if (
+                    confirmed_games
+                    and len(games) > 1
+                    and held != split_recording.REFUSED
+                ):
                     games = await confirmed_games.report(
                         group_dir, games, others, times
                     )
             except SplitConflict:
                 split_recording.discard(others)
-                error = (
-                    "The games in this recording were already entered in Team Tech "
-                    "Tools. Change them there. Soccer-Cam makes a video of each."
-                )
+                error = game_details.CONFIRMED_THERE
             except OSError as exc:
                 logger.warning("could not split %s: %s", group_dir, exc)
                 error = (
@@ -2722,7 +2736,7 @@ def create_app(
         reason = ""
         if status in ("archived", "skipped", "not_a_game"):
             reason = (
-                "<p>This recording is no longer here to process, so its field size "
+                "<p>This recording can't be processed anymore, so its field size "
                 "can't be changed.</p>"
             )
         if reason:
@@ -2753,7 +2767,9 @@ def create_app(
 
     @app.get("/recordings/{name}/field")
     def field_size_page(name: str) -> Response:
-        return _field_page(_recording(name), {})
+        group_dir = _recording(name)
+        size = field_setup.read_answer(group_dir).get("field_size_m")
+        return _field_page(group_dir, field_page.values_of(size))
 
     @app.post("/recordings/{name}/field")
     def save_field_size(
@@ -2764,7 +2780,7 @@ def create_app(
         field_kind: str = Form(""),
         field_remember: str = Form(""),
     ) -> Response:
-        """Keep the size, and make the video again when it was made without it."""
+        """Keep the size, and make the video again when it was made with another."""
         from video_grouper.pipeline.reprocess import make_video_again
 
         group_dir = _recording(name)
@@ -2783,18 +2799,22 @@ def create_app(
         page = _field_page(group_dir, values, error)
         if page.status_code != 200:
             return page
+        known = field_setup.read_answer(group_dir).get("field_size_m")
+        if field_setup.same_size(known, size):
+            size = known
+            then = "It's the same as before, so the video stays as it is."
+        else:
+            then = ""
         field_setup.save_answer(group_dir, storage, size, remember=bool(field_remember))
-        again = make_video_again(group_dir, requested_by="dashboard:field")
-        token = _add_flash(
-            "ok",
-            "The field size is saved. "
-            + (
+        if not then:
+            again = make_video_again(group_dir, requested_by="dashboard:field")
+            then = (
                 "The game is being processed again."
                 if again
-                else "If Soccer-Cam is working on this game, it finishes the step it "
-                "is on and then uses the new size."
-            ),
-        )
+                else "If Soccer-Cam is working on this game, it will finish the "
+                "step it's on, then use the new size."
+            )
+        token = _add_flash("ok", f"The field size is saved. {then}")
         return RedirectResponse(f"/?flash={token}#games", status_code=303)
 
     @app.post("/recordings/{name}/field/skip")
@@ -2807,8 +2827,8 @@ def create_app(
             field_setup.save_answer(group_dir, storage, None)
         token = _add_flash(
             "ok",
-            "Soccer-Cam goes on and treats the field as full size. Add the size on "
-            "this page when you know it, and the game is processed again.",
+            "Soccer-Cam will go on and treat the field as full size. Add the field size "
+            "here when you know it to process the game again.",
         )
         return RedirectResponse(f"/?flash={token}#games", status_code=303)
 
@@ -2826,6 +2846,8 @@ def create_app(
                 detail="Only a recording waiting for game details can be "
                 "processed as a test.",
             )
+        if split_recording.held(group_dir).get("why") == split_recording.CONFIRMED:
+            raise HTTPException(409, game_details.CONFIRMED_THERE)
         return await _go_on(
             group_dir, lambda: fill_test_match_info(str(group_dir), str(storage))
         )

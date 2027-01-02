@@ -13,6 +13,7 @@ from video_grouper.inference.world_geometry import PanoramaProjection
 from video_grouper.pipeline import field_outline, field_setup
 from video_grouper.pipeline.base import StepSpec
 from video_grouper.pipeline.field_outline import OutlineError
+from video_grouper.pipeline.reprocess import read_reprocess_request
 from video_grouper.pipeline.steps.field_detect import _load_calibration
 from video_grouper.utils.config import TTTConfig
 from video_grouper.web.auth_server import create_app
@@ -212,6 +213,24 @@ def test_saving_a_corrected_outline_processes_the_game_again(tmp_path, client):
     assert _send(client, moved).status_code == 303
     assert field_outline.outline_of(group) == moved
     assert field_outline.state(group) == "done"
+    assert _status(group) == "pipeline_queued_reprocess"
+
+
+def test_saving_it_without_moving_a_dot_only_confirms_it(tmp_path, client):
+    group = _recording(tmp_path)
+    assert _send(client, _field()).status_code == 303
+    assert field_outline.state(group) == "done"
+    assert _status(group) == "pipeline_complete"
+
+
+def test_an_outline_drawn_during_another_run_still_replaces_the_video(tmp_path, client):
+    group = _recording(tmp_path, status="pipeline_queued_reprocess")
+    state = json.loads((group / "state.json").read_text())
+    state["uploaded_videos"] = {"processed": "old"}
+    (group / "state.json").write_text(json.dumps(state))
+    _send(client, _field(back=14.0))
+    request = read_reprocess_request(group)
+    assert request and request.replace_upload
     assert _status(group) == "pipeline_queued_reprocess"
 
 

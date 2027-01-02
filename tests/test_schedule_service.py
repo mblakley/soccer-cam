@@ -555,6 +555,36 @@ async def test_a_combined_video_without_a_timing_sidecar_uses_the_files_times(tm
     assert matched is not None and matched["game_id"] == "the-game"
 
 
+@pytest.mark.asyncio
+async def test_several_games_during_a_recording_are_seen_without_a_request(tmp_path):
+    group = tmp_path / "2026.06.01-10.00.00"
+    group.mkdir()
+    state = DirectoryState(str(group), str(tmp_path))
+    start, end = datetime(2026, 6, 1, 10), datetime(2026, 6, 1, 13)
+    await state.add_file("camera.mp4", RecordingFile(start, end, "camera.mp4"))
+    (group / "combined.mp4").write_bytes(b"fixture")
+    games = [
+        {"game_id": "1", "start_time": "2026-06-01T10:15:00Z"},  # two hours
+        {"game_id": "2", "start_time": "2026-06-01T12:30:00Z"},
+        {"game_id": "3", "start_time": "2026-06-01T15:00:00Z"},
+    ]
+    client = _mk_client(schedule=games)
+    client.api_base_url = "http://127.0.0.1:59836"
+    config = MagicMock()
+    config.app.timezone = "UTC"
+    config.recording.min_duration = 60
+    service = _mk_service(tmp_path, client, config)
+    assert not service.several_games(str(group))  # no schedule yet
+    service.refresh()
+    asked = len(client.mock_calls)
+    assert service.several_games(str(group))
+    assert len(client.mock_calls) == asked
+
+    games.pop(1)
+    service.refresh(force=True)
+    assert not service.several_games(str(group))
+
+
 def test_no_selectable_team_is_not_retried_until_the_setting_changes(tmp_path):
     """Several managed teams and none configured: TTT answered, so asking again every few
     minutes can't help (each ask is a TTT API call). Wait for the team setting to change."""

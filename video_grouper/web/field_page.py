@@ -25,6 +25,28 @@ def size_of(values: dict[str, str]) -> dict | None:
     )
 
 
+def values_of(size: dict | None) -> dict[str, str]:
+    """The form for a size that is known already, in the unit that gives the roundest
+    numbers."""
+    if not size:
+        return {}
+    kind = str(size.get("source")).removeprefix("prior:").removesuffix(" (chosen)")
+    if kind in KINDS:
+        return {"field_kind": kind}
+    sides = {"field_length": float(size["length"]), "field_width": float(size["width"])}
+
+    def uneven(unit: str) -> float:
+        sizes = [side / field_setup.METERS[unit] for side in sides.values()]
+        return sum(abs(size - round(size)) for size in sizes)
+
+    unit = min(field_setup.METERS, key=uneven)
+    shown = {
+        name: f"{side / field_setup.METERS[unit]:.2f}".rstrip("0").rstrip(".")
+        for name, side in sides.items()
+    }
+    return shown | {"field_unit": unit}
+
+
 def size_fields(values: dict[str, str]) -> str:
     def box(name: str, label: str) -> str:
         return (
@@ -85,8 +107,8 @@ def render_page(
         now = f"<p>Soccer-Cam uses {html.escape(field_setup.in_words(size))}.</p>"
     elif answer.get("without_size"):
         now = (
-            "<p>You chose to go on without the field size, so Soccer-Cam treats the "
-            "field as full size.</p>"
+            "<p>No field size was set, so Soccer-Cam is treating the field as full "
+            "size.</p>"
         )
     else:
         now = (
@@ -95,9 +117,9 @@ def render_page(
         )
     problem = f'<p class="err" role="alert">{html.escape(error)}</p>' if error else ""
     again = (
-        "<p>The game is processed again with the new size, and the new video is "
-        "uploaded if uploads are on. Soccer-Cam doesn&rsquo;t have to find the ball "
-        "again.</p>"
+        "<p>Soccer-Cam will process the game again with the new size and upload it if "
+        "uploads are on. It won&rsquo;t have to find the ball again, so it&rsquo;s "
+        "quicker than the first time.</p>"
         if finished
         else ""
     )

@@ -1162,16 +1162,18 @@ class SoccerCamApp:
             ConfirmedGamesService,
         )
 
+        phone, schedule = self.ntfy_processor, self._schedule_service
         self.video_processor.confirmed_games = ConfirmedGamesService(
             Path(self.storage_path),
             self.integrations.recordings,
             self.remote_changes,
             timezone=self.config.app.timezone,
             resume=self.video_processor._on_combine_complete,
-            cancel_questions=self.ntfy_processor.cancel_questions
-            if self.ntfy_processor
-            else None,
+            cancel_questions=phone.cancel_questions if phone else None,
+            allow_questions=phone.allow_questions if phone else None,
+            notify=phone.tell if phone else None,
             cutting=self.video_processor.is_cutting,
+            several=schedule.several_games,
         )
         self.state_auditor.confirmed_games = self.video_processor.confirmed_games
         self.device_link_processor.can_split_recordings = True

@@ -9,9 +9,10 @@ import pytest
 from fastapi.testclient import TestClient
 
 from video_grouper.api_integrations.ttt_api import TTTApiError
-from video_grouper.integrations.device_link import RemoteChanges
+from video_grouper.integrations.device_link import SCHEDULE, RemoteChanges
 from video_grouper.integrations.recordings.sources.ttt import TTTRecordingSink
 from video_grouper.models import DirectoryState, MatchInfo
+from video_grouper.task_processors.ntfy_processor import NtfyProcessor
 from video_grouper.task_processors.services import split_recording
 from video_grouper.task_processors.services.confirmed_games import (
     ConfirmedGamesService,
@@ -128,10 +129,12 @@ def _recording(storage: Path) -> Path:
 
 
 class _Install:
-    def __init__(self, storage: Path, ttt: _TTT, *, cutting=False):
+    def __init__(self, storage: Path, ttt: _TTT, *, cutting=False, several=False):
         self.changes = RemoteChanges()
         self.changes.note(1, 1)
         self.resume = AsyncMock()
+        self.several = several
+        self.phone = MagicMock(tell=AsyncMock(return_value=True))
         self.sink = TTTRecordingSink(
             ttt, storage_path=str(storage), machine_id="pc", timezone="America/New_York"
         )
@@ -142,6 +145,10 @@ class _Install:
             timezone="America/New_York",
             resume=self.resume,
             cutting=lambda group_dir: cutting,
+            several=lambda group_dir: self.several,
+            cancel_questions=self.phone.cancel_questions,
+            allow_questions=self.phone.allow_questions,
+            notify=self.phone.tell,
         )
 
     def resumed(self) -> list[str]:
@@ -320,6 +327,104 @@ async def test_games_outside_the_recording_wait_for_another_answer(tmp_path):
         await install.service.follow(str(group))
     assert ttt.reads == 1 and not ttt.sent and not _others(tmp_path)
 
+    # The person hears about it once, and can set the games here instead.
+    assert split_recording.held(group)["why"] == split_recording.REFUSED
+    install.phone.tell.assert_awaited_once()
+    said = install.phone.tell.await_args.args[1]
+    assert said.startswith("Game 2 ") and "Status page" in said
+    page = _client(tmp_path, install).get(f"/recordings/{GROUP}/details").text
+    assert "couldn&#x27;t use the games from Team Tech Tools. Game 2 " in page
+    assert _send(tmp_path, install).status_code == 303
+    assert ttt.reads == 1 and not ttt.sent and len(_others(tmp_path)) == 1
+
+
+@pytest.mark.asyncio
+async def test_a_recording_without_its_camera_files_is_not_tried_forever(tmp_path):
+    group, ttt = _recording(tmp_path), _TTT(TWO)
+    state = json.loads((group / "state.json").read_text())
+    (group / "state.json").write_text(json.dumps(state | {"files": {}}))
+    service = _Install(tmp_path, ttt).service
+    service._watches[GROUP] = service._changes.watch(SCHEDULE)
+    for _ in range(3):
+        service._watches[GROUP]._retry_at = 0.0
+        assert await service.follow(str(group))
+    assert split_recording.held(group)["why"] == split_recording.REFUSED
+    assert ttt.reads == 1
+
+
+@pytest.mark.asyncio
+async def test_several_scheduled_games_wait_for_a_person(tmp_path):
+    """The nearest game, a whistle or the phone would make one game of them."""
+    group, ttt = _recording(tmp_path), _TTT()
+    install = _Install(tmp_path, ttt, several=True)
+    install.service._changes = RemoteChanges()  # also before the first check-in
+    for _ in range(3):
+        assert await install.service.follow(str(group))
+    install.phone.tell.assert_awaited_once()
+    install.phone.cancel_questions.assert_called_once()
+
+    # An answer that was on its way fills in the details, and decides nothing.
+    (group / "match_info.ini").write_text(
+        "[MATCH]\nmy_team_name = Hawks\nopponent_team_name = Falcons\n"
+        "location = Home\nstart_time_offset = 00:12:00\n"
+    )
+    video = MagicMock(add_work=AsyncMock())
+    phone = NtfyProcessor.__new__(NtfyProcessor)
+    phone.match_info_service = MagicMock()
+    phone.video_processor, phone._response_events = video, {}
+    await phone._check_match_info_completion(str(group))
+    video.add_work.assert_not_awaited()
+    assert await install.service.follow(str(group))
+
+    assert game_details.is_waiting(group, tmp_path)
+    page = _client(tmp_path, install).get(f"/recordings/{GROUP}/details").text
+    assert "More than one game was on the schedule" in page
+    assert _send(tmp_path, install).status_code == 303
+    assert not await install.service.follow(str(group))
+    assert not split_recording.held(group)
+
+
+@pytest.mark.asyncio
+async def test_a_corrected_schedule_lets_the_others_decide_again(tmp_path):
+    group = _recording(tmp_path)
+    install = _Install(tmp_path, _TTT(), several=True)
+    assert await install.service.follow(str(group))
+    install.several = False
+    assert not await install.service.follow(str(group))
+    install.phone.allow_questions.assert_called_once_with(str(group))
+    assert not split_recording.held(group)
+
+
+@pytest.mark.asyncio
+async def test_a_game_cut_again_keeps_its_start(tmp_path):
+    """Starting again from the cut makes the recording "joined" once more."""
+    group = _recording(tmp_path)
+    (group / "match_info.ini").write_text(
+        "[MATCH]\nmy_team_name = Hawks\nopponent_team_name = Falcons\n"
+        "location = Home\nstart_time_offset = 00:12:00\n"
+    )
+    assert not await _Install(tmp_path, _TTT(), several=True).service.follow(str(group))
+    assert await _Install(tmp_path, _TTT(ONE)).service.follow(str(group))
+    match = _match(group)
+    assert (match.start_time_offset, match.ttt_game_id) == ("00:12:00", "g1")
+
+
+@pytest.mark.asyncio
+async def test_confirmed_games_are_still_held_after_a_restart(tmp_path):
+    group, ttt = _recording(tmp_path), _TTT(TWO)
+    ttt.refuse = OSError("offline")
+    assert await _Install(tmp_path, ttt).service.follow(str(group))
+
+    again = _Install(tmp_path, ttt)
+    again.service._changes = RemoteChanges()
+    assert await again.service.follow(str(group)) and ttt.reads == 1
+    client = _client(tmp_path, again)
+    one = {"my_team": "Hawks", "opponent": "Falcons"}
+    answer = client.post(f"/recordings/{GROUP}/details", data=one)
+    assert answer.status_code == 422 and "already in Team Tech Tools" in answer.text
+    assert client.post(f"/recordings/{GROUP}/test-recording").status_code == 409
+    assert not (group / "match_info.ini").exists()
+
 
 @pytest.mark.asyncio
 async def test_a_team_tech_tools_that_cannot_split_is_sent_nothing(tmp_path):
@@ -351,18 +456,21 @@ def test_a_folder_left_by_a_stop_halfway_is_used_again(tmp_path):
     assert other.name == "2026.10.03-10.30.01"
 
 
-def _send(storage: Path, install: _Install):
+def _client(storage: Path, install: _Install) -> TestClient:
     app = create_app(TTTConfig(), str(storage), confirmed_games=install.service)
-    client = TestClient(
+    return TestClient(
         app,
         base_url="http://localhost:8765",
         headers={"origin": "http://localhost:8765"},
     )
+
+
+def _send(storage: Path, install: _Install):
     games = [
         {"opponent": "Falcons", "start": 600, "end": 4200},
         {"opponent": "Otters", "start": 5400, "end": 9000},
     ]
-    return client.post(
+    return _client(storage, install).post(
         f"/recordings/{GROUP}/details",
         data={"my_team": "Hawks", "location": "Away", "games": json.dumps(games)},
         follow_redirects=False,
@@ -381,9 +489,15 @@ def test_games_set_here_are_registered_without_a_version(tmp_path):
 
 def test_games_confirmed_there_win_over_games_set_here(tmp_path):
     group = _recording(tmp_path)
-    answer = _send(tmp_path, _Install(tmp_path, _TTT(TWO)))
-    assert answer.status_code == 422
-    assert "already entered in Team Tech Tools" in answer.text
+    install = _Install(tmp_path, _TTT(TWO))
+    one = {"my_team": "Hawks", "opponent": "Falcons"}
+    url = f"/recordings/{GROUP}/details"
+    for answer in (
+        _send(tmp_path, install),
+        _client(tmp_path, install).post(url, data=one),
+    ):
+        assert answer.status_code == 422
+        assert "already in Team Tech Tools" in answer.text
     assert game_details.is_waiting(group, tmp_path) and not _others(tmp_path)
 
 
@@ -433,6 +547,7 @@ async def test_the_app_asks_for_joined_recordings_and_says_so(tmp_path):
         integrations=SimpleNamespace(recordings=install.sink),
         remote_changes=install.changes,
         ntfy_processor=None,
+        _schedule_service=MagicMock(several_games=lambda group_dir: False),
         video_processor=video,
         state_auditor=StateAuditor(str(tmp_path), config, video_processor=video),
         device_link_processor=link,

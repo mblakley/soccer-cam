@@ -416,6 +416,27 @@ class ScheduleService:
             windows.append((start, end))
         return windows
 
+    def several_games(self, group_dir: str) -> bool:
+        """More than one game on the cached schedule was on while this was recorded
+        (local only: no request). False when that isn't known."""
+        try:
+            state = DirectoryState(group_dir, str(self._storage_path), strict=True)
+            scope = state.ttt_recording_scope or {}
+            if scope and scope.get("endpoint") != self._ttt_client.api_base_url:
+                return False
+            team_id = scope.get("team_id") or self._team_id
+            if not team_id:
+                return False
+            games = [(i, *w) for i, w in enumerate(self._games_of(team_id))]
+            return len(overlapping_games(games, self._recording_windows(state))) > 1
+        except Exception as exc:  # noqa: BLE001 -- best effort, as all of this
+            logger.debug("ScheduleService: games during %s: %s", group_dir, exc)
+            return False
+
+    def _games_of(self, team_id: str) -> list[tuple[datetime, datetime]]:
+        path = self._cache_path(team_id)
+        return self._game_windows(path) if path.exists() else []
+
     def _fetch_schedule(self, team_id: str) -> bool:
         """Fetch *team_id*'s schedule into its cache file; False on any error."""
         now = datetime.now()

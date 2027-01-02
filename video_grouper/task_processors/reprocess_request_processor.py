@@ -29,6 +29,7 @@ from pathlib import Path
 
 from ..integrations.work import REPROCESS, IWorkSource, WorkItem
 from ..integrations.work.sources.null import NullWorkSource
+from ..models import MatchInfo
 from ..pipeline.reprocess import (
     apply_restart,
     nudge_to_reprocess,
@@ -257,12 +258,20 @@ class ReprocessRequestProcessor(QueueProcessor):
         """
         ts = kind == "truncated_start"
         combined = group_dir / "combined.mp4"
+        info_path = group_dir / "match_info.ini"
+        info = MatchInfo.from_file(str(info_path)) if info_path.is_file() else None
+        if info and info.end_entered:
+            # The joined video can hold other games, so neither its first picture
+            # nor its last is this game's, and the detector would look at them all.
+            await self._report_failure(
+                request,
+                "Someone set when this game starts and ends, so the video stays as it is.",
+            )
+            return
 
         if ts:
             # Trim at 0 -- nothing to cut off the front of a game already underway.
             try:
-                from video_grouper.models import MatchInfo
-
                 await asyncio.to_thread(
                     MatchInfo.update_game_times,
                     str(group_dir),

@@ -36,7 +36,9 @@ and how fast a ball can move. It used to take 95 x 60 m when nobody had said oth
 
 With none of these, processing stops before `ball_select` and waits. The steps before it do not
 need the size and have already run, so an answer given meanwhile costs no time. The Status page asks,
-and one phone message is sent when phone messages are set up. The full-field video does not wait.
+and one phone message is sent when phone messages are set up; one that could not be sent is tried
+again every hour. Team Tech Tools is told once that the step waits, and for what. The full-field
+video does not wait.
 
 **What is asked.** First the kind of field, which most people know: full size (11v11), 9v9, 7v7, or a
 small or indoor pitch (3v3 to 5v5). A small pitch is a kind of its own and is never rounded up to 7v7.
@@ -50,6 +52,9 @@ processed again once the size is known. The Status page keeps saying so beside t
 way to add the size. Saving a size for a finished game processes it again from `ball_select`; the
 ball is not searched for again. An ordinary re-run keeps the video that is already on YouTube, so
 this one asks for a new upload (`replace_upload`). The old video stays until the new one plays.
+That the new video replaces the old one holds until it has: also when the run fails, is cancelled or
+is started again, and when the size was given during another run of an uploaded game. The same size
+given again changes nothing.
 
 **Remembering it.** Only when the person ticks the box, and only for a named place or for home
 games. "Away" is not a place. A place can have fields of several sizes, so this is never done unasked.
@@ -94,9 +99,11 @@ before a file from the settings. It is refused when the line crosses itself, whe
 sides are swapped, or when the planner could not work with it. The camera can be moved between
 games, so an outline is never used for another recording. Saving processes a finished game again
 from `field_detect`, and the ball search runs again, since it looks inside the outline.
+Saving it without having moved a dot only confirms it.
 
 **While the game is being processed**, a size or an outline can still be saved. After the step it is
 on, the pipeline notices that an earlier step would now run with other settings and goes back to it.
+When the game was uploaded before, the new video replaces that one.
 
 **Corners outside the picture.** The point goes where the line leaves the picture, as with outlines
 the model finds. What the planner makes of a field that is cut off like that was not measured.
@@ -112,8 +119,13 @@ folder can then be archived or deleted without touching the other.
 The further games' `state.json` names the recording's folder in `part_of` and lists the camera files
 from that game's time, which date its video. The files themselves stay with the recording: the camera
 poller never adds to a game that was split off, and a repair or a new start takes the files or the
-joined video from the recording. A new folder has no `state.json` until all games are saved, so if
-Soccer-Cam stops halfway, the recording still waits for its details and no game is processed twice.
+joined video from the recording. A new folder has no `state.json` until all games are saved, and the
+recording's own details come last. If Soccer-Cam stops halfway, the recording still waits for its
+details and no game is lost. Only a stop in the moment between the last two saves leaves games that
+are made already, and that entering them again makes a second time.
+
+Only a recording that waits for its details can hold several games. One that was cut as one game
+stays one game.
 
 **The form.** "Say who played" gets *Add another game*. Each game has its opponent, and a start and
 an end set on a timeline with a still of that moment. Times typed by hand work too. Games may not
@@ -122,6 +134,8 @@ overlap. What is between them is not in any game's video and is not processed.
 **The end.** `[PROCESSING] trim_end_enabled` is off by default, and details given on the page ignored
 the end altogether, so today a first game would run to the end of the recording. An end a person set
 is saved as `end_entered` in `match_info.ini` and always cuts the video, whatever the setting says.
+"Already started" and "ended early" from Team Tech Tools are refused for such a game: they are about
+the first and last picture of the joined video, which can belong to another game.
 
 **The suggested break** is the middle, and the page says so. A pause of the camera cannot suggest it:
 after more than 5 seconds without a file, Soccer-Cam starts a new recording anyway. Finding the break
@@ -178,9 +192,19 @@ its own `file_group`. Every row carries
   game was canceled (null).
 - All parts are registered before anything is cut, in any order. The first one fixes the split.
 
+**Several games on the schedule.** When more than one game was on during a recording, the nearest
+game, a whistle or the phone would make one game of it and lose the others. So none of them decides:
+the recording waits until a person chooses the games in Team Tech Tools or enters them on the Status
+page. The phone gets one message about it. This uses the schedule Soccer-Cam has already, without a
+request. When the schedule changes and one game is left, the recording goes on as usual.
+
 **While it is under way.** Once games are confirmed, no schedule, phone answer or whistle decides for
-that recording. If a part cannot be registered, nothing is cut, and Soccer-Cam reads and tries again
-with a growing wait. Games set on Soccer-Cam's own page are made even when Team Tech Tools does not
+that recording, and the Status page sends the person to Team Tech Tools. This is kept in the
+recording's `state.json` (`games_held`), so it also holds after a restart. If a part cannot be
+registered, nothing is cut, and Soccer-Cam reads and tries again with a growing wait. Confirmed games
+that do not fit the recording are not tried again until they change. The Status page and the phone
+say what is wrong, and the games can be entered on the Status page instead. A start that is known
+already stays when one game is confirmed, so cutting a game again cuts it at the same place. Games set on Soccer-Cam's own page are made even when Team Tech Tools does not
 answer; then those videos are reported without a part of their own. If other games were confirmed in
 Team Tech Tools, the page says so and those are made.
 
