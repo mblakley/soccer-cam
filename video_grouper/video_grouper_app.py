@@ -721,7 +721,7 @@ class SoccerCamApp:
         self.video_processor.recordings = recordings
         self.upload_processor.recordings = recordings
         if getattr(self, "reprocess_request_processor", None) is not None:
-            self._take_field_sizes()
+            self._take_field_answers()
 
         self.state_auditor = StateAuditor(
             storage_path=self.storage_path,
@@ -1180,13 +1180,14 @@ class SoccerCamApp:
         self.state_auditor.confirmed_games = self.video_processor.confirmed_games
         self.device_link_processor.can_split_recordings = True
 
-    def _take_field_sizes(self) -> None:
+    def _take_field_answers(self) -> None:
         from video_grouper.pipeline import field_setup
 
         pipeline = self.config.pipeline
-        self.device_link_processor.can_set_field_size = (
-            pipeline.is_active() and field_setup.asks(pipeline.ordered_steps())
-        )
+        steps = pipeline.ordered_steps() if pipeline.is_active() else []
+        link = self.device_link_processor
+        link.can_set_field_size = field_setup.asks(steps)
+        link.can_set_field_outline = any(s.type == "field_detect" for s in steps)
 
     def _in_game_window(self) -> bool:
         """A game on the cached TTT schedule is near or on."""

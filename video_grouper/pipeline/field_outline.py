@@ -17,8 +17,10 @@ import numpy as np
 from video_grouper.pipeline.field_setup import (
     OUTLINE_FILENAME,
     SETUP_FILENAME,
+    Saved,
     pipeline_state,
 )
+from video_grouper.pipeline.reprocess import make_video_again
 from video_grouper.utils.atomic_json import read_json, update_json, write_json
 
 Outline = list[list[float]]
@@ -193,3 +195,18 @@ def save(group_dir: Path, outline: Outline, width: int, height: int) -> None:
     if size := (_saved(group_dir) or _found(group_dir)).get("field_size_m"):
         data["field_size_m"] = size
     write_json(str(Path(group_dir) / OUTLINE_FILENAME), data)
+
+
+def set_outline(
+    group_dir: Path, outline: Outline, width: int, height: int, *, requested_by: str
+) -> Saved:
+    """Keep the outline someone agreed with or corrected, and make the video again when it
+    changed. Raises :class:`OutlineError` when it can't be one; nothing is kept then."""
+    check_shape(outline, width, height)
+    if same_outline(outline, outline_of(group_dir)):
+        confirm(group_dir)
+        return Saved(same=True, again=False)
+    # First, as with a size: stopping in between never leaves the old video as the answer.
+    again = make_video_again(group_dir, requested_by=requested_by)
+    save(group_dir, outline, width, height)
+    return Saved(same=False, again=again)

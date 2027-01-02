@@ -7,13 +7,13 @@ import json
 from collections.abc import Callable
 from pathlib import Path
 
-from fastapi import APIRouter, Body, Form, HTTPException
+from fastapi import APIRouter, BackgroundTasks, Body, Form, HTTPException
 from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse, Response
 
+from video_grouper.integrations import active
 from video_grouper.models import DirectoryState
-from video_grouper.pipeline import field_outline
+from video_grouper.pipeline import field_outline, field_review
 from video_grouper.pipeline.field_outline import OutlineError
-from video_grouper.pipeline.reprocess import make_video_again
 from video_grouper.web import chrome, overview, stills
 
 #: The moments to look at, as a share of the video.
@@ -223,6 +223,10 @@ def build_router(
 
     router = APIRouter()
 
+    async def tell(group: Path) -> None:
+        """Nobody has to check it somewhere else any more."""
+        await field_review.show(group, active().recordings, settled=True)
+
     def opened(name: str) -> tuple[Path, Path, tuple[int, int]]:
         group = recording(name)
         video = field_outline.video_of(group)
@@ -275,16 +279,17 @@ def build_router(
             return JSONResponse({"error": str(exc)})
 
     @router.post("/recordings/{name}/outline/confirm")
-    def confirm(name: str) -> Response:
+    def confirm(name: str, after: BackgroundTasks) -> Response:
         group, _, _ = opened(name)
         if field_outline.outline_of(group) is None:
             return shown(name, error="Show Soccer-Cam where the field is first.")
         field_outline.confirm(group)
+        after.add_task(tell, group)
         token = add_flash("ok", "Thanks. Soccer-Cam will keep this field outline.")
         return RedirectResponse(f"/?flash={token}#games", status_code=303)
 
     @router.post("/recordings/{name}/outline")
-    def save(name: str, outline: str = Form(...)) -> Response:
+    def save(name: str, after: BackgroundTasks, outline: str = Form(...)) -> Response:
         group, _, size = opened(name)
         points = None
         try:
@@ -294,23 +299,23 @@ def build_router(
                 raise OutlineError(
                     "The field outline isn't complete. Reload the page."
                 ) from exc
-            field_outline.check_shape(points, *size)
+            saved = field_outline.set_outline(
+                group, points, *size, requested_by="dashboard:outline"
+            )
         except OutlineError as exc:
             return shown(name, points, str(exc))
-        if field_outline.same_outline(points, field_outline.outline_of(group)):
-            field_outline.confirm(group)
+        after.add_task(tell, group)
+        if saved.same:
             token = add_flash(
                 "ok", "The outline is the same as before, so the video stays as it is."
             )
             return RedirectResponse(f"/?flash={token}#games", status_code=303)
-        field_outline.save(group, points, *size)
-        again = make_video_again(group, requested_by="dashboard:outline")
         token = add_flash(
             "ok",
             "The field outline is saved. "
             + (
                 "The game is being processed again."
-                if again
+                if saved.again
                 else "If Soccer-Cam is working on this game, it will finish the "
                 "step it's on, then use the new outline."
             ),

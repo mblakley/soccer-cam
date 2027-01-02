@@ -6,6 +6,8 @@
 - ``published`` auto-attaches the video to the TTT game (the matched game's id
   from match_info.ini when the schedule match came from TTT). If the scheduled
   game is unavailable, the upload stays in Camera Manager for review.
+- ``field`` sends the field's outline, and a picture of it through an address that
+  TTT signs for that one file. TTT deletes the picture after a day at most.
 - ``phases`` / ``phase_verified`` write the game session found by the group
   directory name.
 
@@ -19,6 +21,7 @@ import asyncio
 import json
 import logging
 import os
+from collections.abc import Callable
 from datetime import datetime
 from hashlib import sha256
 from pathlib import Path
@@ -28,6 +31,7 @@ from video_grouper.api_integrations.ttt_api import (
     TTTApiError,
     managed_team_choices,
     select_recording_team,
+    send_picture,
 )
 from video_grouper.integrations.registry import provides
 from video_grouper.integrations.ttt_recording_time import (
@@ -41,6 +45,7 @@ from video_grouper.utils.recording_timeline import CameraSpan, PlaybackSpan, Upl
 from ..base import (
     ConfirmedGame,
     ConfirmedGames,
+    FieldLook,
     IRecordingSink,
     PublicationSaveError,
     RecordingPart,
@@ -846,6 +851,44 @@ class TTTRecordingSink(IRecordingSink):
                 ) from e
             logger.warning("TTT: attaching %s failed: %s", group_dir, e)
             return False
+
+    async def field(
+        self, group_dir: str, look: FieldLook, picture: Callable[[], bytes] | None
+    ) -> int | None:
+        from video_grouper.models import DirectoryState
+
+        state = DirectoryState(group_dir)
+        scope = state.ttt_recording_scope
+        if (
+            not state.ttt_recording_id
+            or (scope and scope.get("endpoint") != self._endpoint())
+            or not await self._signed_in()
+        ):
+            return None
+        jpeg = await asyncio.to_thread(picture) if picture else None
+        try:
+            answer = await asyncio.to_thread(
+                lambda: self._client.report_recording_field(
+                    state.ttt_recording_id,
+                    state=look.state,
+                    points=look.points,
+                    width=look.width,
+                    height=look.height,
+                    picture_bytes=len(jpeg) if jpeg else None,
+                    asked=look.asked,
+                )
+            )
+            url = answer.get("upload_url")
+            if jpeg and not url:
+                return None  # nobody can look at one there
+            if jpeg:
+                await asyncio.to_thread(
+                    send_picture, url, answer.get("upload_headers") or {}, jpeg
+                )
+            return int(answer.get("wait_seconds") or 0)
+        except Exception as e:
+            logger.warning("TTT: the field of %s was not sent: %s", group_dir, e)
+            return None
 
     async def team_game(self, group_dir: str) -> bool:
         from video_grouper.models import DirectoryState

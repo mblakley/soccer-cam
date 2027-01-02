@@ -484,15 +484,26 @@ def replacement_owed(group_dir: Path) -> dict[str, Any]:
     return {"request_id": request.request_id, "replace_upload": True}
 
 
+def _write_request(group_dir: Path, request: ReprocessRequest) -> None:
+    (Path(group_dir) / REPROCESS_REQUEST_FILENAME).write_text(
+        request.model_dump_json(exclude_none=True), encoding="utf-8"
+    )
+
+
 def make_video_again(
     group_dir: Path, *, requested_by: str, reuse_detections: bool = False
 ) -> bool:
     """Process a finished recording again and upload the new video in place of the
     old one. Returns False for a recording that is not finished: it picks up what
     changed by itself, and its video still replaces one that was uploaded before. What
-    was asked for earlier, such as steadier video, stays."""
+    was asked for earlier, such as steadier video, stays. *reuse_detections*: the ball is where
+    it was found before."""
     finished = _read_status(group_dir) in REQUEUE_TERMINAL_STATUSES
     earlier = read_reprocess_request(group_dir) or ReprocessRequest()
+    if earlier.skip_detect and not reuse_detections:
+        # The ball was searched for somewhere else in the picture.
+        earlier = earlier.model_copy(update={"skip_detect": False})
+        _write_request(group_dir, earlier)
     if not (finished or earlier.replace_upload or _video_uploaded(group_dir)):
         return False
     request = earlier.model_copy(
@@ -504,9 +515,7 @@ def make_video_again(
             "requested_by": requested_by,
         }
     )
-    (Path(group_dir) / REPROCESS_REQUEST_FILENAME).write_text(
-        request.model_dump_json(exclude_none=True), encoding="utf-8"
-    )
+    _write_request(group_dir, request)
     # Looked at again: it may have finished since.
     return nudge_to_reprocess(group_dir)
 

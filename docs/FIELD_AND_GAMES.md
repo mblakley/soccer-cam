@@ -118,6 +118,35 @@ Saving it without having moved a dot only confirms it.
 on, the pipeline notices that an earlier step would now run with other settings and goes back to it.
 When the game was uploaded before, the new video replaces that one.
 
+**From Team Tech Tools.** The team's camera managers and admins can do the same there, from a phone.
+Once `field_detect` ends, whether it found a field or not, Soccer-Cam reports the outline with one
+request, and sends one picture of the field to the address in the answer (`field_review.py`). The
+address is good for that one file. Soccer-Cam holds no key of the storage, and Team Tech Tools keeps
+the picture for a day at most.
+
+The picture is put together from 15 moments through the whole video: each pixel has its middle value,
+so whoever moves drops out and the lines stay. People who sit in one place can still be in it. It is at most 2560 pixels wide. An outline is always
+in pixels of the video, and its `width` and `height` come with it, so an answer about another video
+is refused.
+
+The answer comes as a `field_setup` request too, next to `size`:
+
+```json
+{"outline": {"points": [[x, y], ...], "width": 7680, "height": 2160}}
+{"picture": true}
+```
+
+The same outline confirms it, another one is saved and the game is processed again, both as on the
+page here (`field_outline.set_outline`). `picture` asks for a new picture, when the old one is gone.
+The check-in says `"can_set_field_outline": true` when the pipeline has a `field_detect` step. An
+answer given on the page here is reported as well, so nobody is asked twice.
+
+**Waiting for an answer** is off unless the team turns it on in Team Tech Tools. The answer to the
+report then says how long to wait (two hours). Until then, or until someone answers on either side,
+the pipeline stops before the next step and looks again every half minute, like one that waits for
+the other runtime. When the picture could not be sent, nobody could answer, so nothing waits.
+`field_setup.json` holds the end of the wait as `wait_until`.
+
 **Corners outside the picture.** The point goes where the line leaves the picture, as with outlines
 the model finds. What the planner makes of a field that is cut off like that was not measured.
 

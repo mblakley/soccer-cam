@@ -7,20 +7,12 @@ from pathlib import Path
 
 from fastapi import HTTPException, Response
 
+from video_grouper.pipeline.field_review import WIDTH, video_size
 from video_grouper.utils.video_rotation import RotatedVideoError, refuse_rotated
 
 logger = logging.getLogger(__name__)
 
-#: Wide enough to see a corner flag in a 7680-pixel panorama, small enough for a phone.
-WIDTH = 2560
-
-
-def video_size(video: Path) -> tuple[int, int]:
-    import av
-
-    with av.open(str(video)) as container:
-        stream = container.streams.video[0]
-        return stream.width, stream.height
+__all__ = ["WIDTH", "response", "still", "still_at", "video_size"]
 
 
 def still(video: Path, share: float) -> bytes:

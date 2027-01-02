@@ -54,6 +54,7 @@ DECODE_PATHS: dict[str, str] = {
     "training/field_edit_v2.py": "handles",
     # refuses
     "video_grouper/inference/ball_detector.py": "refuses",
+    "video_grouper/pipeline/field_review.py": "refuses",
     "video_grouper/pipeline/steps/field_detect.py": "refuses",
     "video_grouper/pipeline/steps/fanout.py": "refuses",
     "video_grouper/pipeline/steps/motion_analysis.py": "refuses",

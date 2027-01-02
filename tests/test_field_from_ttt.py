@@ -222,7 +222,8 @@ def test_the_check_in_says_it_only_when_the_size_is_used(tmp_path, preset, can):
     link = DeviceLinkProcessor.__new__(DeviceLinkProcessor)
     link.error_tracker = None
     assert link._health().can_set_field_size is None
-    SoccerCamApp._take_field_sizes(
+    SoccerCamApp._take_field_answers(
         SimpleNamespace(config=config, device_link_processor=link)  # type: ignore[arg-type]
     )
     assert link._health().can_set_field_size is (can or None)
+    assert link._health().can_set_field_outline is (can or None)

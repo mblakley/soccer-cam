@@ -178,6 +178,8 @@ def save_answer(
 
 @dataclass(frozen=True)
 class Saved:
+    """What keeping a size or an outline meant for the video."""
+
     #: The recording had it already, so its video stays as it is.
     same: bool
     #: The game is being processed again.
