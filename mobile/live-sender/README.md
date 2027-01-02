@@ -8,17 +8,33 @@ part of a Soccer-Cam release.
 - `CutOut` opens the picture on the phone's video chip (H.264 or H.265), cuts out the view on the graphics chip and encodes it as
   H.264 at 5 Mbps. `ViewPath` moves the view smoothly and keeps it inside the picture. A person points it with two sliders, or it
   follows the play by itself.
+- "Straighten the picture" (on by default) makes the view look like a normal camera's: straight lines stay straight instead of
+  bending towards the ends. It is done on the graphics chip in the same step as the cut-out (`Dewarp`), with the model of
+  `video_grouper/inference/cylindrical_view.py`: the panorama is 180 degrees wide with equal steps of angle both ways, and the
+  view is a full perspective one. It only acts on a picture at least three times as wide as high (Duo 3); others are cut out as
+  before. Untick it if it misbehaves: the picture is then cut out exactly as before, also during a stream.
+- "Camera looks down" (20 degrees to start, 0 to 35) depends on how the camera is mounted. If the far touchline slopes when the
+  view looks towards an end, move the slider until it is level. It also acts during a stream.
+- The straightened view shows nothing from outside the camera's picture. Its widest is about 80 degrees across (before: 90),
+  and towards the ends it zooms in by itself, to about 62 degrees at 20 degrees of tilt, because the picture is not high enough
+  there. Points for following the play are tapped on the camera's picture as before.
 - Following the play: `Scout` opens the camera's small stream as well and `PlayFinder` finds the most movement on the field in it,
   four times a second and without a model. Meanwhile `HoldBack` keeps the full picture for 5 seconds, still encoded, so the view is
   there when the play arrives. Viewers see everything 5 seconds later. Stop lets
   those last 5 seconds out before it ends; a second tap ends at once, and without internet it ends by itself after 15 seconds. A person marks the field once with six taps (`Outline`);
-  moving a slider takes the view over. If the small stream fails, the view stays where it is and the live stream goes on.
+  moving a slider takes the view over. While it follows, the view shows nothing left or right of the marked field
+  and zooms in for that; a field narrower than the closest view is held in the middle. If the small stream fails, the view stays where it is and the live stream goes on.
 - `PhoneTest` ("Test this phone") runs a generated 7680x2160 clip through the cut-out for 100 minutes and notes speed, delay,
   battery and heat every minute. It needs no camera and sends nothing, so it says nothing about Wi-Fi or mobile internet.
 - "Camera over Wi-Fi, stream over mobile data" is for a field: the phone is on a Wi-Fi that has the camera but no internet.
-  `PhoneRoute` ties each connection to its own network. If one is missing, the connection fails and the app says why; it never
-  switches to the other one. Before a stream starts, the app tries both sides and shows "NOT STREAMING" with the reason if one
+  `PhoneRoute` ties each connection to its own network. If one is missing, the connection fails and the app says why; ticked, it
+  never switches to the other one. Before a stream starts, the app tries both sides and shows "NOT STREAMING" with the reason if one
   does not answer. The screen shows about how much mobile data the stream has used. Switch a VPN off first.
+- Unticked, and with the phone on a Wi-Fi (no VPN), the camera is reached over that Wi-Fi and the stream goes over it too. Mobile
+  data is the reserve (`Fallback`): it is used when the Wi-Fi can't connect, or when a connection over it is lost within a minute of
+  beginning. The status then says "(mobile data)". It goes back to trying the Wi-Fi after the next lost connection.
+- A sign at the top says "LIVE" with the time, in red, only while pictures are really going out, and "Starting", "Reconnecting"
+  or "NOT STREAMING" otherwise. The notification says the same.
 - Each side reconnects by itself, also when a mobile connection dies without an error: after 6 seconds without one picture getting
   through, the app connects again.
 - When the mobile connection gets slow, the cut-out drops straight to what gets through (5, 3, 1.75, 1 or 0.6 Mbps) and tries higher
@@ -26,11 +42,17 @@ part of a Soccer-Cam release.
   falls more than 4 seconds behind, pictures are left out up to the next complete one, so the stream stays close to live. Passed on
   unchanged, a stream can only leave pictures out.
 - The camera's recording is not touched: the app only reads a stream and changes no camera setting.
-- The camera password and the stream key are typed on the phone and are not saved. For a Reolink camera its number address is
-  enough, and for YouTube the stream key; other cameras and servers need the full address.
+- What is typed and ticked is kept on the phone: the camera's address and user name, the checkboxes and sliders, and, encrypted
+  with a key in the Android Keystore, the stream key or address (`Vault`). The app takes no part in backups. The camera password
+  and the router's admin password are not saved: they are asked for once each time the app runs. The field's six marks are kept for
+  12 hours, for the same game.
+- For a Reolink camera its number address is enough, and for YouTube the stream key; other cameras and servers need the full address.
 
 ## Limits
 
+- Straightening is a first version: it has been checked by sums and on drawn grids, not yet on a real field. The camera's two
+  pictures are taken as one even panorama (no correction for either lens or the join), and the camera is taken to hang level
+  from side to side. The 20 degrees is a starting value, not a measured one.
 - H.264 or H.265 video and AAC sound. The full picture of a Reolink Duo 3 (7680x2160, H.265) needs a phone whose video chip opens
   it; many stop at 4096 pixels wide, and the app then says so. Its small stream is 1536x432 H.264.
 - When the camera's Wi-Fi or the phone's video chip is too slow, pictures are left out up to the next complete one. The app does not
@@ -44,6 +66,28 @@ part of a Soccer-Cam release.
 - Following was chosen on recorded games and has been tried on a phone only with a made-up game (Pixel 5a, 4096x1152): not yet with a
   real camera, not with 7680x2160, and not for a whole game. It follows movement, not the ball: a long pass or a keeper alone with the
   ball can be outside the view.
+
+## Using the place's Wi-Fi
+
+For a GL.iNet travel router with software 4.x (written for the GL-SFT1200), with the phone and the camera on the router. The
+router joins the Wi-Fi of the place ("repeater") and shares it, so that the stream can go over it instead of mobile data.
+
+1. Stop the stream, switch a VPN off, and have the phone on the router's Wi-Fi.
+2. Tap "Use this place's Wi-Fi", type the router's admin password and log in.
+3. Tap the Wi-Fi of the place, type its password if it has one, and tap Join. The router's own Wi-Fi may drop while it does. If
+   the phone moves to another Wi-Fi, the app says which one to join again, and carries on by itself when it is back.
+4. When it says "Done", tap "Stream over this Wi-Fi", which unticks the mobile data box. "Disconnect the router from this Wi-Fi"
+   undoes it.
+
+- `Router` talks to the router at the Wi-Fi's gateway address, `http://<gateway>/rpc`, and changes nothing but which Wi-Fi the
+  router uses. The router stays the camera's router, so the camera goes on recording as before. It refuses to join in any other
+  mode than router mode.
+- Not possible: a Wi-Fi that wants a sign-in on a web page (the app says there is no internet), one with a user name, a hidden one,
+  and one whose addresses are the same as the router's (192.168.8.x): the app has the router leave it again.
+- An app cannot keep a phone on a Wi-Fi without internet. Switching off Auto-connect for other networks at the field helps.
+- The router remembers a Wi-Fi it joined, with its password, and may join it again by itself. Disconnecting stops that until the
+  next join; to forget the network altogether, use the router's web page.
+- Written from the router's software (4.8) and tried once on a real router: joining worked.
 
 ## Lining up the camera's two pictures
 

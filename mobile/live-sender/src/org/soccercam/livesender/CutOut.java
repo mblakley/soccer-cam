@@ -25,7 +25,8 @@ import java.util.ArrayDeque;
 
 /**
  * Opens the camera's picture on the phone's video chip, cuts out the view and encodes it again as
- * H.264. The picture stays in graphics memory all the way. Everything runs on one thread.
+ * H.264. The picture stays in graphics memory all the way. Everything runs on one thread. A
+ * panorama is also straightened in the same step ({@link Dewarp}), unless that is switched off.
  */
 final class CutOut implements Relay.VideoStage {
     private static final int MAX_WAITING = 40;
@@ -37,10 +38,23 @@ final class CutOut implements Relay.VideoStage {
     private static final String FRAGMENT = "#extension GL_OES_EGL_image_external : require\n"
             + "precision highp float; uniform samplerExternalOES s; varying vec2 v; void main() { gl_FragColor = texture2D(s, v); }";
 
+    /** Each point of the view has a direction; where the camera saw it is found for each pixel. */
+    private static final String STRAIGHT_VERTEX = "attribute vec4 p; uniform mat3 turn; uniform vec2 half_; varying vec3 d;"
+            + "void main() { gl_Position = p; d = turn * vec3(p.x * half_.x, -p.y * half_.y, 1.0); }";
+    /** The same sums as Dewarp.source. */
+    private static final String STRAIGHT_FRAGMENT = "#extension GL_OES_EGL_image_external : require\n"
+            + "precision highp float; uniform samplerExternalOES s; uniform mat4 m; uniform vec2 picture; varying vec3 d;"
+            + "void main() { vec2 a = vec2(atan(d.x, d.z), atan(d.y, length(d.xz))) / picture + 0.5;"
+            + "gl_FragColor = texture2D(s, (m * vec4(a.x, 1.0 - a.y, 0.0, 1.0)).xy); }";
+
     /** The chip and the sizes, for the test result. */
     final String about;
     private final Relay.VideoOut out;
     private final ViewPath path;
+    private final Relay.CutSettings settings;
+    /** Null when the picture is no panorama. */
+    private final Dewarp dewarp;
+    private final float[] pictureAngles = new float[2];
     private final HandlerThread thread = new HandlerThread("cut-out");
     private final Handler handler;
     private final ArrayDeque<Frame> waiting = new ArrayDeque<>();
@@ -68,12 +82,14 @@ final class CutOut implements Relay.VideoStage {
     private Surface decoderSurface;
     private SurfaceTexture texture;
     private int program;
+    private int straight;
     private final float[] matrix = new float[16];
     private final FloatBuffer corners = floats(-1, -1, 1, -1, -1, 1, 1, 1);
     private final FloatBuffer cut = floats(0, 0, 0, 0, 0, 0, 0, 0);
 
     CutOut(Relay.Headers source, Relay.CutSettings settings, Relay.VideoOut out) throws IOException {
         this.out = out;
+        this.settings = settings;
         PictureSize size = PictureSize.of(source.sps, source.hevc);
         MediaFormat in = MediaFormat.createVideoFormat(source.hevc ? "video/hevc" : "video/avc", size.width, size.height);
         String name = new MediaCodecList(MediaCodecList.REGULAR_CODECS).findDecoderForFormat(in);
@@ -100,6 +116,10 @@ final class CutOut implements Relay.VideoStage {
         to.setInteger(MediaFormat.KEY_PRIORITY, 0);
 
         path = new ViewPath(size.width, size.height, settings.width, settings.height);
+        dewarp = Dewarp.applies(size.width, size.height)
+                ? new Dewarp(size.width, size.height, settings.width, settings.height) : null;
+        pictureAngles[0] = (float) Math.PI;
+        pictureAngles[1] = (float) (Math.PI * size.height / size.width);
         settings.path = path;
         settings.apply();
         thread.start();
@@ -155,15 +175,7 @@ final class CutOut implements Relay.VideoStage {
         if (!EGL14.eglMakeCurrent(display, target, target, context)) {
             throw new IllegalStateException("No graphics");
         }
-        program = GLES20.glCreateProgram();
-        attach(GLES20.GL_VERTEX_SHADER, VERTEX);
-        attach(GLES20.GL_FRAGMENT_SHADER, FRAGMENT);
-        GLES20.glLinkProgram(program);
-        int[] ok = new int[1];
-        GLES20.glGetProgramiv(program, GLES20.GL_LINK_STATUS, ok, 0);
-        if (ok[0] == 0) {
-            throw new IllegalStateException("No shader");
-        }
+        program = program(VERTEX, FRAGMENT);
         int[] id = new int[1];
         GLES20.glGenTextures(1, id, 0);
         GLES20.glBindTexture(GLES11Ext.GL_TEXTURE_EXTERNAL_OES, id[0]);
@@ -174,7 +186,20 @@ final class CutOut implements Relay.VideoStage {
         GLES20.glViewport(0, 0, width, height);
     }
 
-    private void attach(int type, String text) {
+    private static int program(String vertex, String fragment) {
+        int program = GLES20.glCreateProgram();
+        attach(program, GLES20.GL_VERTEX_SHADER, vertex);
+        attach(program, GLES20.GL_FRAGMENT_SHADER, fragment);
+        GLES20.glLinkProgram(program);
+        int[] ok = new int[1];
+        GLES20.glGetProgramiv(program, GLES20.GL_LINK_STATUS, ok, 0);
+        if (ok[0] == 0) {
+            throw new IllegalStateException("No shader");
+        }
+        return program;
+    }
+
+    private static void attach(int program, int type, String text) {
         int shader = GLES20.glCreateShader(type);
         GLES20.glShaderSource(shader, text);
         GLES20.glCompileShader(shader);
@@ -275,17 +300,13 @@ final class CutOut implements Relay.VideoStage {
         texture.getTransformMatrix(matrix);
         long nanos = texture.getTimestamp();
         ViewPath.Box box = path.at(nanos / 1_000_000);
-        float left = (float) box.left;
-        float right = (float) box.right;
-        float top = (float) (1 - box.top);
-        float bottom = (float) (1 - box.bottom);
-        cut.position(0);
-        cut.put(new float[] {left, bottom, right, bottom, left, top, right, top}).position(0);
-        GLES20.glUseProgram(program);
-        GLES20.glUniformMatrix4fv(GLES20.glGetUniformLocation(program, "m"), 1, false, matrix, 0);
-        points("p", corners);
-        points("t", cut);
-        GLES20.glDrawArrays(GLES20.GL_TRIANGLE_STRIP, 0, 4);
+        if (dewarp != null && settings.straighten) {
+            if (!drawStraight(box)) {
+                return;
+            }
+        } else {
+            drawFlat(box);
+        }
         EGLExt.eglPresentationTimeANDROID(display, target, nanos);
         if (!EGL14.eglSwapBuffers(display, target)) {
             fail("The phone stopped drawing");
@@ -295,7 +316,42 @@ final class CutOut implements Relay.VideoStage {
         nextPicture();
     }
 
-    private void points(String name, FloatBuffer values) {
+    /** The box as it is in the camera's picture. */
+    private void drawFlat(ViewPath.Box box) {
+        float left = (float) box.left;
+        float right = (float) box.right;
+        float top = (float) (1 - box.top);
+        float bottom = (float) (1 - box.bottom);
+        cut.position(0);
+        cut.put(new float[] {left, bottom, right, bottom, left, top, right, top}).position(0);
+        GLES20.glUseProgram(program);
+        GLES20.glUniformMatrix4fv(GLES20.glGetUniformLocation(program, "m"), 1, false, matrix, 0);
+        points(program, "p", corners);
+        points(program, "t", cut);
+        GLES20.glDrawArrays(GLES20.GL_TRIANGLE_STRIP, 0, 4);
+    }
+
+    private boolean drawStraight(ViewPath.Box box) {
+        if (straight == 0) {
+            try {
+                straight = program(STRAIGHT_VERTEX, STRAIGHT_FRAGMENT);
+            } catch (IllegalStateException e) {
+                fail("The phone can't straighten the picture: untick Straighten the picture");
+                return false;
+            }
+        }
+        Dewarp.View view = dewarp.view(box, settings.tilt, path.within());
+        GLES20.glUseProgram(straight);
+        GLES20.glUniformMatrix4fv(GLES20.glGetUniformLocation(straight, "m"), 1, false, matrix, 0);
+        GLES20.glUniformMatrix3fv(GLES20.glGetUniformLocation(straight, "turn"), 1, false, view.turn, 0);
+        GLES20.glUniform2f(GLES20.glGetUniformLocation(straight, "half_"), (float) view.halfX, (float) view.halfY);
+        GLES20.glUniform2fv(GLES20.glGetUniformLocation(straight, "picture"), 1, pictureAngles, 0);
+        points(straight, "p", corners);
+        GLES20.glDrawArrays(GLES20.GL_TRIANGLE_STRIP, 0, 4);
+        return true;
+    }
+
+    private void points(int program, String name, FloatBuffer values) {
         int at = GLES20.glGetAttribLocation(program, name);
         GLES20.glEnableVertexAttribArray(at);
         GLES20.glVertexAttribPointer(at, 2, GLES20.GL_FLOAT, false, 0, values);

@@ -24,6 +24,18 @@ interface Job {
     /** What the person sees. */
     String text();
 
+    /** Whether viewers are getting pictures, for the sign at the top of the screen. */
+    enum Air { NONE, STARTING, LIVE, RECONNECTING, FAILED }
+
+    default Air air() {
+        return Air.NONE;
+    }
+
+    /** How long ago the first picture went out. */
+    default long airMs() {
+        return 0;
+    }
+
     /** True once nothing is left to do, so that the phone may sleep again. */
     default boolean finished() {
         return false;

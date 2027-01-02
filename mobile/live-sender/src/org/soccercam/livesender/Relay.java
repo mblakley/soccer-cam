@@ -61,10 +61,15 @@ final class Relay implements Job {
         static final int BITS_PER_SECOND = 5_000_000;
         final int bitsPerSecond;
         volatile ViewPath path;
+        /** Show a panorama as a normal camera would, and how far that camera looks down. */
+        volatile boolean straighten = true;
+        volatile int tilt = Dewarp.TILT;
         private volatile double x = 0.5;
         private volatile double y = 0.5;
         private volatile double zoom;
         private volatile boolean following;
+        /** Where the marked field is; while following, the view stays on it. */
+        volatile double[] field;
 
         CutSettings(int width, int height, int bitsPerSecond) {
             this.width = width;
@@ -117,6 +122,7 @@ final class Relay implements Job {
             ViewPath to = path;
             if (to != null) {
                 to.settle(following ? ViewPath.FOLLOW_SETTLE_MS : ViewPath.SETTLE_MS);
+                to.within(following ? field : null);
                 to.lookAt(x, y, zoom);
             }
         }
@@ -148,6 +154,9 @@ final class Relay implements Job {
     /** Why the stream was not started; null when both sides answered. */
     private volatile String problem;
     private volatile long firstSentMs;
+    private volatile long lastPictureMs;
+    /** Without a picture going out for this long, the stream is not live. */
+    private static final long LIVE_MS = 3_000;
     /** After this long without getting one picture out, the connection is dead, whatever Android says. */
     long stuckMs = 6_000;
     /** Ending in order may take this much longer than the video is held back; then it ends anyway. */
@@ -518,6 +527,7 @@ final class Relay implements Job {
                         writingSince = now();
                         to.send(frame, lastVideo);
                         framesSent++;
+                        lastPictureMs = now();
                     } else if (time >= 0) {
                         // The camera's own sound times jitter and sometimes repeat: space the blocks evenly,
                         // and go back to the camera's time only after a gap or real drift.
@@ -539,6 +549,7 @@ final class Relay implements Job {
                 }
             } catch (IOException | RuntimeException e) {
                 internetState = "Lost: " + (stuck ? "nothing got through for " + stuckMs / 1000 + " seconds" : reason(e));
+                internetRoute.lost();
             } finally {
                 writingSince = 0;
                 stuck = false;
@@ -587,6 +598,25 @@ final class Relay implements Job {
                 return;
             }
         }
+    }
+
+    @Override
+    public Air air() {
+        if (problem != null) {
+            return Air.FAILED;
+        }
+        if (stopped || ended) {
+            return Air.NONE;
+        }
+        if (firstSentMs == 0) {
+            return Air.STARTING;
+        }
+        return internetState.equals("Sending") && now() - lastPictureMs < LIVE_MS ? Air.LIVE : Air.RECONNECTING;
+    }
+
+    @Override
+    public long airMs() {
+        return firstSentMs == 0 ? 0 : now() - firstSentMs;
     }
 
     @Override

@@ -25,6 +25,9 @@ interface Route {
         return false;
     }
 
+    /** Says that a connection made this way has died. */
+    default void lost() {}
+
     /** Ends every wait and gives the network back. */
     default void close() {}
 }

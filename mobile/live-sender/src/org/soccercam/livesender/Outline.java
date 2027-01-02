@@ -43,6 +43,24 @@ final class Outline {
         return top <= bottom ? new double[] {top, bottom} : null;
     }
 
+    /** Left, top, right and bottom of what `field` marked, as parts of the picture, or null when nothing is. */
+    static double[] bounds(boolean[] field) {
+        int left = WIDTH;
+        int top = HEIGHT;
+        int right = -1;
+        int bottom = -1;
+        for (int i = 0; i < field.length; i++) {
+            if (field[i]) {
+                left = Math.min(left, i % WIDTH);
+                right = Math.max(right, i % WIDTH);
+                top = Math.min(top, i / WIDTH);
+                bottom = Math.max(bottom, i / WIDTH);
+            }
+        }
+        return right < 0 ? null
+                : new double[] {(double) left / WIDTH, (double) top / HEIGHT, (right + 1.0) / WIDTH, (bottom + 1.0) / HEIGHT};
+    }
+
     /** The field for PlayFinder: 480x135, true where movement counts. */
     static boolean[] field(double[][] p) {
         boolean[] inside = new boolean[WIDTH * HEIGHT];

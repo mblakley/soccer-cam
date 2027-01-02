@@ -26,21 +26,28 @@ public final class SendService extends Service {
     private WifiManager.WifiLock wifi;
     private final Handler handler = new Handler(Looper.getMainLooper());
     private Job running;
+    private Job.Air shownAir = Job.Air.NONE;
     private int seconds;
 
-    /** With `split`, the camera is reached only over Wi-Fi and the stream leaves only over mobile data. */
+    /**
+     * With `split`, the camera is reached only over Wi-Fi and the stream leaves only over mobile data. Without it, on a Wi-Fi, the
+     * camera is still reached over that Wi-Fi, and the stream goes over it too, or over mobile data when the Wi-Fi fails.
+     */
     static Relay relay(Context context, String camera, String destination, RtspSource.Login login, boolean cut, boolean split) {
-        return new Relay(camera, destination, login, cut ? (from, out) -> new CutOut(from, VIEW, out) : null,
-                toCamera(context, split), split ? new PhoneRoute(context, true) : Route.ANY);
+        Route out = split ? new PhoneRoute(context, true)
+                : PhoneRoute.onWifi(context) ? new Fallback(new PhoneRoute(context, false), new PhoneRoute(context, true)) : Route.ANY;
+        return new Relay(camera, destination, login, cut ? (from, to) -> new CutOut(from, VIEW, to) : null,
+                toCamera(context, split), out);
     }
 
     static Route toCamera(Context context, boolean split) {
-        return split ? new PhoneRoute(context, false) : Route.ANY;
+        return split || PhoneRoute.onWifi(context) ? new PhoneRoute(context, false) : Route.ANY;
     }
 
     /** Lets the relay follow the play by itself: `small` is the camera's small stream, `field` where the field is in it. */
     static Relay following(Context context, Relay relay, String small, RtspSource.Login login, boolean split, boolean[] field) {
         relay.follower = new Scout(small, login, toCamera(context, split), SmallStream::read, field, VIEW);
+        VIEW.field = Outline.bounds(field);
         VIEW.following(true);
         return relay;
     }
@@ -67,13 +74,7 @@ public final class SendService extends Service {
     public int onStartCommand(Intent intent, int flags, int startId) {
         getSystemService(NotificationManager.class).createNotificationChannel(
                 new NotificationChannel(CHANNEL, getString(R.string.app_name), NotificationManager.IMPORTANCE_LOW));
-        startForeground(1, new Notification.Builder(this, CHANNEL)
-                .setSmallIcon(R.drawable.icon)
-                .setContentTitle(getString(job instanceof PhoneTest ? R.string.testing : R.string.sending))
-                .setContentIntent(PendingIntent.getActivity(this, 0, new Intent(this, MainActivity.class),
-                        PendingIntent.FLAG_IMMUTABLE))
-                .setOngoing(true)
-                .build());
+        startForeground(1, notification(Job.Air.NONE, 0));
         if (job == null) {
             stopSelf();
             return START_NOT_STICKY;
@@ -91,7 +92,30 @@ public final class SendService extends Service {
         return START_NOT_STICKY;
     }
 
+    /** With the stream live, the notification says so, in red, and counts the time. */
+    private Notification notification(Job.Air air, long airMs) {
+        int title = job instanceof PhoneTest ? R.string.testing : air == Job.Air.STARTING ? R.string.air_starting
+                : air == Job.Air.RECONNECTING ? R.string.air_reconnecting : R.string.sending;
+        Notification.Builder builder = new Notification.Builder(this, CHANNEL)
+                .setSmallIcon(R.drawable.icon)
+                .setContentTitle(air == Job.Air.LIVE ? getString(R.string.air_live, "") : getString(title))
+                .setContentIntent(PendingIntent.getActivity(this, 0, new Intent(this, MainActivity.class),
+                        PendingIntent.FLAG_IMMUTABLE))
+                .setOnlyAlertOnce(true)
+                .setOngoing(true);
+        if (air == Job.Air.LIVE) {
+            builder.setColor(0xffc00000).setColorized(true).setShowWhen(true).setUsesChronometer(true)
+                    .setWhen(System.currentTimeMillis() - airMs);
+        }
+        return builder.build();
+    }
+
     private void log() {
+        Job.Air air = running.air();
+        if (air != shownAir) {
+            shownAir = air;
+            getSystemService(NotificationManager.class).notify(1, notification(air, running.airMs()));
+        }
         boolean finished = running.finished();
         if (finished || seconds++ % 5 == 0) {
             Log.i("SoccerCamLive", running.summary());
