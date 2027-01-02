@@ -23,6 +23,7 @@ import time
 from collections import defaultdict
 from pathlib import Path
 
+from training.data_prep import game_use
 from training.data_prep.organize_dataset import parse_tile_filename
 
 logger = logging.getLogger(__name__)
@@ -239,6 +240,10 @@ def _build_tile_indices(
     skipped = len(game_splits) - len(game_list)
     if skipped:
         logger.info("Skipping %d futsal games", skipped)
+    for game_id in list(game_list):
+        if why := game_use.refusal(game_id):
+            logger.info("Leaving out %s", why)
+            game_list.remove(game_id)
     logger.info("Scanning %d games across splits: %s", len(game_list), splits)
     results = []
 

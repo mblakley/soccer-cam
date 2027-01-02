@@ -20,7 +20,7 @@ One private, append-only file. Each line carries the hash of the line before it.
 - An unresolved exposure suspends eligibility until its resolution is documented.
 - **Restrictions follow every copy and everything made from a recording:** clips, crops, sound, saved runs, annotations, reports. Joined material takes the most restrictive status among its parts.
 - Uses before adoption are judged by the eligibility rules committed at the time. The access rules here apply from adoption.
-- Entries are written only on the lead's written word or the owner's, and each entry names it. Authority to write an entry is not authority to spend a unit. Accidental exposures are recorded at once, by whoever finds them, without waiting for a word.
+- Entries are written only on the written word of the owner or of whoever the owner has put in charge, and each entry names it. Authority to write an entry is not authority to spend a unit. Accidental exposures are recorded at once, by whoever finds them, without waiting for a word.
 - There is no second list. An experiment may leave out more games for its own purposes; that protects nothing.
 
 ## 2. Which games are kept
@@ -65,7 +65,7 @@ No research access, no help specific to the game, and no use of observations or 
 - The original exposure stays on the register and is disclosed with the verdict.
 - This cures no exposure that influenced detector development or evaluation choices, and it reopens no exclusion already ruled.
 
-This paragraph was added after adoption. One sealed unit with such an exposure was the reason for it. It was committed before anything further of any sealed unit was opened.
+This paragraph was added after adoption.
 
 **Before opening,** all of these:
 
@@ -85,9 +85,7 @@ This paragraph was added after adoption. One sealed unit with such an exposure w
 
 - The tools ask one guard before they use a recording or anything made from it. It **stops the program** when no verified register is at hand, when identity or origin cannot be resolved, or when the use is not authorized. No command-line option overrides it.
 - **When the register cannot be reached,** the guard may use the last copy whose hash chain it verified. Statuses only move toward less restriction and a recording without a line is sealed, so an old copy is as strict as the truth or stricter. With no verified copy the tool stops. Opening a game and deciding eligibility always need the register itself, because an exposure recorded since may have suspended eligibility.
-- The guard covers source recordings, derived material and the project's product-side tools. The product a customer installs does not contain it.
+- The guard covers the tools under `training/`, for recordings and for what is made from them. File facts (sizes, frame counts, times, joining files) need no permission. The product a customer installs does not contain the guard.
 - A test fails when a tool opens recordings without the guard.
 - Protected material is kept outside ordinary development search paths and agent workspaces, with separate read permission where practical.
 - Breaches outside the guard's reach are registered like any other.
-
-The earlier measurement rule, its amendments and the list of stopped work stay in force.

@@ -44,9 +44,17 @@ SET_PAGES = {
 INPUT_PAGES = {"fieldv2", "phasesv2", "game-phases", "field-boundary"}
 
 
+def _why_not(what, use: str) -> str | None:
+    try:
+        why = game_use.refusal(what, use)
+    except game_use.RegisterError as e:
+        return f"No game can be opened: the register of game use: {e}"
+    return why and f"Kept for testing: {why}"
+
+
 def _refuse(what, use: str) -> None:
-    if why := game_use.refusal(what, use):
-        raise HTTPException(403, f"Kept for testing: {why}")
+    if why := _why_not(what, use):
+        raise HTTPException(403, why)
 
 
 def keep_sealed_games_closed(request: Request) -> None:
@@ -81,8 +89,8 @@ class NoCacheStaticMiddleware(BaseHTTPMiddleware):
     async def dispatch(self, request: Request, call_next):
         parts = [p for p in request.url.path.split("/") if p]
         if parts[:2] == ["static", "far_ctx"] and len(parts) > 2:
-            if why := game_use.refusal(FAR_LABEL_DIR / parts[2], "count"):
-                return JSONResponse({"detail": f"Kept for testing: {why}"}, 403)
+            if why := _why_not(FAR_LABEL_DIR / parts[2], "count"):
+                return JSONResponse({"detail": why}, 403)
         response = await call_next(request)
         if request.url.path.startswith("/static") or request.url.path == "/sw.js":
             response.headers["Cache-Control"] = "no-cache, no-store, must-revalidate"

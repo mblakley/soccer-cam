@@ -49,9 +49,23 @@ class Orchestrator:
             set()
         )  # games where sonnet_qa found no candidates (skip re-enqueue)
         self._last_qa_game: str | None = None  # round-robin continuous QA
+        self._left_out: set[str] = set()  # refused games already said in the log
+
+    def _kept_for_testing(self, game_id: str, use: str = "develop") -> bool:
+        """Whether the register of game use refuses this game; said once in the log. Without a
+        readable register it raises, and the whole tick fails."""
+        why = game_use.refusal(game_id, use)
+        if why and why not in self._left_out:
+            self._left_out.add(why)
+            logger.warning("No work is made: %s", why)
+        return why is not None
 
     def run(self, once: bool = False):
         """Main orchestrator loop. Requires API server to be running separately."""
+        try:
+            game_use.current()
+        except game_use.RegisterError as e:
+            raise SystemExit(f"refused: the register of game use: {e}") from None
         logger.info(
             "Orchestrator starting (interval=%ds, dry_run=%s)",
             self.cfg.orchestrator.check_interval,
@@ -310,8 +324,8 @@ class Orchestrator:
 
         for game in games:
             game_id = game["game_id"]
-            if game_use.refusal(game_id):
-                continue  # kept for testing, or not registered: no work is made from it
+            if self._kept_for_testing(game_id):
+                continue
             state = game["pipeline_state"]
 
             attempts = game.get("pipeline_attempts", 0)
@@ -432,7 +446,7 @@ class Orchestrator:
                 pass  # last game no longer eligible, start from top
 
         for game in eligible:
-            if game_use.refusal(game["game_id"]):
+            if self._kept_for_testing(game["game_id"]):
                 continue
             if self.api.has_active_item("sonnet_qa", game["game_id"]):
                 continue
@@ -547,7 +561,7 @@ class Orchestrator:
         self._last_train_time = time.time()
 
         trainable = [
-            g for g in trainable if not game_use.refusal(g["game_id"], "train")
+            g for g in trainable if not self._kept_for_testing(g["game_id"], "train")
         ]
         game_ids = [g["game_id"] for g in trainable]
         val_games = game_ids[:1]

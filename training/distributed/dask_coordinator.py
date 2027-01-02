@@ -21,8 +21,6 @@ from pathlib import Path
 
 from dask.distributed import Client, LocalCluster
 
-from training.data_prep import game_use
-
 logging.basicConfig(
     level=logging.INFO,
     format="%(asctime)s %(levelname)s [coordinator] %(message)s",
@@ -93,7 +91,12 @@ def tile_segment(video_path, game_id, tiles_base, frame_interval):
     Encodes tiles as JPEG in memory, writes to share via background thread.
     No temp files on disk.
     """
-    game_use.require(game_id)
+    try:
+        from training.data_prep import game_use
+    except ImportError:  # a node has only the copied files
+        import game_use
+    game_use.check(game_id)
+
     import logging
     import queue
     import socket

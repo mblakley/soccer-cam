@@ -690,10 +690,13 @@ def held_set_frames(
     set_dir, holdout: HoldOut, *, registry_path=REGISTRY
 ) -> set[int] | None:
     """For tools that train on a set's own frames: the ``frame_idx`` values to leave out of this
-    set, or ``None`` to leave out the whole set (a test set, or it or its game is held out). Raises when a
+    set, or ``None`` to leave out the whole set (a test set, or it or its game is held out, or the register of
+    game use keeps its game from training). Raises when a
     hold-out is given and the set's frames cannot be checked against it."""
     set_dir = Path(set_dir)
     if is_test_set(set_dir.name):  # whatever the hold-out says
+        return None
+    if game_use.refusal(set_dir, "train"):  # nor this, for what the set's record names
         return None
     tests = _copied_from_tests(set_dir, registry_path)
     if not holdout:
@@ -704,9 +707,7 @@ def held_set_frames(
     manifest = json.loads((set_dir / "manifest.json").read_text(encoding="utf-8-sig"))
     try:
         game = find_game(manifest, registry)
-        if game["game_id"] in holdout.games or game_use.refusal(
-            game["game_id"], "train"
-        ):
+        if game["game_id"] in holdout.games:
             return None
         copies = any(
             answer.get("copied_from")

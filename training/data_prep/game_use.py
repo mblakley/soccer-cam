@@ -44,8 +44,6 @@ import re
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from video_grouper.utils.locking import FileLock
-
 #: From most to least protected.
 STATUSES = ("SEALED", "MEASUREMENT", "DEVELOPMENT", "TRAINING")
 RECORDS = ("use", "exposure", "finding", "eligibility")
@@ -274,14 +272,13 @@ def recordings_of(reg: Register, what) -> set[str]:
 
 
 def refusal(what, use: str = "develop") -> str | None:
-    """Why ``what`` may not be used this way, or ``None`` when it may. For a server, which answers
-    instead of stopping; a tool calls :func:`require`."""
+    """Why ``what`` may not be used this way, or ``None`` when it may. For a tool that leaves such a
+    game out and goes on, and for a server; any other tool calls :func:`require`. Without a readable
+    register it raises :class:`RegisterError`: then no game may be used, which is not a reason to
+    leave them out one by one."""
     if use not in ALLOWED:
         raise ValueError(f"unknown use {use!r}")
-    try:
-        reg = current()
-    except RegisterError as e:
-        return f"the register of game use: {e}"
+    reg = current()
     found = recordings_of(reg, what)
     if not found:
         return f"{what}: cannot tell which recording it belongs to"
@@ -308,9 +305,19 @@ def held_out() -> frozenset[str]:
 
 def require(what, use: str = "develop") -> None:
     """Stop the program unless the register allows this use of ``what`` (a game id or a path)."""
-    why = refusal(what, use)
+    try:
+        why = refusal(what, use)
+    except RegisterError as e:
+        why = f"the register of game use: {e}"
     if why:
         raise Refused(f"refused: {why} (training/docs/HOLDOUT-POLICY.md)")
+
+
+def check(what, use: str = "develop") -> None:
+    """:func:`require` for a job of a worker: an ordinary error, so that the worker marks the job
+    failed and goes on with the others."""
+    if why := refusal(what, use):
+        raise PermissionError(f"refused: {why} (training/docs/HOLDOUT-POLICY.md)")
 
 
 def chained(rows: list[dict], head: str = FIRST) -> bytes:
@@ -329,6 +336,9 @@ def chained(rows: list[dict], head: str = FIRST) -> bytes:
 def add(register: Path, rows: list[dict], *, create: bool = False) -> Register:
     """Append ``rows``, or nothing if any of them breaks a rule. What is already in the file is never
     written again. ``create`` starts a register, and only where no file is."""
+    # only the writer needs it: a worker that reads gets this file without the product's package
+    from video_grouper.utils.locking import FileLock
+
     HOME.mkdir(parents=True, exist_ok=True)
     # the lock lies here, not beside the register: nothing but the register is written there
     with FileLock(str(HOME / "register"), timeout=30):

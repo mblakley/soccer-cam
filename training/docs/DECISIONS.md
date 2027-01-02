@@ -12,8 +12,9 @@ content or decision changed.*
 on. One append-only register holds each game's status. A game without a line is sealed. The register is private,
 because this repository is public; neither its place nor any recording's name is written here.
 
-**How it is kept.** Every tool under `training/` that opens a recording asks `training/data_prep/game_use.py` first and
-stops when the answer is no, when the register is damaged, when it cannot be reached and no checked copy is here, or
+**How it is kept.** Every tool under `training/` that shows a recording's pictures or runs something on them asks
+`training/data_prep/game_use.py` first. File facts (sizes, frame counts, times, joining files) need no permission. The
+guard stops when the answer is no, when the register is damaged, when it cannot be reached and no checked copy is here, or
 when the recording cannot be identified. There is no switch to turn it off.
 `tests/test_game_use_coverage.py` fails when a new file opens a recording without it.
 

@@ -10,6 +10,8 @@ import logging
 from dataclasses import dataclass
 from pathlib import Path
 
+from training.data_prep import game_use
+
 logger = logging.getLogger(__name__)
 
 
@@ -54,6 +56,7 @@ def ingest_annotations(
 
     with open(manifest_path) as f:
         manifest = json.load(f)
+    game_use.check(manifest["game_id"])
     with open(results_path) as f:
         results = json.load(f)
 

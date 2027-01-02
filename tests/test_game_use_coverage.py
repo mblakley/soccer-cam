@@ -64,7 +64,9 @@ def test_every_file_that_opens_a_recording_is_guarded():
 def test_the_named_callers_are_guarded():
     for how in NOT_GUARDED.values():
         if how.startswith("caller:"):
-            assert "game_use.refusal(" in _text(how.removeprefix("caller:"))
+            assert re.search(
+                r"game_use\.(refusal|check)\(", _text(how.removeprefix("caller:"))
+            )
 
 
 def test_the_shared_readers_ask_before_anything_else():
@@ -73,7 +75,7 @@ def test_the_shared_readers_ask_before_anything_else():
         for name in names:
             body = text[text.index(f"def {name}(") :]
             body = body[: body.find("\ndef ", 1)]
-            assert re.search(r"game_use\.(require|refusal)\(", body), (path, name)
+            assert re.search(r"game_use\.(require|refusal|check)\(", body), (path, name)
 
 
 def test_the_guard_names_no_recording_and_no_place():

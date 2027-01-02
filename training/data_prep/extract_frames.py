@@ -11,7 +11,10 @@ from pathlib import Path
 import cv2
 import numpy as np
 
-from training.data_prep import game_use
+try:
+    from training.data_prep import game_use
+except ImportError:  # standalone deploy: game_use.py is copied beside this file
+    import game_use  # type: ignore[no-redef]
 
 try:
     from video_grouper.utils.video_rotation import (

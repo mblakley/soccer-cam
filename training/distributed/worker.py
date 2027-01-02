@@ -20,7 +20,10 @@ import socket
 import time
 from pathlib import Path
 
-from training.data_prep import game_use
+try:
+    from training.data_prep import game_use
+except ImportError:  # standalone deploy: game_use.py is copied beside this file
+    import game_use  # type: ignore[no-redef]
 
 logging.basicConfig(
     level=logging.INFO,
@@ -241,7 +244,6 @@ def do_label(game_id: str, video_path: Path):
 
 def do_tile(game_id: str, video_path: Path, frame_interval: int = 4):
     """Tile one segment."""
-    game_use.require(game_id)
     import queue
     import threading
 
@@ -339,6 +341,8 @@ def do_tile(game_id: str, video_path: Path, frame_interval: int = 4):
 def execute_job(job: dict):
     """Execute a job based on its type."""
     job_type = job["type"]
+    if job_type in ("label", "tile"):
+        game_use.check(job["game_id"])
 
     if job_type == "label":
         do_label(job["game_id"], Path(job["video_path"]))

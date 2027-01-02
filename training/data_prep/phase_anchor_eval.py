@@ -198,7 +198,8 @@ def main():
     agg: dict = {s: {t: [] for t in TRANSITIONS} for s in SCENARIOS}
     n_games = 0
     for g in sorted(reg, key=lambda g: g["game_id"]):
-        if game_use.refusal(g["game_id"]):
+        if why := game_use.refusal(g["game_id"]):
+            print("SKIP %s" % why)
             continue
         gid = g["game_id"]
         d = vd(g)

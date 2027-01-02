@@ -50,9 +50,7 @@ class TaskIO:
         local_work_dir: Path,
         server_share: str = "",
     ):
-        # an error, not a stop: the worker marks this task failed and goes on with the others
-        if why := game_use.refusal(game_id):
-            raise PermissionError(why)
+        game_use.check(game_id)
         self.game_id = game_id
         self.local_work_dir = Path(local_work_dir)
         self.server_share = server_share

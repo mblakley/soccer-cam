@@ -3,6 +3,10 @@
 Every name here is made up: the repository is public, and the real register is not in it."""
 
 import json
+import subprocess
+import sys
+from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -147,9 +151,11 @@ def test_an_old_copy_serves_when_the_register_is_away_but_not_for_a_permit(regis
 
 def test_no_register_and_no_copy_stops_every_use(register, monkeypatch):
     monkeypatch.setenv("GAME_USE_REGISTER", "/nowhere/register.jsonl")
-    assert "cannot be reached" in game_use.refusal(TRAINED["recording"])
+    with pytest.raises(game_use.RegisterError, match="cannot be reached"):
+        game_use.refusal(TRAINED["recording"])
     monkeypatch.delenv("GAME_USE_REGISTER")
-    assert "cannot be reached" in game_use.refusal(TRAINED["recording"])
+    with pytest.raises(game_use.RegisterError, match="cannot be reached"):
+        game_use.refusal(TRAINED["recording"])
 
 
 def test_the_place_can_be_written_down_once_for_the_computer(register, monkeypatch):
@@ -171,14 +177,16 @@ def test_a_changed_removed_or_unfinished_line_stops_every_use(register):
         b"",
     ):
         path.write_bytes(bad)
-        assert "register of game use" in game_use.refusal(TRAINED["recording"])
+        with pytest.raises(game_use.RegisterError):
+            game_use.refusal(TRAINED["recording"])
 
 
 def test_a_register_rewritten_from_the_start_is_noticed(register):
     path = register()
     assert game_use.refusal(TRAINED["recording"]) is None
     path.write_bytes(chain(PATTERNS, {**KEPT, "status": "TRAINING"}, TRAINED))
-    assert "rewritten" in game_use.refusal(TRAINED["recording"])
+    with pytest.raises(game_use.RegisterError, match="rewritten"):
+        game_use.refusal(TRAINED["recording"])
 
 
 @pytest.mark.parametrize(
@@ -231,3 +239,145 @@ def test_a_register_is_started_only_where_none_is(register, tmp_path):
         game_use.main([str(tmp_path / "new.jsonl"), str(lines)])
     game_use.main([str(tmp_path / "new.jsonl"), str(lines), "--create"])
     assert game_use.parse((tmp_path / "new.jsonl").read_bytes()).game
+
+
+# ---- the callers: a protected game is left out or refused, an unreadable register stops all
+
+
+USED, SEALED = OPEN["recording"], KEPT["recording"]
+
+
+@pytest.fixture
+def no_register(register, tmp_path):
+    register().unlink()
+    assert not (tmp_path / "home" / "copy.jsonl").exists()
+
+
+def test_without_a_register_nothing_is_left_out_quietly(no_register):
+    with pytest.raises(game_use.RegisterError):
+        game_use.refusal(USED)
+    with pytest.raises(game_use.RegisterError):
+        game_use.check(USED)
+    with pytest.raises(game_use.Refused):
+        game_use.require(USED)
+    with pytest.raises(game_use.Refused):
+        game_use.held_out()
+
+
+def _orchestrator(monkeypatch, *games):
+    from training.pipeline import orchestrator
+
+    asked = []
+
+    class Api:
+        def get_games_needing_work(self):
+            return [{"game_id": g, "pipeline_state": "REGISTERED"} for g in games]
+
+        def __getattr__(self, name):
+            def call(*args, **kwargs):
+                asked.append((name, args, kwargs))
+                return []
+
+            return call
+
+    made = orchestrator.Orchestrator.__new__(orchestrator.Orchestrator)
+    made.api, made.dry_run, made._left_out = Api(), False, set()
+    made._last_reset, made._alerted_stuck, made._qa_exhausted = {}, set(), set()
+    limits = SimpleNamespace(max_staging_concurrent=9)
+    made.cfg = SimpleNamespace(orchestrator=limits)
+    monkeypatch.setattr(made, "_maybe_enqueue_training", lambda: None)
+    monkeypatch.setattr(made, "_maybe_enqueue_continuous_qa", lambda: None)
+    monkeypatch.setattr(made, "_get_target_machine", lambda task: None)
+    monkeypatch.setattr(made, "_get_priority", lambda task, game: 1)
+    monkeypatch.setattr(made, "_build_payload", lambda game, task: {})
+    return made, asked
+
+
+def test_the_orchestrator_makes_work_from_allowed_games_only(
+    register, monkeypatch, caplog
+):
+    made, asked = _orchestrator(monkeypatch, USED, SEALED)
+    made._enqueue_work()
+    made._enqueue_work()
+    assert USED in str(asked)
+    assert SEALED not in str(asked)
+    assert caplog.text.count(SEALED) == 1
+
+
+def test_the_orchestrator_does_not_go_on_without_a_register(no_register, monkeypatch):
+    made, asked = _orchestrator(monkeypatch, USED)
+    with pytest.raises(game_use.RegisterError):
+        made._enqueue_work()
+    with pytest.raises(SystemExit, match="register"):
+        made.run(once=True)
+    assert asked == []
+
+
+def test_a_task_of_a_protected_game_fails_and_the_worker_goes_on(register, tmp_path):
+    from training.distributed import worker
+    from training.tasks.io import TaskIO
+
+    with pytest.raises(PermissionError, match="SEALED"):
+        TaskIO(SEALED, tmp_path)
+    for kind in ("label", "tile"):
+        with pytest.raises(PermissionError, match="SEALED"):
+            worker.execute_job({"type": kind, "game_id": SEALED, "video_path": "x"})
+
+
+@pytest.mark.parametrize(
+    ("train", "val"), [([USED], [USED]), ([TRAINED["recording"]], [SEALED])]
+)
+def test_a_training_task_refuses_a_game_it_may_not_learn_from(
+    register, tmp_path, train, val
+):
+    from training.tasks.train import run_train
+
+    payload = {"train_games": train, "val_games": val}
+    with pytest.raises(PermissionError, match="refused"):
+        run_train(item={"payload": payload}, local_work_dir=tmp_path, server_share="")
+
+
+def test_a_labelling_set_of_a_protected_game_is_no_training_data(register, tmp_path):
+    from training.data_prep.game_sidecars import HoldOut, held_set_frames
+
+    registry = tmp_path / "registry.json"
+    ids = [SEALED, USED, TRAINED["recording"]]
+    registry.write_text(json.dumps([{"game_id": g, "path": ""} for g in ids]))
+    for number, game in enumerate(ids):
+        where = tmp_path / f"set{number}"
+        where.mkdir()
+        (where / "manifest.json").write_text(json.dumps({"game_id": game}))
+        (where / "labels.json").write_text("[]")
+    held = [
+        held_set_frames(tmp_path / f"set{n}", HoldOut(), registry_path=registry)
+        for n in range(3)
+    ]
+    assert held == [None, None, set()]
+
+
+def test_answers_about_a_protected_game_become_no_labels(register, tmp_path):
+    from training.correction_ingester import ingest_annotations
+
+    (tmp_path / "manifest.json").write_text(json.dumps({"game_id": SEALED}))
+    (tmp_path / "annotation_results.json").write_text("{}")
+    with pytest.raises(PermissionError, match="SEALED"):
+        ingest_annotations(tmp_path, tmp_path / "labels")
+    assert not (tmp_path / "labels").exists()
+
+
+def test_the_reader_needs_nothing_but_python(tmp_path):
+    """It is copied alone to computers that have neither package."""
+    copy = tmp_path / "game_use.py"
+    copy.write_bytes(Path(game_use.__file__).read_bytes())
+    done = subprocess.run(
+        [
+            sys.executable,
+            "-I",
+            "-S",
+            "-c",
+            f"import runpy; runpy.run_path({str(copy)!r})",
+        ],
+        capture_output=True,
+        text=True,
+    )
+    assert done.returncode == 0, done.stderr

@@ -44,8 +44,7 @@ def run_train(
     for game, use in [(g, "train") for g in train_games] + [
         (g, "develop") for g in val_games
     ]:
-        if why := game_use.refusal(game, use):
-            raise PermissionError(why)
+        game_use.check(game, use)
 
     # Local directories
     local_dataset = local_work_dir / "training" / version

@@ -2,10 +2,11 @@
 
 ## 2027-01-01 — The tools refuse games that are kept for testing
 
-- Every tool under `training/` that opens a recording now asks the register of game use first and stops when the game is
+- Every tool under `training/` that uses a recording's pictures now asks the register of game use first and stops when the game is
   kept for testing, is not registered, or cannot be identified (`HOLDOUT-POLICY.md`, DECISIONS 2027-01-01).
 - A computer needs to be told where the register is before these tools run on it: the `GAME_USE_REGISTER` environment
   variable, or `places.txt` in `.soccer-cam/game-use` in the user's home folder. Until then they stop.
+  `deploy_worker.ps1` has a parameter for it, `-GameUseRegister`.
 - The labelling pages answer 403 for such a game. Labelling a set of one needs a `count` permit in the register, setting its
   times or outline a `prepare` permit.
 - The shared picture reader serves no protected game, with or without a permit: a count on one brings its own reader.
