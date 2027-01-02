@@ -1826,6 +1826,17 @@ class TTTApiClient:
         logger.debug("Reporting %d stuck download(s)", len(downloads))
         return self._request("PUT", url, json=body)
 
+    def set_youtube_quota_project(self, project_id: str) -> Any:
+        """Tell TTT which Google Cloud project the user's YouTube allowance is on.
+
+        PUT {api_base_url}/api/internal/youtube/quota-project ``{"project_id"}``.
+        Only the id. 403 when the caller isn't a camera manager, 400 or 422 for
+        a malformed id, 404 where TTT doesn't offer this.
+        """
+        url = f"{self.api_base_url}/api/internal/youtube/quota-project"
+        body = {"project_id": project_id}
+        return self._request("PUT", url, json=body)
+
     def register_service(self, machine_name: str, capabilities: dict) -> Any:
         """Register this service instance with TTT.
 

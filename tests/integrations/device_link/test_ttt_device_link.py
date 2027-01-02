@@ -11,7 +11,7 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 
-from video_grouper.api_integrations.ttt_api import TTTApiClient
+from video_grouper.api_integrations.ttt_api import TTTApiClient, TTTApiError
 from video_grouper.integrations.device_link import (
     CameraContact,
     CheckInReply,
@@ -507,8 +507,6 @@ async def test_a_command_report_that_fails_never_raises_and_says_retry(caplog):
     ],
 )
 async def test_a_command_report_the_server_answers_with_an_error(status, outcome):
-    from video_grouper.api_integrations.ttt_api import TTTApiError
-
     client = _client()
     error = TTTApiError(f"HTTP {status}", status_code=status)
     client.acknowledge_command.side_effect = error
@@ -795,3 +793,39 @@ async def test_a_check_in_reply_carries_the_account_it_was_sent_as():
     assert reply.reached and reply.account == "user-a"
     client.check_in.return_value = dict(REPLY)  # a token naming no account
     assert (await link.check_in(120)).account is None
+
+
+# ---------------------------------------------------------------------------
+# report_quota_project -> set_youtube_quota_project(project_id)
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.asyncio
+async def test_quota_project_id_is_sent_while_signed_in():
+    link, client = _link()
+    assert await link.report_quota_project("soccer-cam-abc12345") == "delivered"
+    client.set_youtube_quota_project.assert_called_once_with("soccer-cam-abc12345")
+
+    link, client = _link(_client(signed_in=False))
+    assert await link.report_quota_project("soccer-cam-abc12345") == "retry"
+    client.set_youtube_quota_project.assert_not_called()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("status", "outcome"),
+    [
+        (404, "retry"),
+        (403, "retry"),
+        (502, "retry"),
+        (None, "retry"),
+        (422, "refused"),
+        (400, "refused"),
+    ],
+)
+async def test_quota_project_id_not_taken(status, outcome, caplog):
+    link, client = _link()
+    client.set_youtube_quota_project.side_effect = TTTApiError("no", status_code=status)
+    assert await link.report_quota_project("soccer-cam-abc12345") == outcome
+    if status == 404:  # TTT doesn't offer it: not worth a warning
+        assert not [r for r in caplog.records if r.levelno >= logging.WARNING]

@@ -1326,3 +1326,85 @@ async def test_the_check_in_account_travels_with_the_counters(tmp_path):
     link.connected = False  # signed out
     await processor.discover_work()
     assert changes.version(WORK) is None
+
+
+# ---------------------------------------------------------------------------
+# The user's own YouTube quota project id
+# ---------------------------------------------------------------------------
+
+
+def _publisher_connection(storage, project_id="soccer-cam-abc12345"):
+    from video_grouper.utils.youtube_quota_project import write_quota_project
+
+    youtube = storage / "youtube"
+    youtube.mkdir(exist_ok=True)
+    (youtube / "token.json").write_text(json.dumps({"client_id": "app"}))
+    write_quota_project(youtube, project_id, "coach@example.com")
+
+
+def _replying_as(*accounts):
+    return FakeDeviceLink([CheckInReply(reached=True, account=a) for a in accounts])
+
+
+@pytest.mark.asyncio
+async def test_quota_project_id_is_sent_once(tmp_path, clock):
+    _publisher_connection(tmp_path)
+    link = FakeDeviceLink()
+    processor = _processor(tmp_path, link)
+    await processor.discover_work()
+    await processor.discover_work()
+    assert link.quota_projects == ["soccer-cam-abc12345"]
+
+
+@pytest.mark.asyncio
+async def test_a_changed_project_or_account_is_sent_again(tmp_path, clock):
+    _publisher_connection(tmp_path)
+    link = _replying_as("u1", "u1", "u2")
+    processor = _processor(tmp_path, link)
+    await processor.discover_work()
+    _publisher_connection(tmp_path, "soccer-cam-new12345")
+    await processor.discover_work()
+    await processor.discover_work()
+    assert link.quota_projects == [
+        "soccer-cam-abc12345",
+        "soccer-cam-new12345",
+        "soccer-cam-new12345",
+    ]
+
+
+@pytest.mark.asyncio
+async def test_no_quota_project_or_no_account_sends_nothing(tmp_path):
+    link = FakeDeviceLink()
+    await _processor(tmp_path, link).discover_work()
+    _publisher_connection(tmp_path)
+    signed_out = FakeDeviceLink(registers_cameras=False)
+    await _processor(tmp_path, signed_out).discover_work()
+    assert link.quota_projects == signed_out.quota_projects == []
+
+
+@pytest.mark.asyncio
+async def test_an_undelivered_quota_project_waits_before_the_next_try(tmp_path, clock):
+    _publisher_connection(tmp_path)
+    link = FakeDeviceLink()
+    link.command_outcomes["report_quota_project"] = ["retry"]
+    processor = _processor(tmp_path, link)
+    await processor.discover_work()
+    clock[0] += 60
+    await processor.discover_work()
+    assert len(link.quota_projects) == 1
+    clock[0] += processor.QUOTA_PROJECT_RETRY
+    await processor.discover_work()
+    await processor.discover_work()
+    assert len(link.quota_projects) == 2
+
+
+@pytest.mark.asyncio
+async def test_a_refused_quota_project_is_not_sent_again(tmp_path, clock):
+    _publisher_connection(tmp_path)
+    link = FakeDeviceLink()
+    link.command_outcomes["report_quota_project"] = ["refused"]
+    processor = _processor(tmp_path, link)
+    await processor.discover_work()
+    clock[0] += processor.QUOTA_PROJECT_RETRY
+    await processor.discover_work()
+    assert len(link.quota_projects) == 1

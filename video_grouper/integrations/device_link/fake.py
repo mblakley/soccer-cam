@@ -57,6 +57,9 @@ class FakeDeviceLink(IDeviceLink):
         # link that could not deliver them would).
         self.stuck_reports: list[list[StuckDownload]] = []
         self.accepts_stuck_reports = True
+        # Every quota project id it was given; outcomes as for commands,
+        # under "report_quota_project".
+        self.quota_projects: list[str] = []
 
     @classmethod
     def from_context(cls, context) -> None:
@@ -133,6 +136,11 @@ class FakeDeviceLink(IDeviceLink):
         self.command_calls.append(("complete", command_id, result))
         self._maybe_raise("complete_command")
         return self._outcome("complete_command")
+
+    async def report_quota_project(self, project_id: str) -> CommandReport:
+        self.quota_projects.append(project_id)
+        self._maybe_raise("report_quota_project")
+        return self._outcome("report_quota_project")
 
     async def report_stuck_downloads(self, downloads: list[StuckDownload]) -> bool:
         self.stuck_reports.append(list(downloads))

@@ -185,6 +185,12 @@ class IDeviceLink(Provider, ABC):
         On ``"retry"`` the caller keeps the result and sends it again."""
 
     @abstractmethod
+    async def report_quota_project(self, project_id: str) -> CommandReport:
+        """Tell the other end the id of the user's own YouTube quota project.
+        ``"refused"``: it will not take this id; ``"retry"``: not now (signed
+        out, unreachable, or it does not offer this)."""
+
+    @abstractmethod
     async def report_stuck_downloads(self, downloads: list[StuckDownload]) -> bool:
         """Replace the other end's list of this install's stuck downloads with
         ``downloads`` (``[]`` clears it). True once it has them; False when it
