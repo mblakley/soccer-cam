@@ -268,6 +268,7 @@ def notice_page(
     body_html: str,
     *,
     tone: str = "info",
+    extra_css: str = "",
     extra_js: str = "",
 ) -> str:
     """Return a single-message page: sign-in outcomes, redirects, errors.
@@ -279,6 +280,7 @@ def notice_page(
         tone: ``info``, ``ok`` or ``bad``. Drives the accent rule only --
             the heading text always says what happened, so tone is never
             the sole carrier of meaning.
+        extra_css: Page-specific CSS. See :func:`head`.
         extra_js: Page-specific script, injected before ``</body>``.
     """
     accent = {"ok": "panel--ok", "bad": "panel--bad"}.get(tone, "panel--accent")
@@ -291,6 +293,7 @@ def notice_page(
             f"{body_html}"
             "</section></main>"
         ),
+        extra_css=extra_css,
         extra_js=extra_js,
     )
 

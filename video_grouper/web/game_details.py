@@ -12,15 +12,14 @@ from video_grouper.models import DirectoryState, MatchInfo
 from video_grouper.models.match_info import TEST_MATCH_DETAILS
 from video_grouper.utils.paths import get_combined_video_path, get_match_info_path
 from video_grouper.utils.recording_timeline import camera_spans
-from video_grouper.web import field_page
+from video_grouper.web import field_page, games_picker
 
 GROUP_NAME = re.compile(r"\d{4}\.\d{2}\.\d{2}-\d{2}\.\d{2}\.\d{2}")
 
 #: Seconds kept before the kickoff.
 BEFORE_KICKOFF = 60
 
-#: From when, until when, and where that starts in the joined video (seconds).
-Span = tuple[datetime, datetime, float]
+Span = games_picker.Span
 
 
 def group_start(name: str) -> datetime:
@@ -184,12 +183,13 @@ def render_form(
         f"<p>Recorded {recorded(spans, name)}.</p>{problem}"
         f'<form method="post" action="/recordings/{name}/details" class="col">'
         f"{box('my_team', 'Your team', 'text', named)}"
-        f"{box('opponent', 'Opponent', 'text', named)}"
+        f"<div data-one>{box('opponent', 'Opponent', 'text', named)}</div>"
         '<fieldset class="row"><legend class="field-label">Home or away?</legend>'
         f"{where}</fieldset>"
-        f"{box('kickoff', 'Kickoff time (optional)', 'time', '')}"
+        f"<div data-one>{box('kickoff', 'Kickoff time (optional)', 'time', '')}"
         '<p class="hint">The video starts one minute before kickoff. Leave it empty '
-        "to process the whole recording.</p>"
+        "to process the whole recording.</p></div>"
+        f"{games_picker.render(name, spans, values.get('games', ''))}"
         f"{size}"
         '<div class="row"><button class="btn" type="submit">Process this game</button>'
         '<a class="btn btn-ghost" href="/#games">Back to Status</a></div></form>'

@@ -4,7 +4,7 @@ Soccer-Cam cannot always work out three things from a recording: how big the fie
 found the right field, and how many games were played. This is how it asks. The people it asks are
 coaches and parents, so every question is in plain words and can be answered from memory, or put off.
 
-Status on 2027-01-01: parts 1 and 2 are built. Parts 3 and 4 are designed here and come in their own changes.
+Status on 2027-01-01: parts 1, 2 and 3 are built. Part 4 is designed here and comes in its own change.
 
 | Part | What it adds |
 | --- | --- |
@@ -109,6 +109,12 @@ folder, and each further game gets its own folder, named after the time it start
 is shared through a hard link, which takes no space; where the drive has none, it is copied. Each
 folder can then be archived or deleted without touching the other.
 
+The further games' `state.json` names the recording's folder in `part_of` and lists the camera files
+from that game's time, which date its video. The files themselves stay with the recording: the camera
+poller never adds to a game that was split off, and a repair or a new start takes the files or the
+joined video from the recording. A new folder has no `state.json` until all games are saved, so if
+Soccer-Cam stops halfway, the recording still waits for its details and no game is processed twice.
+
 **The form.** "Say who played" gets *Add another game*. Each game has its opponent, and a start and
 an end set on a timeline with a still of that moment. Times typed by hand work too. Games may not
 overlap. What is between them is not in any game's video and is not processed.
@@ -117,9 +123,9 @@ overlap. What is between them is not in any game's video and is not processed.
 the end altogether, so today a first game would run to the end of the recording. An end a person set
 is saved as `end_entered` in `match_info.ini` and always cuts the video, whatever the setting says.
 
-**The suggested break** is the longest pause in the recording, if the camera paused. Otherwise it is
-the middle, and the page says it is only a starting point. Finding the break from the picture or the
-sound needs testing on real mornings with two games first.
+**The suggested break** is the middle, and the page says so. A pause of the camera cannot suggest it:
+after more than 5 seconds without a file, Soccer-Cam starts a new recording anyway. Finding the break
+from the picture or the sound needs testing on real mornings with two games first.
 
 ## 4. Several scheduled games
 
@@ -162,8 +168,11 @@ its own `file_group`. Every row carries
   `recording_start` and `recording_end` are cut to it too. A file across the break is in both parts.
 - A split made on Soccer-Cam's own page has `version` null, and `game_id` null when no game is known.
 - All rows of one call belong to one part, and sending them again changes nothing.
-- 409: the version is no longer current, or a split made here meets one confirmed there. Nothing was
-  changed; Soccer-Cam reads `confirmed_games` again.
+- 409: the version is no longer current, a confirmed game is gone, or a split made here meets one
+  confirmed there. Nothing was changed; Soccer-Cam reads `confirmed_games` again, and does not send
+  the old part again.
+- `file_group` has the same form for every part, `YYYY.MM.DD-HH.MM.SS` for the time the part starts.
+  Clip requests find the recording by it.
 - Each row in the answer repeats `split_from` with `recording_id` and `game_id` when it was applied.
   Its `game_id` is the one that counts: the manager may have changed the part's game since, or the
   game was canceled (null).

@@ -4,7 +4,6 @@ sure it was."""
 
 import html
 import json
-import logging
 from collections.abc import Callable
 from pathlib import Path
 
@@ -15,10 +14,7 @@ from video_grouper.models import DirectoryState
 from video_grouper.pipeline import field_outline
 from video_grouper.pipeline.field_outline import OutlineError
 from video_grouper.pipeline.reprocess import make_video_again
-from video_grouper.utils.video_rotation import RotatedVideoError
 from video_grouper.web import chrome, overview, stills
-
-logger = logging.getLogger(__name__)
 
 #: The moments to look at, as a share of the video.
 MOMENTS = (0.5, 0.3, 0.7, 0.15, 0.85)
@@ -265,16 +261,8 @@ def build_router(
     @router.get("/recordings/{name}/outline/still")
     def picture(name: str, moment: int = 0) -> Response:
         _, video, _ = opened(name)
-        try:
-            jpeg = stills.still(video, MOMENTS[moment % len(MOMENTS)])
-        except RotatedVideoError as exc:
-            raise HTTPException(415, str(exc)) from exc
-        except (OSError, ValueError, StopIteration) as exc:
-            logger.warning("outline: no still from %s: %s", video, exc)
-            raise HTTPException(415, "No picture could be read there.") from exc
-        return Response(
-            jpeg, media_type="image/jpeg", headers={"Cache-Control": "no-store"}
-        )
+        share = MOMENTS[moment % len(MOMENTS)]
+        return stills.response(video, lambda: stills.still(video, share))
 
     @router.post("/recordings/{name}/outline/corners")
     def between(name: str, body: dict = Body(...)) -> JSONResponse:

@@ -1210,7 +1210,12 @@ class CameraPoller(PollingProcessor):
             path = os.path.join(self.storage_path, entry)
             if not os.path.isfile(os.path.join(path, "state.json")):
                 continue
-            owners = DirectoryState(path).camera_names
+            state = DirectoryState(path)
+            if state.part_of:
+                # One game out of a recording. Its files belong to the recording,
+                # and so do the files that follow them.
+                continue
+            owners = state.camera_names
             if owners == {self.camera.name} or (not owners and allow_unattributed):
                 groups.append(path)
         return groups
