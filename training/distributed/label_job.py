@@ -9,6 +9,8 @@ Requires only:
 - opencv-python
 - numpy
 - The ONNX model file
+- game_use.py (from training/data_prep) beside this script, and this computer told where the
+  register of game use is
 
 Does NOT require ultralytics, torch, or the full training codebase.
 
@@ -38,6 +40,11 @@ from pathlib import Path
 
 import cv2
 import numpy as np
+
+try:
+    from training.data_prep import game_use
+except ImportError:  # standalone deploy: game_use.py is copied beside this file
+    import game_use  # type: ignore[no-redef]
 
 try:
     import onnxruntime as ort
@@ -328,6 +335,7 @@ def process_segment(
     Flushes labels to DB periodically so progress is never lost.
     Yields to games — if a game is detected mid-segment, flushes and returns.
     """
+    game_use.require([game_id, video_path])
     seg_name = video_path.stem
     cap = cv2.VideoCapture(str(video_path))
     if not cap.isOpened():
@@ -404,6 +412,7 @@ def run_label_job(
     use_gpu=True,
 ):
     """Run labeling on all segments in a video directory."""
+    game_use.require([game_id, video_dir])
     from video_grouper.utils.video_rotation import require_unrotated_game
 
     # This path decodes with cv2 and applies no game.json rotation: refuse rotated games and

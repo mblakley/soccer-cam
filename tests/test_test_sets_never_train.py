@@ -6,10 +6,12 @@ from pathlib import Path
 import pytest
 
 from training.cli import merge_label_sets
+from training.data_prep import game_sidecars, game_use
 from training.data_prep.game_sidecars import (
     HoldOut,
     append_label_rows,
     held_set_frames,
+    load_holdout,
 )
 
 NAMES = ["some_game__test_20260101", "some_game__oldcam_20240101"]
@@ -45,17 +47,19 @@ def test_never_merged_into_a_games_labels(tmp_path, capsys, name):
     assert "0 set(s) not fully merged" in out
 
 
-def test_locked_test_games_are_held_out_of_the_far_ball_trainers():
+def test_the_register_holds_games_out_of_the_far_ball_trainers(tmp_path, monkeypatch):
+    """The trainers' own committed file loads, and every game the register protects is added."""
     path = Path(__file__).parents[1] / "training" / "holdouts" / "far_heatmap.json"
-    held = set(json.loads(path.read_text())["games"])
-    assert {
-        "heat__2026.05.07_vs_Pittsford_Mustangs_away_18.28",
-        "heat__2026.05.31_vs_West_Seneca_Sc_away_14.40",
-        "heat__2026.06.06_vs_Fairport_away",
-        "heat__2026.07.08_vs_Lakefront_SC_Sullivan_away",
-        "heat__2024.06.07_Heat_Tournament",
-        "guest__2024.06.22_06.23.2024_-_GUFC_Tournament",
-    } <= held
+    listed = json.loads(path.read_text())
+    assert listed["games"] == [], "games are kept out by the register, not named here"
+    for name in listed["sets"]:
+        (tmp_path / name).mkdir()
+    monkeypatch.setattr(game_sidecars, "_set_frames", lambda *a: {})
+    registry = tmp_path / "registry.json"
+    registry.write_text("[]")
+    monkeypatch.setattr(game_use, "held_out", lambda: frozenset({"kept_game"}))
+    holdout = load_holdout(path, registry_path=registry, far_label_dir=tmp_path)
+    assert holdout.games == {"kept_game"}
 
 
 def test_an_answer_copied_from_a_test_set_is_left_out(tmp_path):

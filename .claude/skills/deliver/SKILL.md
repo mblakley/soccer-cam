@@ -46,6 +46,9 @@ Paste the pass/fail summary lines. A gate that "was already red" still gets fixe
 the owner — never pushed past.
 
 ## 5. Review
+- Nothing read from a real recording in the diff, any commit, or the PR title or description
+  (CLAUDE.md, Public repository). Read them yourself, then run
+  `python scripts/check_recording_data.py` (it catches only the obvious cases).
 - `/code-review` on the branch diff; fix what it confirms.
 - `rules-reviewer` agent on `git diff origin/main...HEAD`; fix violations.
 - `/security-review` if credentials, auth, network listeners, or the installer changed.

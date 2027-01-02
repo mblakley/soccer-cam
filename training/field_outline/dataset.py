@@ -21,6 +21,7 @@ from pathlib import Path
 import cv2
 import numpy as np
 
+from training.data_prep import game_use
 from training.field_outline import (
     HUMAN_LABEL_SOURCES,
     NO_FIELD_LABEL_SOURCE,
@@ -57,13 +58,20 @@ def load_samples(dataset_root: Path) -> list[Sample]:
     """Load every per-frame label JSON under ``dataset_root/labels``.
 
     Raises ``ValueError`` if any label is not human-set: the training, val and
-    test sets may only contain polygons a person set or confirmed.
+    test sets may only contain polygons a person set or confirmed. Refuses the
+    whole data set when one of its games may not be trained on: each game is a
+    folder, and its labels must name the same one.
     """
     labels_root = dataset_root / "labels"
     frames_root = dataset_root / "frames"
+    files = sorted(labels_root.glob("*/*.json"))
+    if files:
+        game_use.require(sorted({jf.parent.name for jf in files}), "train")
     samples: list[Sample] = []
-    for jf in sorted(labels_root.glob("*/*.json")):
+    for jf in files:
         d = json.loads(jf.read_text(encoding="utf-8"))
+        if d["game_id"] != jf.parent.name:
+            raise ValueError(f"{jf}: it names another game, {d['game_id']}")
         if d.get("label_source") == NO_FIELD_LABEL_SOURCE:
             if any(d["scores"]) or d.get("gate_pass"):
                 raise ValueError(f"{jf}: a no_field label must have zero scores")

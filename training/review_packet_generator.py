@@ -14,6 +14,8 @@ from pathlib import Path
 
 import cv2
 
+from training.data_prep import game_use
+
 logger = logging.getLogger(__name__)
 
 DEFAULT_CROP_SIZE = 640
@@ -165,6 +167,7 @@ def extract_crops(
 
     Returns list of crop filenames written.
     """
+    game_use.require(video_path)
     crops_dir = output_dir / "crops"
     crops_dir.mkdir(parents=True, exist_ok=True)
 

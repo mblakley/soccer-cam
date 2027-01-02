@@ -22,6 +22,10 @@ import cv2
 import numpy as np
 import psutil
 
+try:
+    from training.data_prep import game_use
+except ImportError:  # run from a copied folder: game_use.py lies beside this file
+    import game_use  # type: ignore[no-redef]
 from video_grouper.utils.video_rotation import (
     RotatedVideoError,
     apply_display_rotation,
@@ -137,6 +141,9 @@ def get_unclaimed_games():
             continue
         if not list(game_dir.glob("*.mp4")):
             continue
+        if why := game_use.refusal(gid):  # before it is claimed or copied
+            logger.warning("Leaving out %s", why)
+            continue
         unclaimed.append(gid)
     return unclaimed
 
@@ -161,6 +168,7 @@ def tile_frame_to_zip(frame, seg_id, frame_idx, gid, zf):
 
 def process_video_av(video_path, seg_id, gid, zf, video_rotation=None):
     """Decode with PyAV, tile in memory, write to zip."""
+    game_use.require([gid, video_path])
     container = av.open(str(video_path))
     stream = container.streams.video[0]
     total_frames = stream.frames or 0
@@ -230,6 +238,7 @@ def process_video_av(video_path, seg_id, gid, zf, video_rotation=None):
 
 def process_video_cv2(video_path, seg_id, gid, zf, video_rotation=None):
     """Decode with cv2 fallback, tile in memory, write to zip."""
+    game_use.require([gid, video_path])
     cap = cv2.VideoCapture(str(video_path))
     extra_rot = cv2_extra_rotation(cap, video_rotation)  # cv2 applied the tag already
     if not cap.isOpened():
@@ -327,7 +336,8 @@ while True:
                 continue
 
             # Download video locally (one sequential read)
-            local_video = LOCAL_CACHE / video.name
+            local_video = LOCAL_CACHE / gid / video.name  # its folder says whose it is
+            local_video.parent.mkdir(parents=True, exist_ok=True)
             if not local_video.exists():
                 sz = video.stat().st_size / 1e9
                 logger.info("  Downloading %s (%.1f GB)...", video.name, sz)

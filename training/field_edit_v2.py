@@ -11,15 +11,37 @@ Mounted into the annotation server via ``app.include_router(field_edit_v2.router
 import glob
 import io
 import json
+import logging
 import os
 
 import av
 from fastapi import APIRouter, HTTPException, Request, Response
+from fastapi.routing import APIRoute
 from PIL import Image
 
+from training.data_prep import game_use
 from video_grouper.utils.locking import FileLock
 
-router = APIRouter()
+logger = logging.getLogger(__name__)
+
+
+class RefusedRequest(APIRoute):
+    """What a route calls may refuse too. That refuses the request; it must not stop the server."""
+
+    def get_route_handler(self):
+        handle = super().get_route_handler()
+
+        async def answer(request: Request):
+            try:
+                return await handle(request)
+            except (game_use.Refused, game_use.RegisterError, PermissionError) as e:
+                logger.warning("refused %s: %s", request.url.path, e)
+                raise HTTPException(403, str(e)) from None
+
+        return answer
+
+
+router = APIRouter(route_class=RefusedRequest)
 
 REG = os.environ.get("GAME_REGISTRY", r"F:\training_data\game_registry.json")
 DISP_W = 1280
@@ -96,6 +118,21 @@ def _decode_mid(path):
         container.close()
 
 
+#: A game that only a permit opens, in the two lists: its name, and nothing of what is saved.
+NOT_SAID = {
+    "trainable": False,
+    "camera": None,
+    "has_polygon": False,
+    "has_phases": False,
+    "verified": False,
+    "human": False,
+    "has_youtube": False,
+    "source": None,
+    "note": None,
+    "mean_score": None,
+}
+
+
 @router.get("/api/fieldv2/games")
 def games_list():
     """All registry games that have a game.json, with polygon/verify status (for the picker)."""
@@ -105,8 +142,12 @@ def games_list():
         # indoor / house footage, not games -- keep them out of the review picker.
         if g["game_id"].startswith("camera__"):
             continue
-        gjp = _resolve(g["game_id"])[1]
+        vd, gjp = _resolve(g["game_id"])
         if not gjp or not os.path.exists(gjp):
+            continue
+        if _by_permit_only(g["game_id"]):
+            if game_use.refusal([g["game_id"], vd], "prepare", "outline") is None:
+                out.append({**NOT_SAID, "game_id": g["game_id"]})
             continue
         gj = json.load(open(gjp, encoding="utf-8"))
         # Explicitly excluded games (field_polygon_note starting "exclud", e.g.
@@ -133,6 +174,12 @@ def games_list():
     return out
 
 
+def _by_permit_only(gid):
+    """A game kept for testing, open here only so that a person sets this input. Then nothing that was
+    saved for it before is shown: they start from nothing but the recording."""
+    return game_use.refusal(gid) is not None
+
+
 @router.get("/api/fieldv2/{gid}")
 def get_one(gid: str):
     gjp = _resolve(gid)[1]
@@ -141,6 +188,8 @@ def get_one(gid: str):
     gj = json.load(open(gjp, encoding="utf-8"))
     segs = gj.get("segments") or []
     mid = segs[len(segs) // 2] if segs else {}
+    if _by_permit_only(gid):
+        gj = {k: v for k, v in gj.items() if not k.startswith("field_polygon")}
     return {
         "game_id": gid,
         "polygon": gj.get("field_polygon"),
@@ -278,8 +327,12 @@ def _decode_frame(path, f, fps):
 def phases_games():
     out = []
     for g in _games():
-        gjp = _resolve(g["game_id"])[1]
+        vd, gjp = _resolve(g["game_id"])
         if not gjp or not os.path.exists(gjp):
+            continue
+        if _by_permit_only(g["game_id"]):
+            if game_use.refusal([g["game_id"], vd], "prepare", "times") is None:
+                out.append({**NOT_SAID, "game_id": g["game_id"]})
             continue
         gj = json.load(open(gjp, encoding="utf-8"))
         ps = gj.get("game_state") or []
@@ -307,6 +360,8 @@ def phases_get(gid: str):
     offs, names, frs = _seg_index(gj)
     total = sum(frs)
     fps = (gj.get("segments") or [{}])[0].get("fps") or 25.0
+    if _by_permit_only(gid):
+        gj = {k: gj[k] for k in ("segments", "video_rotation") if k in gj}
     ps = gj.get("game_state") or []
 
     def bound(phase, which):

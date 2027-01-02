@@ -27,6 +27,7 @@ from pathlib import Path
 
 import numpy as np
 
+from training.data_prep import game_use
 from training.data_prep.holdout_args import add_holdout_args, holdout_from_args
 
 
@@ -101,6 +102,10 @@ def main() -> None:
         man, lab = sd / "manifest.json", sd / "labels.json"
         if not (man.exists() and lab.exists()):
             continue
+        if why := game_use.refusal(sd, "train"):
+            print(f"  LEFT OUT {sd.name}: {why}", flush=True)
+            applied["sets_skipped"].append(sd.name)
+            continue
         m = json.loads(man.read_text())
         labels = read_set_answers(lab)
         if not labels:
@@ -128,6 +133,7 @@ def main() -> None:
             continue
         held = held_set_frames(sd, holdout, registry_path=args.registry)
         if held is None:
+            print(f"  LEFT OUT {sd.name}: held out from training", flush=True)
             applied["sets_skipped"].append(sd.name)
             continue
         dropped = sum(int(r["frame_idx"]) in held for r in labels)

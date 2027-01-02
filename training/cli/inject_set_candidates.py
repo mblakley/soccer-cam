@@ -24,6 +24,8 @@ from pathlib import Path
 
 import numpy as np
 
+from training.data_prep import game_use
+
 FAR_LABEL_DIR = Path("D:/training_data/far_label")
 
 
@@ -92,6 +94,8 @@ def main() -> None:
             continue
         m = json.loads(mp.read_text(encoding="utf-8"))
         clip = Path(m["clip"])
+        game_use.require(sd)
+        game_use.require(clip)
         game_dir = clip.parent
         gjp = game_dir / "game.json"
         if clip.name == "combined.mp4" and gjp.exists():

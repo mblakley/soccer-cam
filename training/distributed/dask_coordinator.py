@@ -91,6 +91,12 @@ def tile_segment(video_path, game_id, tiles_base, frame_interval):
     Encodes tiles as JPEG in memory, writes to share via background thread.
     No temp files on disk.
     """
+    try:
+        from training.data_prep import game_use
+    except ImportError:  # a node has only the copied files
+        import game_use
+    game_use.check([game_id, video_path])
+
     import logging
     import queue
     import socket

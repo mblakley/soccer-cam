@@ -24,10 +24,12 @@ label costs ~one GOP of decode, corruption-isolated per segment.
 from __future__ import annotations
 
 import json
+import re
 from pathlib import Path
 
 import numpy as np
 
+from training.data_prep import game_use
 from training.data_prep.segment_decode import iter_frames_from_segments
 from training.data_prep.warped_dataset import (
     CropIsoWarp,  # noqa: F401  (re-export for existing callers)
@@ -170,6 +172,8 @@ def build_heatmap_crops(
         # PyAV ignores the container's display-rotation; resolve it (explicit else game.json).
         # Rotation is applied INSIDE iter_frames_from_segments — frames arrive corrected.
         vrot = resolve_video_rotation(str(g["video"]), g.get("video_rotation"))
+        game_use.require(gid, "train")
+        game_use.require(g["video"], "train")
         with av.open(str(g["video"])) as _probe:
             _vs = _probe.streams.video[0]
             sw = _vs.codec_context.width
@@ -333,6 +337,11 @@ def build_heatmap_crops(
     return summary
 
 
+def crop_source(file: str) -> str:
+    """The game or labelling set a crop's file name says it was cut from."""
+    return re.sub(r"^human_|_f\d+_[a-z]+\d*\.npy$", "", file)
+
+
 class HeatmapCropDataset:
     """torch Dataset over pre-rendered crops; builds the Gaussian target at load."""
 
@@ -348,6 +357,12 @@ class HeatmapCropDataset:
         from training.data_prep.store_versions import resolve_index
 
         self.root = Path(root)
+        # A store outlives its hold-out list: ask about every game or set its crops were cut from,
+        # by the crops' names, before anything else of it is read. A name that says none refuses.
+        there = {p.name for p in (self.root / "crops").glob("*.npy")}
+        if not there:
+            raise game_use.Refused(f"refused: {self.root} holds no crops to ask about")
+        game_use.require(sorted({crop_source(name) for name in there}))
         # Provenance is pinned on EVERY construction (EXP-BALL-55: the store was
         # silently mutated between runs). None = freeze + use the current index;
         # an explicit version trains on that exact immutable snapshot.
@@ -364,6 +379,12 @@ class HeatmapCropDataset:
         else:
             self.sigma = float(sigma)
         self.items = [r for r in data["items"] if r["split"] == split]
+        if not {r["file"] for r in self.items} <= there:
+            raise game_use.Refused(
+                f"refused: the index of {self.root} names crops that are not among its files"
+            )
+        for source in sorted({crop_source(r["file"]) for r in self.items}):
+            game_use.require(source, "train" if split == "train" else "develop")
         # Horizontal-flip augmentation (train only): a mirrored field strip is a valid, different
         # soccer scene, so it adds real variety — cheaper diversity than pure oversampling.
         self.augment = (split == "train") if augment is None else augment

@@ -55,6 +55,8 @@ from pathlib import Path
 import cv2
 import numpy as np
 
+from training.data_prep import game_use
+
 NAME = re.compile(r"^(?P<game>.+)_(?P<frame>\d+)_(?P<tx>\d+)_(?P<ty>\d+)\.jpg$")
 FLOOR = 8.0  # B's minimum box side
 MARGIN = 1.2  # B's box side per ball diameter
@@ -299,6 +301,8 @@ def cmd_measure(a) -> None:
         for c, _ in cocos.values()
         for im in c["images"]
     }
+    for game in sorted(games):
+        game_use.require(game)
     polys = load_polygons(Path(a.registry), games)
     for split in ("train", "valid"):
         coco, digest = cocos[split]
@@ -510,15 +514,18 @@ def cmd_arms(a) -> None:
     by_file = {r["file"]: r for r in train_records}
     if len(by_file) != len(train_records):
         raise SystemExit("a train tile holds more than one measured label")
-    band_ratio, cell_ratio = fallback_ratios(
-        [r for r in by_file.values() if r["game"] not in EXCLUDED]
-    )
     names = {im["id"]: im for im in coco["images"]}
+    found = {NAME.match(im["file_name"])["game"] for im in coco["images"]}
+    found |= {r["game"] for r in by_file.values()}
+    left_out = {g for g in found if g in EXCLUDED or game_use.refusal(g, "train")}
+    band_ratio, cell_ratio = fallback_ratios(
+        [r for r in by_file.values() if r["game"] not in left_out]
+    )
     keep_ids = []
     dropped = {}
     for im in coco["images"]:
         game = NAME.match(im["file_name"])["game"]
-        if game in EXCLUDED:
+        if game in left_out:
             dropped[game] = dropped.get(game, 0) + 1
         else:
             keep_ids.append(im["id"])
@@ -589,7 +596,7 @@ def cmd_arms(a) -> None:
                 "coco_sha256": sha256_bytes(body),
             }
         games = {NAME.match(names[i]["file_name"])["game"] for i in keep}
-        if games & set(EXCLUDED):
+        if games & left_out:
             raise SystemExit("an excluded game reached an arm")
     (out / "arms.json").write_text(json.dumps(report, indent=1), encoding="utf-8")
     print(json.dumps(report, indent=1))

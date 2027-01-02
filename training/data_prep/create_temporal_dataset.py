@@ -14,6 +14,7 @@ import os
 import time
 from pathlib import Path
 
+from training.data_prep import game_use
 from training.data_prep.organize_dataset import parse_tile_filename, parse_tile_position
 
 logger = logging.getLogger(__name__)
@@ -32,6 +33,10 @@ def _scan_tile_index(
     index: dict[str, Path] = {}
     for game_dir in sorted(d for d in tiles_dir.iterdir() if d.is_dir()):
         game_id = game_dir.name
+        if why := game_use.refusal(game_id, "train"):
+            # its tiles would be taken for pictures without a ball
+            logger.warning("Leaving out the tiles of %s", why)
+            continue
         for entry in os.scandir(game_dir):
             if not entry.name.endswith(".jpg"):
                 continue
@@ -53,6 +58,9 @@ def _parse_label_index(
     entries = []
     for game_dir in sorted(d for d in labels_dir.iterdir() if d.is_dir()):
         game_id = game_dir.name
+        if why := game_use.refusal(game_id, "train"):
+            logger.warning("Leaving out %s", why)
+            continue
         for entry in os.scandir(game_dir):
             if not entry.name.endswith(".txt"):
                 continue

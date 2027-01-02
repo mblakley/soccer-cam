@@ -27,19 +27,19 @@ def _sample_polygon() -> np.ndarray:
     )
 
 
-def test_locked_game_guard():
-    assert cc.is_locked_game("heat__2026.06.15_vs_Irondequoit_home")
-    assert cc.is_locked_game("flash__2026.05.27_vs_Chili_Vortex_away")
-    assert cc.is_locked_game("heat__2026.06.06_vs_Fairport_home")
-    assert not cc.is_locked_game("heat__2026.05.31_vs_West_Seneca_Sc_away_14.40")
-    assert not cc.is_locked_game("heat__2026.06.07_vs_Lakefront_SC_home")
+def test_only_the_allowed_games_are_loaded(monkeypatch):
+    asked = []
 
-    with pytest.raises(SystemExit, match="locked game"):
-        cc.load_game_records(
-            "heat__2026.06.15_vs_Irondequoit_home",
-            {"camera": "reolink", "rows": {}},
-            Path("nonexistent"),
-        )
+    def refuse(what, use="develop"):
+        asked.append((what, use))
+        raise SystemExit("refused")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(cc.game_use, "require", refuse)
+        with pytest.raises(SystemExit, match="refused"):
+            cc.load_game_records("a_game", {"camera": "reolink"}, Path("nonexistent"))
+    assert asked == [("a_game", "train")]
+
     with pytest.raises(SystemExit, match="non-Reolink"):
         cc.load_game_records(
             "flash__2024.05.01_vs_RNYFC_away",

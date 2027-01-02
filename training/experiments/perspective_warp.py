@@ -18,6 +18,7 @@ import av
 import cv2
 import numpy as np
 
+from training.data_prep import game_use
 from video_grouper.utils.video_rotation import (
     apply_display_rotation,
     effective_rotation,
@@ -25,6 +26,7 @@ from video_grouper.utils.video_rotation import (
 )
 
 VIDEO, DETS, OUT = sys.argv[1], sys.argv[2], sys.argv[3]
+game_use.require(VIDEO)
 os.makedirs(OUT, exist_ok=True)
 GAME_ROT = game_json_rotation(VIDEO)  # canonical, else the file's own tag
 

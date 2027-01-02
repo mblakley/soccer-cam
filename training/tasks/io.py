@@ -14,6 +14,8 @@ import os
 import shutil
 from pathlib import Path
 
+from training.data_prep import game_use
+
 logger = logging.getLogger(__name__)
 
 
@@ -48,6 +50,7 @@ class TaskIO:
         local_work_dir: Path,
         server_share: str = "",
     ):
+        game_use.check(game_id)
         self.game_id = game_id
         self.local_work_dir = Path(local_work_dir)
         self.server_share = server_share

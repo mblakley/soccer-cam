@@ -28,6 +28,8 @@ from pathlib import Path
 
 import numpy as np
 
+from training.data_prep import game_use
+
 
 def iter_frames_from_segments(
     game_dir,
@@ -41,6 +43,7 @@ def iter_frames_from_segments(
     """Yield ``(global_frame, bgr_ndarray)`` for ``wanted_globals`` in ascending global order, read
     from the raw per-segment clips (``<segment.seg>.mp4`` beside the combined video). A segment whose
     clip is missing or fails to decode is skipped with a message (its frames simply don't appear)."""
+    game_use.require(game_dir)
     import av  # noqa: PLC0415
 
     game_dir = Path(game_dir)
@@ -78,6 +81,7 @@ def iter_frames_from_clip(
     """Yield ``(global_frame, bgr_ndarray)`` from one clip (a half clip, say) for the wanted
     presentation-order indices ``local_to_global``, in ascending order, with display rotation
     ``vrot`` applied. Unlike ``iter_frames_from_segments`` a decode error is raised."""
+    game_use.require(clip)
     import av  # noqa: PLC0415
 
     yield from _iter_one(av, str(clip), local_to_global, vrot, hwaccel, cluster_gap)

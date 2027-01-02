@@ -21,6 +21,7 @@ from hashlib import file_digest, sha256
 from pathlib import Path, PurePath, PurePosixPath, PureWindowsPath
 from tempfile import TemporaryDirectory
 
+from training.data_prep import game_use
 from training.data_prep.game_sidecars import active_play_ranges
 from video_grouper.pipeline.steps.render_motion import RenderMotion
 from video_grouper.utils.ffmpeg_utils import av_open_read
@@ -331,6 +332,7 @@ def bind_service_clock(
     output_sha256: str | None = None,
     render_motion: Path | None = None,
     render_motion_sha256: str | None = None,
+    rule: str | None = None,
 ):
     """Validate and bind an isolated completed service render, never infer scores."""
     media = (input_video, output_video, input_sha256, output_sha256)
@@ -380,6 +382,7 @@ def bind_service_clock(
         input_path, output_path = Path(recorded_input), Path(recorded_output)
 
     game, game_sha = _read_json(game_path, game_sha256)
+    game_use.require(game["game_id"], "count", rule)
     h1, h2 = _reviewed_halves(game)
     sample, sample_sha = _read_json(sample_path, sample_sha256)
     human, marks_sha = _read_json(human_path, human_sha256)
@@ -484,6 +487,10 @@ def main():
     parser.add_argument(
         "--render-motion-sha256", help="Motion artifact SHA-256 from the render receipt"
     )
+    parser.add_argument(
+        "--rule",
+        help="The committed rule of this count; a game kept for counts needs it",
+    )
     args = parser.parse_args()
     if args.output.suffix.lower() != ".json":
         parser.error("the clock report output must be a JSON file")
@@ -506,6 +513,7 @@ def main():
         output_sha256=args.output_sha256,
         render_motion=args.render_motion,
         render_motion_sha256=args.render_motion_sha256,
+        rule=args.rule,
     )
     args.output.parent.mkdir(parents=True, exist_ok=True)
     with TemporaryDirectory(dir=args.output.parent) as scratch:

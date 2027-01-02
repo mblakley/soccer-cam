@@ -22,6 +22,11 @@ import av
 import numpy as np
 
 try:
+    from training.data_prep import game_use
+except ImportError:  # run from a copied folder: game_use.py lies beside this file
+    import game_use  # type: ignore[no-redef]
+
+try:
     from video_grouper.inference.phase_detector import (
         compute_signals,
         fuse_phases,
@@ -144,6 +149,9 @@ print(
 
 for g in games:
     gid = g["game_id"]
+    if why := game_use.refusal(gid):
+        print("  [%s] SKIP (%s)" % (gid, why))
+        continue
     d = vd(g)
     gjp = os.path.join(d, "game.json") if d else None
     if not gjp or not os.path.exists(gjp):

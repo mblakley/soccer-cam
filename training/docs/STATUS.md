@@ -9,6 +9,18 @@
 - Not connected to the product. No field has been measured, so there is no accuracy on real recordings and nothing
   confirms the scale. The tool gives one decision and declined all five recordings tried. `FIELD_SIZE_ESTIMATE.md`.
 
+## 2027-01-01 — The tools refuse games that are kept for testing
+
+- Every tool under `training/` that uses a recording's pictures now asks the register of game use first and stops when the game is
+  kept for testing, is not registered, or cannot be identified (`HOLDOUT-POLICY.md`, DECISIONS 2027-01-01).
+- A computer needs to be told where the register is before these tools run on it: `place.json` in
+  `.soccer-cam/game-use` in the user's home folder, with the place and the hash of one line that must be in it. Until then
+  they stop. `deploy_worker.ps1` takes both as `-GameUseRegister` and `-GameUseHead`. A computer that cannot reach the
+  register can be given a copy; nothing is used from a cache.
+- The labelling pages answer 403 for such a game. Marking a set of one needs a `mark` permit for that set, setting its
+  outline or times a `prepare` permit for that input; the page then shows nothing saved before.
+- The shared picture reader serves no protected game, with or without a permit: a count on one brings its own reader and asks with its rule's name.
+
 ## 2027-01-01 — Games confirmed in Team Tech Tools are followed
 
 - For a joined recording Soccer-Cam reads which games a manager confirmed. One game: the whole recording is that game.

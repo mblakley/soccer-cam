@@ -267,6 +267,13 @@ models: "human-set" for placements a person made; a hint a person reviewed or co
 as exactly that; machine-generated targets from another model are "labels from a reference model".
 How such labels were generated is not recorded here.
 
+**Nothing read from a real recording goes in** — not in a commit on any branch, not in a PR title or
+description: pixel positions, outlines, marks, detections, counts tied to a named game, file hashes
+of game data, game dates, opponents, venue names. Keep such material in the private artifacts folder
+outside the repository and refer to it by a neutral label (game A, game B). Tests use made-up data
+(year 2099). A PR check (`scripts/check_recording_data.py`) catches only the obvious cases, so read
+your own diff.
+
 **History.** History was rewritten on 2026-11-28. Any clone or worktree created before then must be
 re-cloned or hard-reset to the rewritten remote before use, and no branch or commit from before that
 date may be pushed.

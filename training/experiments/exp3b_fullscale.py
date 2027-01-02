@@ -13,6 +13,8 @@ from pathlib import Path
 import cv2
 import numpy as np
 
+from training.data_prep import game_use
+
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(message)s")
 logger = logging.getLogger(__name__)
 
@@ -74,6 +76,7 @@ def find_video(game_id: str, segment: str) -> Path | None:
 
 def verify_gaps_in_segment(video_path: Path, segment_gaps: list[dict]) -> list[dict]:
     """Verify gap positions with frame diff for one segment."""
+    game_use.require(video_path)
     cap = cv2.VideoCapture(str(video_path))
     if not cap.isOpened():
         return []
