@@ -95,7 +95,7 @@ def tile_segment(video_path, game_id, tiles_base, frame_interval):
         from training.data_prep import game_use
     except ImportError:  # a node has only the copied files
         import game_use
-    game_use.check(game_id)
+    game_use.check([game_id, video_path])
 
     import logging
     import queue

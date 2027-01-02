@@ -115,15 +115,18 @@ def label_verdicts(
     if isinstance(sources, str) or not sources:
         raise ValueError("sources must be a non-empty tuple of src names")
     excluded = _excluded_rows(include_known_wrong)
+    gid = (game_id or _game_id_beside(jsonl_path)) if holdout else game_id
+    if holdout and gid in holdout.games:
+        return {}
+    game_use.require(
+        [jsonl_path, gid] if gid else jsonl_path,
+        "develop" if holdout is None else "train",
+    )
     rows = read_label_rows(jsonl_path)
     held: set[tuple[str, int]] = set()
     if holdout:
-        gid = game_id or _game_id_beside(jsonl_path)
-        if gid in holdout.games:
-            return {}
         held = set(holdout.frames.get(gid, ()))
         held |= _frames_of_sets(rows, holdout.sets)
-    game_use.require([game_id, jsonl_path], "develop" if holdout is None else "train")
     verdicts: dict[tuple[str, int], dict] = {}
     for row in rows:
         if row.get("src") not in sources or row.get("seg") is None:
@@ -220,8 +223,8 @@ def append_label_rows(jsonl_path, rows: list[dict], *, game_id: str) -> None:
             raise ValueError(f"ball row without p: {row}")
     if not rows:
         return
-    game_use.require(game_id)
     path = Path(jsonl_path)
+    game_use.require([game_id, path])
     old = path.read_bytes() if path.exists() else b""
     if not old:
         meta = {

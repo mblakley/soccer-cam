@@ -3,6 +3,8 @@
 Every name here is made up: the repository is public, and the real register is not in it."""
 
 import json
+import platform
+import shutil
 import subprocess
 import sys
 import threading
@@ -17,6 +19,8 @@ PATTERNS = {
     "kind": "patterns",
     "game": r"team_[a-z]__\d{4}",
     "file": r"CAM_(?P<day>\d{8})_(?P<clock>\d{6})",
+    "inside": r"(whole|part|combined)\.mp4",
+    "writer": platform.node(),
 }
 OPEN = {
     "kind": "status",
@@ -26,16 +30,32 @@ OPEN = {
     "files": ["20010101100000", "20010101110000"],
 }
 TRAINED = {**OPEN, "recording": "team_a__2002_vs_Trained", "status": "TRAINING"}
-TRAINED |= {"names": ["Trained folder"], "files": None}
+TRAINED |= {"names": ["Trained folder"]}
+del TRAINED["files"]
 COUNTED = {**TRAINED, "recording": "team_a__2003_vs_Counted", "status": "MEASUREMENT"}
 COUNTED |= {"names": ["Counted folder"]}
 KEPT = {**TRAINED, "recording": "team_a__2004_vs_Kept", "status": "SEALED"}
 KEPT |= {"names": ["Kept folder"], "files": ["20040101100000", "20040101110000"]}
 
 
-def chain(*rows) -> bytes:
-    said = {"at": "2001-01-01", "by": "a test", "word": "nobody's"}
-    return game_use.chained([{**said, **row} for row in rows])
+NOTE = {"at": "2001-01-02", "by": "a test", "word": "nobody's"}
+
+
+def chain(*rows, after=game_use.FIRST) -> bytes:
+    return game_use.chained([{**NOTE, **row} for row in rows], after)
+
+
+def head_of(raw: bytes) -> str:
+    return game_use.line_hash(raw.split(b"\n")[-2])
+
+
+def permit(game, use, scope, **more) -> dict:
+    said = {"rule": "a committed rule", "who": "the owner"}
+    return (
+        {"kind": "permit", "recording": game["recording"], "use": use, "scope": scope}
+        | said
+        | more
+    )
 
 
 @pytest.fixture
@@ -44,9 +64,13 @@ def register(tmp_path, monkeypatch, real_game_use_guard):
     path.parent.mkdir()
     monkeypatch.setattr(game_use, "HOME", tmp_path / "home")
     monkeypatch.setenv("GAME_USE_REGISTER", str(path))
+    monkeypatch.delenv("GAME_USE_COPY", raising=False)
+    start = [PATTERNS, OPEN, TRAINED, COUNTED, KEPT]
+    monkeypatch.setenv("GAME_USE_HEAD", head_of(chain(*start)))
 
     def write(*rows):
-        path.write_bytes(chain(PATTERNS, OPEN, TRAINED, COUNTED, KEPT, *rows))
+        path.write_bytes(chain(*start) + chain(*rows, after=head_of(chain(*start))))
+        shutil.rmtree(tmp_path / "home", ignore_errors=True)
         return path
 
     write()
@@ -56,8 +80,8 @@ def register(tmp_path, monkeypatch, real_game_use_guard):
 @pytest.mark.parametrize(
     ("game", "uses"),
     [
-        (TRAINED, {"develop", "train", "prepare", "count"}),
-        (OPEN, {"develop", "prepare", "count"}),
+        (TRAINED, {"develop", "train", "mark", "prepare", "count"}),
+        (OPEN, {"develop", "mark", "prepare", "count"}),
         (COUNTED, set()),
         (KEPT, set()),
         ({"recording": "team_a__2005_vs_Nobody_Wrote_A_Line"}, set()),
@@ -90,6 +114,8 @@ def test_a_refusal_is_not_swallowed_as_a_bad_file(register):
         "/work/Used game folder/CAM_20040101_103000.mp4",  # lies in a used game's folder
         "/work/team_b__2006_vs_New/whole.mp4",
         "/work/store/crops.npy",  # says nothing about where it came from
+        "X:/videos/Used game folder/other.mp4",  # lies there, and nothing says it is that game
+        "",
     ],
 )
 def test_a_protected_or_unknown_recording_is_refused_wherever_it_lies(register, path):
@@ -129,45 +155,82 @@ def test_something_joined_takes_the_most_restrictive_status(register):
     assert "SEALED" in game_use.refusal("/work/mixed_crops/1.jpg")
 
 
-def test_a_permit_allows_one_use_until_it_ends(register):
-    permit = {"kind": "permit", "recording": KEPT["recording"], "use": "prepare"}
-    register(permit)
-    assert game_use.refusal(KEPT["recording"], "prepare") is None
-    assert game_use.refusal(KEPT["recording"], "develop")
-    assert game_use.refusal(KEPT["recording"], "count")
-    register(permit, {**permit, "end": True})
-    assert game_use.refusal(KEPT["recording"], "prepare")
+@pytest.mark.parametrize(
+    ("game", "use", "scope", "other"),
+    [
+        (COUNTED, "mark", "set_one", "set_two"),
+        (COUNTED, "prepare", "outline", "times"),
+        (KEPT, "prepare", "times", "outline"),
+        (COUNTED, "count", "rule one", "rule two"),
+    ],
+)
+def test_a_permit_allows_one_named_thing_until_it_ends(
+    register, game, use, scope, other
+):
+    given = permit(game, use, scope)
+    register(given)
+    name = game["recording"]
+    assert game_use.refusal(name, use, scope) is None
+    assert game_use.refusal(name, use, other)
+    assert game_use.refusal(name, use)
+    for another in set(game_use.ALLOWED) - {use}:
+        assert game_use.refusal(name, another, scope), another
+    register(given, {**given, "end": True})
+    assert game_use.refusal(name, use, scope)
 
 
-def test_an_old_copy_serves_when_the_register_is_away_but_not_for_a_permit(register):
-    path = register(
-        {"kind": "permit", "recording": KEPT["recording"], "use": "prepare"}
-    )
-    assert game_use.refusal(OPEN["recording"]) is None  # read once: the copy is kept
-    path.rename(path.with_name("away"))
+def test_a_permit_ends_with_the_status_it_was_given_for(register):
+    """What is no longer sealed needs its own permit, and a permit never outranks the table."""
+    register(permit(KEPT, "prepare", "times"), {**KEPT, "status": "MEASUREMENT"})
+    assert game_use.refusal(KEPT["recording"], "prepare", "times") is None
+    assert game_use.refusal(KEPT["recording"], "count", "times")
+
+
+def test_a_handed_over_copy_serves_without_permits(register, monkeypatch, tmp_path):
+    raw = register(permit(KEPT, "prepare", "times")).read_bytes()
+    copy = tmp_path / "copy.jsonl"
+    copy.write_bytes(raw)
+    monkeypatch.delenv("GAME_USE_REGISTER")
+    monkeypatch.setenv("GAME_USE_COPY", str(copy))
     assert game_use.refusal(OPEN["recording"]) is None
     assert "SEALED" in game_use.refusal(KEPT["recording"])
-    assert "not a copy" in game_use.refusal(KEPT["recording"], "prepare")
+    assert "register itself" in game_use.refusal(KEPT["recording"], "prepare", "times")
 
 
-def test_no_register_and_no_copy_stops_every_use(register, monkeypatch):
-    monkeypatch.setenv("GAME_USE_REGISTER", "/nowhere/register.jsonl")
-    with pytest.raises(game_use.RegisterError, match="cannot be reached"):
-        game_use.refusal(TRAINED["recording"])
-    monkeypatch.delenv("GAME_USE_REGISTER")
-    with pytest.raises(game_use.RegisterError, match="cannot be reached"):
-        game_use.refusal(TRAINED["recording"])
-
-
-def test_the_place_can_be_written_down_once_for_the_computer(register, monkeypatch):
+def test_nothing_is_allowed_from_memory(register):
+    """Read once, then away: there is no cache to fall back on."""
     path = register()
-    monkeypatch.delenv("GAME_USE_REGISTER")
-    game_use.HOME.mkdir()
-    (game_use.HOME / "places.txt").write_text(f"/nowhere/register.jsonl\n{path}\n")
     assert game_use.refusal(TRAINED["recording"]) is None
+    path.unlink()
+    with pytest.raises(game_use.RegisterError, match="cannot be reached"):
+        game_use.refusal(TRAINED["recording"])
 
 
-def test_a_changed_removed_or_unfinished_line_stops_every_use(register):
+def test_this_computer_must_be_told_both_the_place_and_a_line(register, monkeypatch):
+    path, ask = register(), TRAINED["recording"]
+    head = head_of(path.read_bytes())
+    for name in ("GAME_USE_REGISTER", "GAME_USE_HEAD"):
+        monkeypatch.delenv(name)
+    with pytest.raises(game_use.RegisterError, match="nobody has told"):
+        game_use.refusal(ask)
+    game_use.HOME.mkdir()
+    said = game_use.HOME / "place.json"
+    for bad in (
+        {"register": str(path)},
+        {"head": head},
+        {"register": str(path), "copy": str(path), "head": head},
+        {"register": str(path), "head": "0" * 64},
+        [],
+    ):
+        said.write_text(json.dumps(bad))
+        with pytest.raises(game_use.RegisterError):
+            game_use.refusal(ask)
+    said.write_text(json.dumps({"register": str(path), "head": head}))
+    assert game_use.refusal(ask) is None
+
+
+def test_a_changed_removed_or_unfinished_line_stops_every_use(register, monkeypatch):
+    monkeypatch.setattr(game_use.time, "sleep", lambda s: None)
     path = register()
     good = path.read_bytes()
     lines = good.split(b"\n")
@@ -175,6 +238,7 @@ def test_a_changed_removed_or_unfinished_line_stops_every_use(register):
         good.replace(b"SEALED", b"TRAINING"),
         b"\n".join(lines[:2] + lines[3:]),
         good[:-1],
+        b"\n".join(lines[:3]) + b"\n",  # whole lines, but not the whole entry
         b"",
     ):
         path.write_bytes(bad)
@@ -182,11 +246,21 @@ def test_a_changed_removed_or_unfinished_line_stops_every_use(register):
             game_use.refusal(TRAINED["recording"])
 
 
-def test_a_register_rewritten_from_the_start_is_noticed(register):
+def test_another_register_is_not_taken_for_this_one(register):
     path = register()
-    assert game_use.refusal(TRAINED["recording"]) is None
     path.write_bytes(chain(PATTERNS, {**KEPT, "status": "TRAINING"}, TRAINED))
-    with pytest.raises(game_use.RegisterError, match="rewritten"):
+    with pytest.raises(game_use.RegisterError, match="this computer knows"):
+        game_use.refusal(TRAINED["recording"])
+
+
+def test_a_tail_this_computer_has_seen_cannot_be_cut_off(register):
+    path = register()
+    short = path.read_bytes()
+    exposed = {"kind": "exposure", "recordings": [KEPT["recording"]], "note": "seen"}
+    game_use.add(path, [{**NOTE, **exposed}], after=head_of(short))
+    assert game_use.refusal(TRAINED["recording"]) is None
+    path.write_bytes(short)
+    with pytest.raises(game_use.RegisterError, match="this computer knows"):
         game_use.refusal(TRAINED["recording"])
 
 
@@ -196,24 +270,51 @@ def test_a_register_rewritten_from_the_start_is_noticed(register):
         ({**OPEN, "status": "SEALED"}, "never moves back up"),
         ({**OPEN, "status": "FREE"}, "unknown status"),
         ({**OPEN, "word": " "}, "'word' is empty"),
+        ({**OPEN, "at": "yesterday"}, "no date"),
+        ({**OPEN, "stauts": "x"}, "no field"),
+        ({**OPEN, "names": "folder"}, "'names'"),
+        ({**OPEN, "files": ["20010101100000", "20010101120000"]}, "given before"),
+        ({**COUNTED, "files": ["20010101103000", "20010101113000"]}, "overlap"),
+        ({**KEPT, "names": ["Used game folder"]}, "already belongs"),
         ({"kind": "note"}, "unknown kind"),
-        ({"kind": "permit", "recording": "x", "use": "train"}, "no permit exists"),
-        ({"kind": "permit", "recording": "x", "use": "count"}, "the rule"),
-        ({"kind": "derived", "name": "x", "recordings": []}, "came from"),
+        ({**PATTERNS, "game": "."}, "first line"),
+        (permit(OPEN, "train", "x"), "no permit exists"),
+        (permit(KEPT, "count", "x"), "no permit for 'count' on a SEALED"),
+        (permit(KEPT, "mark", "x"), "no permit for 'mark' on a SEALED"),
+        (permit(KEPT, "prepare", "ball"), "the scope"),
+        (permit({"recording": "nobody's"}, "prepare", "times"), "no status line"),
+        (permit(COUNTED, "count", "x", end=True), "no such permit"),
+        (
+            {k: v for k, v in permit(COUNTED, "count", "x").items() if k != "rule"},
+            "lacks",
+        ),
+        ({"kind": "derived", "name": "x", "recordings": []}, "'recordings'"),
+        (
+            {"kind": "derived", "name": "Used game folder", "recordings": ["x"]},
+            "already",
+        ),
+        ({"kind": "exposure", "recordings": ["x"]}, "lacks"),
     ],
 )
 def test_a_line_that_breaks_the_rules_is_refused(row, why):
     with pytest.raises(game_use.RegisterError, match=why):
-        game_use.parse(chain(PATTERNS, OPEN, row))
+        game_use.parse(chain(PATTERNS, OPEN, COUNTED, KEPT, row))
 
 
-NOTE = {"at": "2001-01-02", "by": "a test", "word": "nobody's"}
+def test_the_patterns_come_first():
+    with pytest.raises(game_use.RegisterError, match="first line"):
+        game_use.parse(chain(OPEN, PATTERNS))
+
+
+USE = {**NOTE, "kind": "use", "recordings": [KEPT["recording"]]}
+USE |= {"use": "file facts", "purpose": "a test"}
 
 
 def test_adding_only_ever_appends(register):
     path = register()
     before = path.read_bytes()
-    game_use.add(path, [{**NOTE, **KEPT, "status": "DEVELOPMENT"}])
+    row = {**NOTE, **KEPT, "status": "DEVELOPMENT"}
+    game_use.add(path, [row], after=head_of(before))
     assert path.read_bytes().startswith(before)
     assert game_use.refusal(KEPT["recording"]) is None
 
@@ -221,10 +322,46 @@ def test_adding_only_ever_appends(register):
 def test_lines_that_break_a_rule_leave_the_register_as_it_was(register):
     path = register()
     before = path.read_bytes()
-    good = {**NOTE, "kind": "use", "recording": KEPT["recording"]}
-    for bad in ({**NOTE, **OPEN, "status": "SEALED"}, {**good, "prev": "0"}):
+    for bad in ({**NOTE, **OPEN, "status": "SEALED"}, {**USE, "prev": "0"}):
         with pytest.raises(game_use.RegisterError):
-            game_use.add(path, [good, bad])
+            game_use.add(path, [USE, bad], after=head_of(before))
+    assert path.read_bytes() == before
+
+
+def test_a_write_that_broke_off_is_finished_by_the_same_call(register):
+    path = register()
+    before = path.read_bytes()
+    after = head_of(before)
+    rows = [USE, {**USE, "purpose": "another"}]
+    whole = before + game_use.chained(rows, after)
+    first_line = whole.index(b"\n", len(before)) + 1
+    for cut in (len(before), len(before) + 7, first_line, len(whole) - 1, len(whole)):
+        path.write_bytes(whole[:cut])
+        game_use.add(path, rows, after=after)
+        assert path.read_bytes() == whole
+
+
+def test_the_writer_notices_a_lost_tail_and_an_old_record(register):
+    path = register()
+    before = path.read_bytes()
+    after = head_of(before)
+    game_use.add(path, [USE], after=after)
+    grown = path.read_bytes()
+    with pytest.raises(game_use.RegisterError, match="already goes on"):
+        game_use.add(path, [{**USE, "purpose": "another"}], after=after)
+    assert path.read_bytes() == grown
+    path.write_bytes(before)
+    with pytest.raises(game_use.RegisterError, match="cut or replaced"):
+        game_use.add(path, [USE], after=head_of(grown))
+    assert path.read_bytes() == before
+
+
+def test_only_the_named_computer_writes(register, monkeypatch):
+    path = register()
+    before = path.read_bytes()
+    monkeypatch.setattr(game_use.platform, "node", lambda: "another computer")
+    with pytest.raises(game_use.RegisterError, match="not its writer"):
+        game_use.add(path, [USE], after=head_of(before))
     assert path.read_bytes() == before
 
 
@@ -233,13 +370,21 @@ def test_a_register_is_started_only_where_none_is(register, tmp_path):
     before = path.read_bytes()
     lines = tmp_path / "lines.jsonl"
     lines.write_text(json.dumps({**NOTE, **PATTERNS}) + "\n")
-    with pytest.raises(FileExistsError):
-        game_use.main([str(path), str(lines), "--create"])
+    with pytest.raises(game_use.RegisterError):
+        game_use.main(["add", str(path), str(lines), "--create"])
     assert path.read_bytes() == before
+    new = tmp_path / "new.jsonl"
     with pytest.raises(FileNotFoundError):
-        game_use.main([str(tmp_path / "new.jsonl"), str(lines)])
-    game_use.main([str(tmp_path / "new.jsonl"), str(lines), "--create"])
-    assert game_use.parse((tmp_path / "new.jsonl").read_bytes()).game
+        game_use.main(["add", str(new), str(lines), "--after", "0" * 64])
+    game_use.main(["add", str(new), str(lines), "--create"])
+    assert game_use.parse(new.read_bytes()).writer == platform.node()
+
+
+def test_asking_by_hand(register, capsys):
+    game_use.main(["ask", USED, "develop"])
+    assert capsys.readouterr().out == "allowed\n"
+    with pytest.raises(game_use.Refused, match="SEALED"):
+        game_use.main(["ask", USED, SEALED, "develop"])
 
 
 # ---- the callers: a protected game is left out or refused, an unreadable register stops all
@@ -251,7 +396,6 @@ USED, SEALED = OPEN["recording"], KEPT["recording"]
 @pytest.fixture
 def no_register(register, tmp_path):
     register().unlink()
-    assert not (tmp_path / "home" / "copy.jsonl").exists()
 
 
 def test_without_a_register_nothing_is_left_out_quietly(no_register):
@@ -398,24 +542,39 @@ def test_a_set_that_mixes_games_is_as_closed_as_the_strictest_of_them(
 
     assert made_of(USED, TRAINED["recording"]) is None
     assert "SEALED" in made_of(USED, SEALED)
-    assert "SEALED" in made_of(USED, "a game nobody knows")
+    assert "a game nobody knows" in made_of(USED, "a game nobody knows")
     assert "cannot tell" in made_of()
 
 
-def test_an_old_copy_is_not_trusted_with_a_name_that_can_gain_recordings(register):
-    mixed = {"kind": "derived", "name": "mixed_crops", "recordings": [USED]}
-    path = register(mixed)
-    used = ["/x/mixed_crops/1.jpg", "/x/Used game folder/whole.mp4"]
-    assert [game_use.refusal(w) for w in used] == [None, None]
-    path.unlink()
-    assert all("the register itself" in game_use.refusal(w) for w in used)
-    assert game_use.refusal(USED) is None
+def test_every_origin_a_set_names_must_be_placed(register, tmp_path):
+    where = tmp_path / "team_a__2001_vs_Used__set"
+    where.mkdir()
+
+    def says(doc):
+        raw = doc if isinstance(doc, bytes) else json.dumps(doc).encode()
+        (where / "manifest.json").write_bytes(raw)
+        return game_use.refusal(where)
+
+    assert says({"game_id": USED, "clip": "whole.mp4"}) is None
+    assert says({"game_id": USED, "clip": "X:/videos/Used game folder"}) is None
+    assert says({"frames": [1, 2]}) is None  # the folder's own name says it
+    assert says({"game_id": USED, "clip": "X:/nobody/knows.mp4"})
+    assert says({"clip": "whole.mp4"})
+    assert says({"frames": [{"game_id": USED}, {"frame": 2}]})
+    assert says({"game_id": USED, "frames": [{"game_id": USED}, {"frame": 2}]}) is None
+    assert says(b"{not json")
+    (where / "manifest.json").unlink()
+    assert game_use.refusal(where) is None
+    (where / "game.json").write_text("{}")
+    assert game_use.refusal(where)
 
 
-def test_things_used_together_must_all_be_allowed(register):
-    assert game_use.refusal([USED, None, "/x/Used game folder"]) is None
-    assert game_use.refusal([USED, "/x/unplaced.json"]) is None
-    assert "SEALED" in game_use.refusal([USED, "/x/Kept folder/rows.json"])
+def test_things_used_together_must_all_be_placed_and_allowed(register):
+    assert game_use.refusal([USED, "/x/Used game folder"]) is None
+    for other in ("/x/unplaced.json", None, "", "/x/Kept folder/rows.json"):
+        assert game_use.refusal([USED, other])
+        assert game_use.refusal([other, USED])
+    assert game_use.refusal([])
 
 
 def test_many_askers_at_once_while_the_register_grows(register, tmp_path):
@@ -429,36 +588,48 @@ def test_many_askers_at_once_while_the_register_grows(register, tmp_path):
     threads = [threading.Thread(target=ask) for _ in range(6)]
     for thread in threads:
         thread.start()
+    head = head_of(path.read_bytes())
     for n in range(8):
-        game_use.add(path, [{**NOTE, "kind": "use", "n": n}])
+        head = game_use.add(path, [{**USE, "purpose": f"use {n}"}], after=head).head
     for thread in threads:
         thread.join()
     assert answers == [None] * 240
-    assert sorted(p.name for p in (tmp_path / "home").iterdir()) == ["copy.jsonl"]
+    assert {p.name for p in (tmp_path / "home" / "seen").iterdir()} <= set(
+        game_use.parse(path.read_bytes()).heads
+    )
 
 
-def test_writers_at_the_same_time_take_turns(register):
+def test_two_writers_at_once_add_one_entry(register):
+    """Both go on from the same line: one adds, the other is turned away and nothing is mixed."""
     path = register()
-    before = path.read_bytes().count(b"\n")
-
+    before = path.read_bytes()
+    code = (
+        "import json, sys; from pathlib import Path; "
+        "from training.data_prep import game_use; "
+        "game_use.add(Path(sys.argv[1]), [json.loads(sys.argv[2])], after=sys.argv[3])"
+    )
     writers = [
         subprocess.Popen(
             [
                 sys.executable,
                 "-c",
-                "import sys; from pathlib import Path; "
-                "from training.data_prep import game_use; "
-                f"[game_use.add(Path(sys.argv[1]), [{ {**NOTE, 'kind': 'use'}!r}]) "
-                "for _ in range(5)]",
+                code,
                 str(path),
-            ]
+                json.dumps({**USE, "purpose": f"writer {n}"}),
+                head_of(before),
+            ],
+            stderr=subprocess.DEVNULL,
         )
-        for _ in range(3)
+        for n in range(3)
     ]
-    assert [w.wait(60) for w in writers] == [0, 0, 0]
-    game_use.parse(path.read_bytes())
-    assert path.read_bytes().count(b"\n") == before + 15
-    assert [p.name for p in path.parent.iterdir()] == [path.name]
+    assert sorted(w.wait(60) for w in writers) == [0, 1, 1]
+    reg = game_use.parse(path.read_bytes())
+    assert len(reg.heads) == before.count(b"\n") + 1
+    with (
+        game_use._writing,
+        pytest.raises(game_use.RegisterError, match="else is writing"),
+    ):
+        game_use.add(path, [USE], after=reg.head)
 
 
 def test_one_protected_set_does_not_stop_the_others_from_merging(register, tmp_path):
@@ -466,8 +637,11 @@ def test_one_protected_set_does_not_stop_the_others_from_merging(register, tmp_p
 
     registry = []
     segments = [{"seg": "s", "global_offset": 0, "frames": 9}]
-    for name, gid in (("one", USED), ("two", SEALED)):
-        game = tmp_path / f"game {name}"
+    for name, gid, folder in (
+        ("one", USED, "Used game folder"),
+        ("two", SEALED, "Kept folder"),
+    ):
+        game = tmp_path / folder
         game.mkdir()
         doc = {"game_id": gid, "segments": segments}
         (game / "game.json").write_text(json.dumps(doc))
@@ -514,7 +688,14 @@ def test_a_crop_store_is_asked_about_by_what_its_crops_were_cut_from(
         (f"{SEALED}_f000012_hard1.npy", SEALED),
     ):
         assert heatmap.crop_source(name) == source
-    rows = [{"file": f"{SEALED}_f000012_neg0.npy", "x": None, "split": "train"}]
-    (tmp_path / "index.json").write_text(json.dumps({"summary": {}, "items": rows}))
-    with pytest.raises(game_use.Refused, match="SEALED"):
-        heatmap.HeatmapCropDataset(tmp_path, "train")
+    (tmp_path / "crops").mkdir()
+    (tmp_path / "index.json").write_text("its index is not even read")
+    for name, why in (
+        (f"{SEALED}_f000012_neg0.npy", "SEALED"),
+        ("crop_0001.npy", "tell"),
+    ):
+        crop = tmp_path / "crops" / name
+        crop.write_bytes(b"")
+        with pytest.raises(game_use.Refused, match=why):
+            heatmap.HeatmapCropDataset(tmp_path, "train")
+        crop.unlink()

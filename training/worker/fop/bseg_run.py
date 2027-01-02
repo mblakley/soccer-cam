@@ -107,6 +107,12 @@ def main() -> None:
         fail(f"segment {a.segment} not in {gjp}")
     if a.mode == "real" and a.expect_frames != seg["frames"]:
         fail(f"--expect-frames {a.expect_frames} != game.json frames {seg['frames']}")
+    sys.path.insert(0, str(repo))
+    # a pinned checkout from before the guard stops at this import
+    from training.data_prep import game_use
+
+    game_use.require([gj["game_id"], inp])
+
     rotation = {
         "game_json": int(gj.get("video_rotation", 0) or 0),
         "stream": stream_rotation(inp),
@@ -117,22 +123,16 @@ def main() -> None:
             " so this segment would be detected upside down against its upright polygon"
         )
 
-    sys.path.insert(0, str(repo))
-    # imported from the pinned repo just put on sys.path; ruff versions disagree on how to
+    # imported from the pinned repo put on sys.path above; ruff versions disagree on how to
     # sort this block (first-party or not), so it is left as written
     # isort: off
     import onnxruntime as ort
-    from training.data_prep import game_use
     from training.data_prep.reference_label_dataset import held_out_digest
 
     import video_grouper.pipeline.steps.ball_detect as bd_step
     from video_grouper.pipeline.steps.ball_detect import BallDetectStepConfig
 
     # isort: on
-
-    # a pinned checkout from before the guard stops at the import above
-    game_use.require(gj["game_id"])
-    game_use.require(inp)
 
     seen: dict = {}
     orig = bd_step.create_session

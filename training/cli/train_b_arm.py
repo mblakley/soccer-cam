@@ -409,16 +409,21 @@ def main() -> None:
         got = sha256_file(path)
         if got != want.lower():
             raise SystemExit(f"{path}: sha256 {got} is not the pinned {want}")
+    # the names of the pictures say whose they are: ask before anything about them is read
+    uses = {"train": "train", "valid": "develop"}
+    pictures = {s: {p.name for p in (a.dataset / s).glob("*.jpg")} for s in uses}
+    for split, use in uses.items():
+        games = sorted({re.sub(r"_\d+_\d+_\d+\.jpg$", "", n) for n in pictures[split]})
+        game_use.require(games, use)
     digests = coco_digests(a.dataset)
     if digests["train"] != a.dataset_train_sha256.lower():
         raise SystemExit(
             f"train annotations sha256 {digests['train']} is not the pinned one"
         )
-    for split, use in (("train", "train"), ("valid", "develop")):
+    for split in uses:
         coco = json.loads((a.dataset / split / "_annotations.coco.json").read_bytes())
-        names = {im["file_name"] for im in coco["images"]}
-        for game in sorted({re.sub(r"_\d+_\d+_\d+\.jpg$", "", n) for n in names}):
-            game_use.require(game, use)
+        if not {im["file_name"] for im in coco["images"]} <= pictures[split]:
+            raise SystemExit(f"{split}: annotations of pictures that are not there")
     recipe = json.loads(a.recipe.read_bytes())
     if recipe.get("model_config_type") != "RFDETRSmallConfig":
         raise SystemExit("the recipe is not an RF-DETR Small run")

@@ -12,12 +12,14 @@ import asyncio
 import json
 import logging
 import os
+import re
 import time
 from datetime import UTC, datetime
 from pathlib import Path
 
 from fastapi import Depends, FastAPI, HTTPException, Request
 from fastapi.responses import FileResponse, JSONResponse, RedirectResponse, Response
+from fastapi.routing import APIRoute
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 from starlette.middleware.base import BaseHTTPMiddleware
@@ -33,6 +35,70 @@ REVIEW_PACKETS_DIR = Path("D:/training_data/review_packets")
 LABELS_OUTPUT_DIR = Path("training_data/labels/annotations")
 
 
+#: What each route serves, for :func:`keep_sealed_games_closed`: the use and, for one input, its scope.
+#: A route that serves a picture, a position, a label or a time of a game and is not here is refused.
+#: ``None``: names of games and sets, and how far each is done; nothing of a recording.
+#: ``inside``: it goes through many games, and what it calls asks about each.
+ROUTES = {
+    "/sw.js": None,
+    "/": None,
+    "/api/fieldv2/games": None,
+    "/api/fieldv2/{gid}": ("prepare", "outline"),
+    "/api/fieldv2/{gid}/bg.jpg": ("prepare", "outline"),
+    "/api/phasesv2/games": None,
+    "/api/phasesv2/{gid}": ("prepare", "times"),
+    "/api/phasesv2/{gid}/frame": ("prepare", "times"),
+    "/api/game-phases": "inside",
+    "/api/game-phases/{game_id}": ("develop", None),
+    "/api/game-phases/{game_id}/thumb/{segment}/{frame_idx}": ("develop", None),
+    "/api/game-phases/{game_id}/samples": ("develop", None),
+    "/api/game-phases/{game_id}/frame/{segment}/{frame_idx}": ("develop", None),
+    "/api/field-boundary": None,
+    "/api/field-boundary/{game_id}": ("develop", None),
+    "/api/field-boundary/{game_id}/panoramic": ("develop", None),
+    "/api/packets": None,
+    "/api/packets/{game_id}": "packet",
+    "/api/packets/{game_id}/crops/{frame_idx}": "packet",
+    "/api/packets/{game_id}/results": "packet",
+    "/api/packets/{game_id}/skip": "packet",
+    "/api/packets/{game_id}/thumb/{frame_idx}": "packet",
+    "/api/gap-reviews": None,
+    "/api/gap-reviews/{packet_id}": "packet",
+    "/api/gap-reviews/{packet_id}/tile/{tile_stem:path}": "packet",
+    "/api/gap-reviews/{packet_id}/filmstrip/{tile_stem:path}": "packet",
+    "/api/gap-reviews/{packet_id}/result": "packet",
+    "/api/stats": "all packets",
+    "/api/exclusions": "all packets",
+    "/api/generate-progress": None,
+    "/api/generate-packet": "inside",
+    "/api/ingest": "inside",
+    "/api/tracking-lab": "lab",
+    "/api/tracking-lab/tile/{frame_idx}": "lab",
+    "/api/tracking-lab/tiles/{frame_idx}": "lab",
+    "/api/tracking-lab/feedback": "lab",
+    "/api/tracking-lab/messages": "lab",
+    "/api/tracking-lab/regenerate": "lab",
+    "/api/ball-verify": "verify",
+    "/api/ball-verify/crop/{candidate_id}": "verify",
+    "/api/ball-verify/full/{candidate_id}": "verify",
+    "/api/ball-verify/result": "verify",
+    "/api/far-label": None,
+    "/api/far-label/{set_id}": "set",
+    "/api/far-label/{set_id}/strip/{frame_idx}": "set",
+    "/api/far-label/{set_id}/result": "set",
+    "/api/viewport-label": None,
+    "/api/viewport-label/{set_id}": "set",
+    "/api/viewport-label/{set_id}/strip/{frame_idx}": "set",
+    "/api/viewport-label/{set_id}/result": "set",
+    "/api/player-label": None,
+    "/api/player-label/{set_id}": "set",
+    "/api/player-label/{set_id}/image/{name}": "set",
+    "/api/player-label/{set_id}/result": "set",
+    "/api/ball-pick": None,
+    "/api/ball-pick/{set_id}": "set",
+    "/api/ball-pick/{set_id}/image/{name}": "set",
+    "/api/ball-pick/{set_id}/result": "set",
+}
 #: Where the sets of each labelling page lie, by the name of the page's directory setting.
 SET_PAGES = {
     "far-label": "FAR_LABEL_DIR",
@@ -40,37 +106,53 @@ SET_PAGES = {
     "player-label": "PLAYER_LABEL_DIR",
     "ball-pick": "BALL_PICK_DIR",
 }
-#: The pages that set playing times and the field outline.
-INPUT_PAGES = {"fieldv2", "phasesv2", "game-phases", "field-boundary"}
 
 
-def _why_not(what, use: str) -> str | None:
+def _why_not(what, use: str, scope: str | None = None) -> str | None:
     try:
-        why = game_use.refusal(what, use)
+        why = game_use.refusal(what, use, scope)
     except game_use.RegisterError as e:
-        return f"No game can be opened: the register of game use: {e}"
-    return why and f"Kept for testing: {why}"
+        why = f"No game can be opened: the register of game use: {e}"
+    else:
+        why = why and f"Kept for testing: {why}"
+    if why:
+        logger.warning("refused %s %s: %s", use, scope or "", why)
+    return why
 
 
-def _refuse(what, use: str) -> None:
-    if why := _why_not(what, use):
+def _refuse(what, use: str, scope: str | None = None) -> None:
+    if why := _why_not(what, use, scope):
         raise HTTPException(403, why)
 
 
 def keep_sealed_games_closed(request: Request) -> None:
-    """Every route that serves or saves something of one game asks the register of game use first
-    (``training/docs/HOLDOUT-POLICY.md``)."""
-    page = request.url.path.removeprefix("/api/").split("/")[0]
+    """Every route that serves or saves something of a recording asks the register of game use first
+    (``training/docs/HOLDOUT-POLICY.md``). Marking a set, setting an outline, setting times and
+    everything else are four different things; a permit for one opens no other."""
+    path = request.scope["route"].path
     asked = request.path_params
-    if game := asked.get("gid") or asked.get("game_id"):
-        _refuse(game, "prepare" if page in INPUT_PAGES else "develop")
-    elif name := asked.get("set_id"):
-        _refuse(globals()[SET_PAGES[page]] / name, "count")
-    elif name := asked.get("packet_id"):
-        _refuse(REVIEW_PACKETS_DIR / name, "develop")
-    elif page == "tracking-lab":
+    if path not in ROUTES:
+        logger.warning("refused %s: nobody has said what it serves", path)
+        raise HTTPException(403, "Nobody has said what this page serves of a game.")
+    serves = ROUTES[path]
+    if isinstance(serves, tuple):
+        _refuse(asked.get("gid") or asked["game_id"], *serves)
+    elif serves == "set":
+        folder = globals()[SET_PAGES[path.split("/")[2]]]
+        _refuse(folder / asked["set_id"], "mark", asked["set_id"])
+    elif serves == "packet":
+        _refuse(
+            REVIEW_PACKETS_DIR / (asked.get("packet_id") or asked["game_id"]), "develop"
+        )
+    elif serves == "all packets" and REVIEW_PACKETS_DIR.exists():
+        packets = [
+            d for d in REVIEW_PACKETS_DIR.iterdir() if (d / "manifest.json").exists()
+        ]
+        if packets:
+            _refuse(packets, "develop")
+    elif serves == "lab":
         _refuse(TRACKING_LAB_DIR / "manifest.json", "develop")
-    elif page == "ball-verify":
+    elif serves == "verify":
         _refuse(BALL_VERIFY_DIR / "manifest.json", "develop")
 
 
@@ -79,18 +161,32 @@ app = FastAPI(
     version="0.1.0",
     dependencies=[Depends(keep_sealed_games_closed)],
 )
+
+
+class RefusedRequest(APIRoute):
+    """What a route calls may refuse too. That refuses the request; it must not stop the server."""
+
+    def get_route_handler(self):
+        handle = super().get_route_handler()
+
+        async def answer(request: Request):
+            try:
+                return await handle(request)
+            except (game_use.Refused, PermissionError) as e:
+                logger.warning("refused %s: %s", request.url.path, e)
+                raise HTTPException(403, str(e)) from None
+
+        return answer
+
+
+app.router.route_class = RefusedRequest
 app.include_router(field_edit_v2.router)
 
 
 class NoCacheStaticMiddleware(BaseHTTPMiddleware):
-    """Prevent browsers from caching static assets (HTML/JS/CSS), and keep the picture sets of
-    sealed games closed: they are static files, which no route checks."""
+    """Prevent browsers from caching static assets (HTML/JS/CSS)."""
 
     async def dispatch(self, request: Request, call_next):
-        parts = [p for p in request.url.path.split("/") if p]
-        if parts[:2] == ["static", "far_ctx"] and len(parts) > 2:
-            if why := _why_not(FAR_LABEL_DIR / parts[2], "count"):
-                return JSONResponse({"detail": why}, 403)
         response = await call_next(request)
         if request.url.path.startswith("/static") or request.url.path == "/sw.js":
             response.headers["Cache-Control"] = "no-cache, no-store, must-revalidate"
@@ -1157,6 +1253,8 @@ async def list_game_phases():
             pipeline_states
             and pipeline_states.get(game_dir.name, "") not in tiled_states
         ):
+            continue
+        if _why_not(game_dir.name, "develop"):  # the list gives the times
             continue
 
         try:
@@ -2323,10 +2421,27 @@ app.mount(
     name="shared",
 )
 
+
+class PagesAndSetPictures(StaticFiles):
+    """The pages themselves, and the context pictures of labelling sets, which are as closed as their
+    set. ``path`` is the one that is served, with every ``..`` taken out; any other folder is refused."""
+
+    async def get_response(self, path: str, scope):
+        parts = [p for p in re.split(r"[\\/]+", path) if p not in ("", ".")]
+        if len(parts) > 1:
+            if parts[0] != "far_ctx" or len(parts) < 3 or ".." in parts:
+                logger.warning("refused static folder %s", parts[0])
+                raise HTTPException(403, "Nobody has said what this folder serves.")
+            _refuse(FAR_LABEL_DIR / parts[1], "mark", parts[1])
+        return await super().get_response(path, scope)
+
+
 # Static file mount must come AFTER all API routes (catch-all).
 app.mount(
     "/static",
     # Older picture sets are links to a bigger drive.
-    StaticFiles(directory=Path(__file__).parent / "static", follow_symlink=True),
+    PagesAndSetPictures(
+        directory=Path(__file__).parent / "static", follow_symlink=True
+    ),
     name="static",
 )

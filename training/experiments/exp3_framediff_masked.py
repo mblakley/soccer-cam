@@ -70,7 +70,7 @@ def create_person_mask(shape, person_boxes, expand=PERSON_EXPAND):
 
 def process_segment(video_path: Path, game_id: str, max_frames: int = 2000):
     """Run person-masked frame diff on one video segment."""
-    game_use.require(game_id)
+    game_use.require([game_id, video_path])
     from ultralytics import YOLO
 
     cap = cv2.VideoCapture(str(video_path))

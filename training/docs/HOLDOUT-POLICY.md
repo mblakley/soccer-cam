@@ -20,7 +20,7 @@ One private, append-only file. Each line carries the hash of the line before it.
 - An unresolved exposure suspends eligibility until its resolution is documented.
 - **Restrictions follow every copy and everything made from a recording:** clips, crops, sound, saved runs, annotations, reports. Joined material takes the most restrictive status among its parts.
 - Uses before adoption are judged by the eligibility rules committed at the time. The access rules here apply from adoption.
-- Entries are written only on the written word of the owner or of whoever the owner has put in charge, and each entry names it. Authority to write an entry is not authority to spend a unit. Accidental exposures are recorded at once, by whoever finds them, without waiting for a word.
+- Entries are written only on the written word of the owner or of whoever the owner has put in charge, and each entry names it. Authority to write an entry is not authority to spend a unit. Accidental exposures are reported to the writer at once, by whoever finds them, and recorded without waiting for a word.
 - There is no second list. An experiment may leave out more games for its own purposes; that protects nothing.
 
 ## 2. Which games are kept
@@ -65,7 +65,7 @@ No research access, no help specific to the game, and no use of observations or 
 - The original exposure stays on the register and is disclosed with the verdict.
 - This cures no exposure that influenced detector development or evaluation choices, and it reopens no exclusion already ruled.
 
-This paragraph was added after adoption. One sealed unit with such an exposure was the reason for it. It was committed before anything further of any sealed unit was opened.
+This paragraph was added after adoption. An unresolved exposure affecting one existing sealed unit prompted this provision. It applies equally to every qualifying unit, present and future. It was committed before anything further of any sealed unit was opened.
 
 **Before opening,** all of these:
 
@@ -83,11 +83,31 @@ This paragraph was added after adoption. One sealed unit with such an exposure w
 
 ## 5. Enforcement
 
-- The tools ask one guard before they use a recording or anything made from it. It **stops the program** when no verified register is at hand, when identity or origin cannot be resolved, or when the use is not authorized. No command-line option overrides it.
-- **When the register cannot be reached,** the guard may use the last copy whose hash chain it verified. Statuses only move toward less restriction and a recording without a line is sealed, so for a recording an old copy is as strict as the truth or stricter. A folder's name, or something made from several recordings, can be restricted later: for these the copy is not enough. With no verified copy the tool stops. Opening a game and deciding eligibility always need the register itself, because an exposure recorded since may have suspended eligibility.
-- The guard covers the tools under `training/`, for recordings and for what is made from them. File facts (sizes, frame counts, times, joining files) need no permission. The product a customer installs does not contain the guard.
-- A test fails when a tool opens recordings without the guard.
+**What the guard does.**
+
+- The tools under `training/` ask one guard before they use a recording or anything made from it. It **stops the program** when the register cannot be read and checked, when any named input or any part of a mixture cannot be placed, or when the use is not authorized. No command-line option overrides it. A worker refuses that job and the labelling server that request; both write it down and go on with the others. A tool that goes through many games may leave a protected one out and say so.
+- **Permits.** Three uses of a protected game can be permitted, each for one recording and one named thing. None implies another.
+  - *Mark:* the owner marks the moments of one set drawn under a committed rule, with no tracker output shown. MEASUREMENT only.
+  - *Prepare:* the owner or the registered independent preparer sets one input, the outline or the playing times, under the frozen instruction. SEALED or MEASUREMENT. The page shows nothing that was saved before.
+  - *Count:* one aggregate count by one named committed rule, without any picture. MEASUREMENT only.
+- **No register, no use.** Nothing is allowed from a cache. A named computer that cannot reach the register may be given a copy by the writer, by the existing way of handing files over. There the copy is the register. It is only as new as its delivery; a recording is never sent to such a computer without a fresh copy delivered first; permits do not count there; opening a game, deciding eligibility and writing are impossible there.
+- **The chain.** Each computer is given the hash of one line by hand and remembers the last line of every state it has seen. All of them must be in the register. So a replaced register is noticed, and one cut off before a line that computer knows. **A tail cut off after the last line it saw is not noticed by a reader.** The writer notices it at the next entry, because that must name the last line, taken from the record kept apart from the register in three places.
+
+**What the guard does not do.**
+
+- It covers the tools under `training/`. The product a customer installs does not contain it. Whoever uses a tool of the product for research on a recording asks the guard first (`python -m training.data_prep.game_use ask`).
+- File facts need no permission from the guard: sizes, frame counts, recording times, joining files. Playing times are not file facts. What section 3 permits is still registered as section 3 says.
+- A picture store or tile set made earlier is judged by the game names in its file names. That is a naming convention, not proof of origin. One whose names carry no game is refused.
+- A test fails when a tool opens a recording without asking the guard first in the same function, or without a named caller that does. Reading pictures and databases cut earlier is checked where training data is built and where training starts, not at each read.
 - Protected material is kept outside ordinary development search paths and agent workspaces, with separate read permission where practical.
 - Breaches outside the guard's reach are registered like any other.
 
-Earlier measurement rules and their amendments stay in force.
+**What is procedure, carried out by the register's one writer.** The guard does not enforce these:
+
+- The register has one writer: one tool, on one named computer, run by hand on a written word. The writer records on whose word a line is written, whom a permit is for and whether it is used once, and ends the permit when it is used up. The pages have no login, so they cannot check who is there.
+- All recordings of one day and place get their lines together and are kept consistent.
+- Uses, exposures, findings and eligibility are recorded, and a suspension is observed, by the writer before any permit or change of status.
+- The conditions before an opening are checked by the writer, and the owner's yes is recorded with them. Spending a unit by choice is the owner's alone.
+- After each entry the writer records the new last line in the three places and delivers the copies.
+
+Earlier measurement restrictions and the existing stop list remain in force.

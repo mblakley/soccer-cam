@@ -230,7 +230,7 @@ def main(argv=None) -> None:
     if find_known(registry, game_id, a.dir):
         raise SystemExit(f"refused: {game_id} or its folder is in the registry")
     if a.outline:
-        game_use.require(game_id, "prepare")
+        game_use.require(game_id, "prepare", "outline")
     outline = read_outline(a.outline) if a.outline else None
     record, files, kind = build_record(a.dir, a.team, outline, a.rotation)
     save(target, a.registry, record, registry_line(record, files, kind))

@@ -222,6 +222,7 @@ def sample_frames(videos: list[Path], n_frames: int):
 
     if not videos:
         return
+    game_use.require(list(videos), "train")
     per_video = max(1, math.ceil(n_frames / len(videos)))
     step = max(1, len(videos) // n_frames) if len(videos) > n_frames else 1
     emitted = 0

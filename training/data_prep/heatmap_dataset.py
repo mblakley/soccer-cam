@@ -357,6 +357,11 @@ class HeatmapCropDataset:
         from training.data_prep.store_versions import resolve_index
 
         self.root = Path(root)
+        # A store outlives its hold-out list: ask about every game or set its crops were cut from,
+        # by the crops' names, before anything else of it is read. A name that says none refuses.
+        named = {crop_source(p.name) for p in (self.root / "crops").glob("*.npy")}
+        for source in sorted(named):
+            game_use.require(source)
         # Provenance is pinned on EVERY construction (EXP-BALL-55: the store was
         # silently mutated between runs). None = freeze + use the current index;
         # an explicit version trains on that exact immutable snapshot.
@@ -373,7 +378,6 @@ class HeatmapCropDataset:
         else:
             self.sigma = float(sigma)
         self.items = [r for r in data["items"] if r["split"] == split]
-        # a store outlives its hold-out list: ask about every game or set its crops were cut from
         for source in sorted({crop_source(r["file"]) for r in self.items}):
             game_use.require(source, "train" if split == "train" else "develop")
         # Horizontal-flip augmentation (train only): a mirrored field strip is a valid, different

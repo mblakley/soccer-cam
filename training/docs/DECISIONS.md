@@ -14,8 +14,10 @@ because this repository is public; neither its place nor any recording's name is
 
 **How it is kept.** Every tool under `training/` that shows a recording's pictures or runs something on them asks
 `training/data_prep/game_use.py` first. File facts (sizes, frame counts, times, joining files) need no permission. The
-guard stops when the answer is no, when the register is damaged, when it cannot be reached and no checked copy is here, or
-when the recording cannot be identified. There is no switch to turn it off.
+guard stops when the answer is no, when the register is damaged or cannot be reached, or when any input cannot be
+identified. There is no switch to turn it off and no cache. Marking a set, preparing an input and counting are three
+separate permits. One computer writes the register; a computer that cannot reach it is given a copy by hand.
+What the guard cannot enforce is listed in section 5 of the policy.
 `tests/test_game_use_coverage.py` fails when a new file opens a recording without it.
 
 **Why.** Games were kept out of training by lists in several files that did not agree, and nothing stopped a tool from

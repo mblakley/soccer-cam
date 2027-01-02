@@ -260,6 +260,7 @@ def do_tile(game_id: str, video_path: Path, frame_interval: int = 4):
     except ImportError:
         from label_job import NUM_COLS, NUM_ROWS, STEP_X, STEP_Y, TILE_SIZE
 
+    game_use.check([game_id, video_path])
     seg_id = video_path.stem
     tiles_dir = Path(TILES_DIR) / game_id
     tiles_dir.mkdir(parents=True, exist_ok=True)

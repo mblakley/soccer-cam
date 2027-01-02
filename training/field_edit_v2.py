@@ -17,6 +17,7 @@ import av
 from fastapi import APIRouter, HTTPException, Request, Response
 from PIL import Image
 
+from training.data_prep import game_use
 from video_grouper.utils.locking import FileLock
 
 router = APIRouter()
@@ -133,6 +134,12 @@ def games_list():
     return out
 
 
+def _by_permit_only(gid):
+    """A game kept for testing, open here only so that a person sets this input. Then nothing that was
+    saved for it before is shown: they start from nothing but the recording."""
+    return game_use.refusal(gid) is not None
+
+
 @router.get("/api/fieldv2/{gid}")
 def get_one(gid: str):
     gjp = _resolve(gid)[1]
@@ -141,6 +148,8 @@ def get_one(gid: str):
     gj = json.load(open(gjp, encoding="utf-8"))
     segs = gj.get("segments") or []
     mid = segs[len(segs) // 2] if segs else {}
+    if _by_permit_only(gid):
+        gj = {k: v for k, v in gj.items() if not k.startswith("field_polygon")}
     return {
         "game_id": gid,
         "polygon": gj.get("field_polygon"),
@@ -307,6 +316,8 @@ def phases_get(gid: str):
     offs, names, frs = _seg_index(gj)
     total = sum(frs)
     fps = (gj.get("segments") or [{}])[0].get("fps") or 25.0
+    if _by_permit_only(gid):
+        gj = {k: gj[k] for k in ("segments", "video_rotation") if k in gj}
     ps = gj.get("game_state") or []
 
     def bound(phase, which):
