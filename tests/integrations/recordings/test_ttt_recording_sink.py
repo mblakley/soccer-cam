@@ -183,6 +183,38 @@ async def test_registers_files_and_keeps_ttts_id(tmp_path):
 
 
 @pytest.mark.asyncio
+async def test_files_ttt_already_took_are_not_sent_again(tmp_path):
+    group = _group(tmp_path)
+    client = _client()
+    await TTTRecordingSink(client, "cam").recording_found(str(group), [_file()])
+    restarted = TTTRecordingSink(client, "cam")
+    await restarted.recording_found(str(group), [_file(), _file("late.mp4")])
+    await restarted.recording_found(str(group), [_file(), _file("late.mp4")])
+
+    sent = [
+        [row["file_name"] for row in call.args[2]]
+        for call in client.register_recordings.call_args_list
+    ]
+    assert sent == [["a.mp4"], ["late.mp4"]]
+
+
+@pytest.mark.asyncio
+async def test_a_file_ttt_did_not_take_is_sent_when_reported_again(tmp_path):
+    group = _group(tmp_path)
+    client = _client()
+    sink = TTTRecordingSink(client, "cam")
+    await sink.recording_found(str(group), [_file()])
+    client.register_recordings.side_effect = RuntimeError("503")
+    await sink.recording_found(str(group), [_file("late.mp4")])
+    client.register_recordings.side_effect = None
+    await sink.recording_found(str(group), [_file("late.mp4")])
+
+    assert client.register_recordings.call_count == 3
+    saved = json.loads((group / "state.json").read_text())
+    assert saved["ttt_registered_files"] == ["a.mp4", "late.mp4"]
+
+
+@pytest.mark.asyncio
 async def test_upload_keeps_the_first_registered_id_after_another_file_arrives(
     tmp_path,
 ):

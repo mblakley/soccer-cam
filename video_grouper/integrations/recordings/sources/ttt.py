@@ -306,6 +306,14 @@ class TTTRecordingSink(IRecordingSink):
             )
             if previous_team and destination_team and previous_team != destination_team:
                 return
+            if previous_team:
+                # Only what TTT has not taken yet.
+                known = await asyncio.to_thread(state.ttt_registered_files) or set()
+                files = [
+                    f for f in files if os.path.basename(str(f.file_path)) not in known
+                ]
+                if not files:
+                    return
             team_id = await asyncio.to_thread(
                 self._team_id_sync, previous_team or destination_team
             )

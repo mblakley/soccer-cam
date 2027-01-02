@@ -9,6 +9,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime
 
+from ..utils.atomic_json import replace_file
 from ..utils.locking import FileLock
 from ..utils.paths import get_state_file_path
 from ..utils.recording_timeline import CameraSpan
@@ -120,12 +121,9 @@ def _entry_is_skipped(entry: object) -> bool:
     )
 
 
-def _copied(entries: dict[str, dict]) -> dict[str, dict]:
-    """File entries that later changes to a RecordingFile's metadata don't reach."""
-    return {
-        fp: {**e, "metadata": dict(e.get("metadata") or {})}
-        for fp, e in entries.items()
-    }
+def _snapshot(rec: RecordingFile) -> dict:
+    """The file's entry as it is now, which later changes to *rec* don't reach."""
+    return {**rec.to_dict(), "metadata": dict(rec.metadata or {})}
 
 
 def skipped_file_names(
@@ -183,8 +181,12 @@ class DirectoryState:
         self.storage_path = storage_path
         self.state_file_path = get_state_file_path(directory_path, storage_path)
         self.files: dict[str, RecordingFile] = {}
-        # Each file's entry as last read or written here (_merge_files_from_disk).
+        # Each file's entry, and the group's status and error, as last read or
+        # written here: what differs from them was changed here (_merge_from_disk).
+        # A field set on purpose is taken out, so it counts as changed even when
+        # it is set to the value it had.
         self._files_on_load: dict[str, dict] = {}
+        self._group_on_load: dict = {"status": "pending", "error_message": None}
         self._lock = asyncio.Lock()
         self.status: str = "pending"
         self.error_message: str | None = None
@@ -235,8 +237,9 @@ class DirectoryState:
                             state_data.get("ttt_shared_routing")
                         )
 
+                        self._remember_group()
+
                         loaded_files = state_data.get("files", {})
-                        self._files_on_load = _copied(loaded_files)
                         for file_path, file_data in loaded_files.items():
                             # Ensure backward compatibility with older state files
                             file_data.setdefault("total_size", 0)
@@ -245,6 +248,9 @@ class DirectoryState:
                             self.files[
                                 file_path
                             ].file_path = file_path  # Ensure file_path is set
+                            self._files_on_load[file_path] = _snapshot(
+                                self.files[file_path]
+                            )
 
                     logger.debug(f"Loaded {len(self.files)} files from directory state")
                 else:
@@ -298,15 +304,7 @@ class DirectoryState:
                             state_data = json.load(f)
                     except (json.JSONDecodeError, FileNotFoundError):
                         state_data = {}
-                self._merge_files_from_disk(state_data)
-                # Same for the group a skip settled: a copy loaded before the
-                # last skip still holds the old download-phase status.
-                if (
-                    state_data.get("status") == SKIPPED_GROUP_STATUS
-                    and self.status not in SETTLED_GROUP_STATUSES
-                    and self.all_files_skipped()
-                ):
-                    self.status = SKIPPED_GROUP_STATUS
+                self._merge_from_disk(state_data)
                 state_data["status"] = self.status
                 state_data["error_message"] = self.error_message
                 state_data["files"] = {
@@ -318,8 +316,11 @@ class DirectoryState:
                 temp_path = self.state_file_path + ".tmp"
                 with open(temp_path, "w") as f:
                     json.dump(state_data, f, indent=4)
-                os.replace(temp_path, self.state_file_path)
-                self._files_on_load = _copied(state_data["files"])
+                replace_file(temp_path, self.state_file_path)
+                self._files_on_load = {
+                    fp: _snapshot(fs) for fp, fs in self.files.items()
+                }
+                self._remember_group()
         except TimeoutError as e:
             logger.error(f"Timeout saving state for {self.directory_path}: {e}")
         except Exception as e:
@@ -328,47 +329,91 @@ class DirectoryState:
             f"Saved directory state with {len(self.files)} files to {self.state_file_path}"
         )
 
-    def _merge_files_from_disk(self, state_data: dict) -> None:
-        """Adopt every file entry on disk that this copy did not change itself.
+    def _remember_group(self) -> None:
+        self._group_on_load = {
+            "status": self.status,
+            "error_message": self.error_message,
+        }
 
-        This object's ``files`` is a snapshot from whenever it was loaded, and
-        every save writes the whole map back. The download processor holds one
-        for the length of a download. Files the poller added in the meantime
-        were erased by its next save, so the next poll took them for new ones:
-        on 2027-01-01 one recording's 305 files were queued and reported to
-        Team Tech Tools 6,145 times.
+    def _merge_from_disk(self, state_data: dict) -> None:
+        """Take over everything on disk that this copy did not change itself.
+
+        This object is a snapshot from whenever it was loaded, and every save
+        writes the whole file list, the group's status and its error back. The
+        download processor holds one for the length of a download. Files the
+        poller added in the meantime were erased by its next save, so the next
+        poll took them for new ones: on 2027-01-01 one recording's 305 files
+        were reported to Team Tech Tools 6,145 times. A group status set in the
+        meantime (a restart from the dashboard, say) was put back the same way.
+        """
+        if not state_data:
+            return  # no state file yet, or an unreadable one
+        disk_group = {
+            "status": state_data.get("status", "pending"),
+            "error_message": state_data.get("error_message"),
+        }
+        for field, value in self._group_on_load.items():
+            if getattr(self, field) == value:
+                setattr(self, field, disk_group[field])
+                self._group_on_load[field] = disk_group[field]
+
+        disk_files = state_data.get("files")
+        for fp, entry in (disk_files if isinstance(disk_files, dict) else {}).items():
+            if not isinstance(entry, dict):
+                continue
+            try:
+                self.files[fp] = self._merged_file(fp, entry)
+            except (KeyError, TypeError, ValueError) as e:
+                logger.error(
+                    "Unreadable entry %s in %s: %s", fp, self.state_file_path, e
+                )
+
+        # The skipped status is derived: it holds exactly while every file is
+        # skipped. A file still wanted reopens the group at once, in this same
+        # write: the poller advances its watermark in the same poll, and a
+        # settled group would let it pass the file before it downloads.
+        if self.status == SKIPPED_GROUP_STATUS:
+            if self.files and not self.all_files_skipped():
+                self.status = "pending"
+        elif (
+            disk_group["status"] == SKIPPED_GROUP_STATUS
+            and self.status not in SETTLED_GROUP_STATUSES
+            and self.all_files_skipped()
+        ):
+            self.status = SKIPPED_GROUP_STATUS
+
+    def _merged_file(self, file_path: str, entry: dict) -> RecordingFile:
+        """One file as it should be saved: the disk's entry with the fields
+        changed here put over it.
 
         A person's skip on disk wins even over a change made here. Nothing in
         the pipeline un-skips a file, so it is always the newer truth; losing
         it would put the file back to ``download_failed``, holding the
         watermark again, ten minutes after the person clicked Skip.
         """
-        disk_files = state_data.get("files")
-        if not isinstance(disk_files, dict):
-            return
-        for fp, entry in disk_files.items():
-            if not isinstance(entry, dict):
-                continue
-            mine, loaded = self.files.get(fp), self._files_on_load.get(fp)
-            if mine is not None:
-                if entry.get("status") == SKIPPED_FILE_STATUS:
-                    if mine.status == SKIPPED_FILE_STATUS:
-                        continue
-                elif (
-                    loaded is None
-                    or entry == loaded
-                    or mine.to_dict() != RecordingFile.from_dict(loaded).to_dict()
-                ):
-                    continue  # unchanged on disk, or changed here
-            try:
-                kept = RecordingFile.from_dict(entry)
-            except (KeyError, TypeError, ValueError) as e:
-                logger.error(
-                    "Unreadable entry %s in %s: %s", fp, self.state_file_path, e
-                )
-                continue
-            kept.file_path = fp
-            self.files[fp] = kept
+        on_disk = RecordingFile.from_dict({**entry, "file_path": file_path})
+        theirs = _snapshot(on_disk)
+        mine = self.files.get(file_path)
+        loaded = self._files_on_load.get(file_path)
+        changed: dict = {}
+        if (
+            mine is not None
+            and loaded is not None  # else another copy found it; it may be further on
+            and (on_disk.status != SKIPPED_FILE_STATUS or mine.status == on_disk.status)
+        ):
+            if theirs == loaded:
+                return mine
+            changed = {
+                key: value
+                for key, value in mine.to_dict().items()
+                if key not in loaded or value != loaded[key]
+            }
+        # Noted now, not after the write: if the write fails, what was taken
+        # over here must not count as changed here in the next save.
+        self._files_on_load[file_path] = {
+            key: value for key, value in theirs.items() if key not in changed
+        }
+        return RecordingFile.from_dict({**on_disk.to_dict(), **changed})
 
     async def save_state(self):
         """Asynchronously saves the current state to the JSON file."""
@@ -383,12 +428,6 @@ class DirectoryState:
                     file_obj.group_dir = self.directory_path
 
                 self.files[file_path] = file_obj
-                # A file still wanted reopens a group that was settled because
-                # every file was skipped -- at once, in this same write: the
-                # poller advances its watermark in the same poll, and a
-                # settled group would let it pass this file before it downloads.
-                if self.status == SKIPPED_GROUP_STATUS and not self.all_files_skipped():
-                    self.status = "pending"
                 self._save_state_nolock()
 
     async def update_file_state(self, file_path: str, **kwargs) -> None:
@@ -400,8 +439,10 @@ class DirectoryState:
                 )
                 return
 
+            loaded = self._files_on_load.setdefault(file_path, {})
             for key, value in kwargs.items():
                 setattr(self.files[file_path], key, value)
+                loaded.pop(key, None)
 
             # Update last_updated if the file object has this attribute
             file_obj = self.files[file_path]
@@ -530,6 +571,7 @@ class DirectoryState:
         async with self._lock:
             if file_path in self.files:
                 self.files[file_path].skip = True
+                self._files_on_load.setdefault(file_path, {}).pop("skip", None)
                 self._save_state_nolock()
 
     async def update_group_status(self, status: str, error_message: str | None = None):
@@ -537,6 +579,7 @@ class DirectoryState:
         async with self._lock:
             self.status = status
             self.error_message = error_message
+            self._group_on_load = {}
             self._save_state_nolock()
 
     def set_youtube_playlist_name(self, playlist_name: str):
@@ -561,7 +604,7 @@ class DirectoryState:
                 temp_path = self.state_file_path + ".tmp"
                 with open(temp_path, "w") as f:
                     json.dump(state_data, f, indent=4)
-                os.replace(temp_path, self.state_file_path)
+                replace_file(temp_path, self.state_file_path)
         except TimeoutError as e:
             logger.error(
                 f"Timeout setting playlist name for {self.directory_path}: {e}"
@@ -600,7 +643,7 @@ class DirectoryState:
                 temp_path = self.state_file_path + ".tmp"
                 with open(temp_path, "w") as f:
                     json.dump(state_data, f, indent=4)
-                os.replace(temp_path, self.state_file_path)
+                replace_file(temp_path, self.state_file_path)
         except TimeoutError as e:
             logger.error(f"Timeout setting video_loss for {self.directory_path}: {e}")
         logger.warning(
@@ -1019,6 +1062,7 @@ class DirectoryState:
         changed = bool(self._update_state("status", assign))
         if changed:
             self.status, self.error_message = status, message
+            self._remember_group()
         return changed
 
     def set_error_message(self, message: str | None) -> None:
@@ -1031,6 +1075,7 @@ class DirectoryState:
 
         self._update_state("error_message", assign)
         self.error_message = message
+        self._group_on_load["error_message"] = message
 
     def mark_full_field_published(self, video_id: str) -> None:
         """Record that the full-field video *video_id* was published on its
@@ -1149,7 +1194,7 @@ class DirectoryState:
                 temp_path = self.state_file_path + ".tmp"
                 with open(temp_path, "w") as f:
                     json.dump(state_data, f, indent=4)
-                os.replace(temp_path, self.state_file_path)
+                replace_file(temp_path, self.state_file_path)
                 return result
         except TimeoutError as e:
             if strict:
@@ -1370,7 +1415,7 @@ def skip_download(
         temp_path = state_path + ".tmp"
         with open(temp_path, "w", encoding="utf-8") as f:
             json.dump(state_data, f, indent=4)
-        os.replace(temp_path, state_path)
+        replace_file(temp_path, state_path)
 
     logger.warning(
         "DOWNLOAD: %s/%s SKIPPED by %s (was %s, %s failed round(s)%s). It will "
