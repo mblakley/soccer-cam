@@ -65,7 +65,7 @@ No research access, no help specific to the game, and no use of observations or 
 - The original exposure stays on the register and is disclosed with the verdict.
 - This cures no exposure that influenced detector development or evaluation choices, and it reopens no exclusion already ruled.
 
-This paragraph was added after adoption.
+This paragraph was added after adoption. One sealed unit with such an exposure was the reason for it. It was committed before anything further of any sealed unit was opened.
 
 **Before opening,** all of these:
 
@@ -89,3 +89,5 @@ This paragraph was added after adoption.
 - A test fails when a tool opens recordings without the guard.
 - Protected material is kept outside ordinary development search paths and agent workspaces, with separate read permission where practical.
 - Breaches outside the guard's reach are registered like any other.
+
+Earlier measurement rules and their amendments stay in force.
