@@ -417,16 +417,16 @@ def test_the_form_keeps_the_size_with_the_game(tmp_path):
 def test_the_status_page_says_when_a_field_was_taken_as_full_size(tmp_path):
     group = _recording(tmp_path, status="complete")
     with _client(tmp_path) as client:
-        assert "Field taken as full size." not in client.get("/").text
+        assert "Assumed full-size field." not in client.get("/").text
         _planned(group, source="given")
-        assert "Field taken as full size." not in client.get("/").text
+        assert "Assumed full-size field." not in client.get("/").text
         _planned(group)
         page = client.get("/").text
-        assert "Field taken as full size." in page and "Add the real size" in page
+        assert "Assumed full-size field." in page and "Add field size" in page
 
         client.post(f"/recordings/{GROUP}/field", data={"field_kind": "11v11"})
 
-        assert "Field taken as full size." not in client.get("/").text
+        assert "Assumed full-size field." not in client.get("/").text
 
 
 def test_adding_the_size_to_a_finished_game_processes_it_again(tmp_path):

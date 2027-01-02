@@ -201,9 +201,9 @@ def games_list(
             action = f'<a class="btn btn-sm" href="{html.escape(need.href)}">{html.escape(need.label)}</a>'
         elif g.get("taken_as_full_size") and status not in _GONE:
             action = (
-                '<span class="hint">Field taken as full size.</span>'
+                '<span class="hint">Assumed full-size field.</span>'
                 f'<a class="btn btn-sm btn-secondary" href="/recordings/{html.escape(g["name"])}/field">'
-                "Add the real size</a>"
+                "Add field size</a>"
             )
         elif status in _FAILED or status == "pipeline_cancelled":
             action = '<a class="btn btn-sm btn-secondary" href="#game-controls">Try again</a>'
