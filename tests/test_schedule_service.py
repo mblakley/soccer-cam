@@ -608,6 +608,7 @@ async def test_the_game_before_is_over_when_the_next_one_starts(
         schedule=[
             {"game_id": "1", "start_time": "2026-06-01T10:00:00Z"},
             {"game_id": "2", "start_time": "2026-06-01T11:30:00Z"},
+            {"game_id": "3", "start_time": "2026-06-01T11:30:00Z"},  # listed twice
         ]
     )
     client.api_base_url = "http://127.0.0.1:59836"

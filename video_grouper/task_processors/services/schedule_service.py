@@ -432,7 +432,7 @@ class ScheduleService:
             if not team_id:
                 return False
             recorded = self._recording_windows(state)
-            games = sorted(self._games_of(team_id))
+            games = sorted(dict(self._games_of(team_id)).items())  # one at a time
             found = 0
             for start, end in games:
                 end = min([end, *(later for later, _ in games if later > start)])
