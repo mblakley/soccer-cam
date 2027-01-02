@@ -235,6 +235,10 @@ final class Relay implements Job {
     private static final long LIVE_MS = 3_000;
     /** After this long without getting one picture out, the connection is dead, whatever Android says. */
     long stuckMs = 6_000;
+    /** When the camera's pictures arrive this much too late, the app connects to it again. That skips what is still on its way. */
+    long behindMs = 15_000;
+    /** How much later than the first one the newest picture arrived, by the camera's clock. */
+    private volatile long lateMs;
     /** Ending in order may take this much longer than the video is held back; then it ends anyway. */
     long finishMs = 10_000;
     /** A second tap this soon is a double tap and not a second wish. */
@@ -434,6 +438,7 @@ final class Relay implements Job {
                     needKey = true;
                 }
                 cameraState = "Receiving";
+                lateMs = 0;
                 if (from.headers.hevc && mine.maker == null) {
                     throw new IOException("The camera's full picture can only be sent with the cut-out on");
                 }
@@ -444,6 +449,10 @@ final class Relay implements Job {
                         failures = 0;
                         if (arrived.video) {
                             framesIn++;
+                            lateMs = now() - arrived.timeMs;
+                            if (lateMs > behindMs) {
+                                throw new IOException("Its picture arrived " + lateMs / 1000 + " seconds late");
+                            }
                         }
                         for (Frame frame : hold.add(arrived)) {
                             pass(frame, from.headers, mine);
@@ -821,6 +830,7 @@ final class Relay implements Job {
         now.internet = internetState;
         now.mobile = internetRoute.mobile();
         now.slow = rate.lowered();
+        now.late = cameraState.equals("Receiving") && lateMs > behindMs / 3;
         now.bytes = bytesSent;
         return now;
     }
@@ -852,6 +862,6 @@ final class Relay implements Job {
         return (problem == null ? "" : "NOT STREAMING ") + "camera=" + cameraState + " internet=" + internetState + " in=" + framesIn + " sent=" + framesSent
                 + " skipped=" + framesSkipped + " kB=" + bytesSent / 1000 + " cameraConnections=" + cameraConnections
                 + " internetConnections=" + internetConnections
-                + " slowestStageMs=" + slowestStageMs + " rate=" + rate.bitsPerSecond() / 1000 + (follower == null ? "" : follower.summary());
+                + " slowestStageMs=" + slowestStageMs + " lateMs=" + lateMs + " rate=" + rate.bitsPerSecond() / 1000 + (follower == null ? "" : follower.summary());
     }
 }

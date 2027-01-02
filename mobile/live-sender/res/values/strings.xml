@@ -213,6 +213,7 @@
     <string name="tile_wait">Wait</string>
     <string name="tile_lost">Lost</string>
     <string name="tile_off">Off</string>
+    <string name="late">The camera\'s picture arrives late. Move the phone closer to the camera or its Wi-Fi.</string>
     <string name="slow">Slow internet: the picture is softer for now.</string>
     <string name="lock">Lock</string>
     <string name="locked">Controls locked</string>

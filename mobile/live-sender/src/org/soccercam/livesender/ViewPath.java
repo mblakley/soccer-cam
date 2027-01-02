@@ -153,6 +153,8 @@ final class ViewPath {
         double[] on = held;
         double wanted = Math.min(goalWidth, room(on));
         width += clamp((wanted - width) * share, -limit, limit);
+        // The last bit, which nobody sees, would take minutes, and a view that is still changing costs the phone more work.
+        width = Math.abs(wanted - width) < 0.0002 ? wanted : width;
         // At once: not even on the way is more shown.
         width = Math.min(width, room(on));
         double height = width * shape;

@@ -2457,10 +2457,35 @@ final class Checks {
             }
             check(relay.cameraConnections == 1 && relay.internetConnections == 1 && !runs[0], "nothing is connected again");
         }
+
+        // The Wi-Fi to the camera gets only half of it through, then it is good again.
+        try (ServerSocket camera = new ServerSocket(0); Taker taker = new Taker()) {
+            int[] visits = {0};
+            accept(camera, new ArrayList<>(), socket -> playOn(socket, sets, 0, visits[0]++ < 2 ? 40 : 20));
+            Relay relay = new Relay("rtsp://127.0.0.1:" + camera.getLocalPort() + "/x", taker.url(), null, made, Route.ANY, Route.ANY);
+            relay.behindMs = 900;
+            relay.start();
+            boolean[] told = {false};
+            until(() -> {
+                told[0] |= relay.reading().late;
+                return relay.cameraConnections == 2 && taker.pictures.size() > 90;
+            }, 10_000);
+            int had = taker.pictures.size();
+            until(() -> taker.pictures.size() > had + 60, 5_000);
+            check(told[0] && !relay.reading().late, "a picture that arrives late is told, until it is on time again");
+            check(relay.cameraConnections == 2 && relay.internetConnections == 1 && taker.pictures.size() > had + 60,
+                    "the camera is asked anew once, and the stream goes on: " + relay.summary());
+            relay.stop();
+        }
     }
 
     /** A picture every 20 ms for as long as somebody reads, the last byte of each 1 to 90, or 101 to 120 with `from`. */
     private static void playOn(Socket socket, byte[][] sets, int from) throws Exception {
+        playOn(socket, sets, from, 20);
+    }
+
+    /** Pictures of 20 ms each, one every `paceMs`. */
+    private static void playOn(Socket socket, byte[][] sets, int from, long paceMs) throws Exception {
         describe(socket, sets);
         OutputStream out = socket.getOutputStream();
         long start = System.nanoTime();
@@ -2468,7 +2493,7 @@ final class Checks {
             byte[] body = {(byte) (i % 10 == 0 ? 0x65 : 0x41), 9, 9, 9, (byte) (from + i % (from == 0 ? 90 : 20) + 1)};
             packet(out, i, i * 1_800, true, body);
             out.flush();
-            Thread.sleep(Math.max(0, i * 20L - (System.nanoTime() - start) / 1_000_000));
+            Thread.sleep(Math.max(0, i * paceMs - (System.nanoTime() - start) / 1_000_000));
         }
     }
 

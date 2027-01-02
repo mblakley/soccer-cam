@@ -66,11 +66,9 @@ final class Dewarp {
             this.halfY = halfY;
             this.shift = shift;
             this.bend = bend;
-            for (int column = 0; column < 3; column++) {
-                double[] to = turned(column == 0 ? 1 : 0, column == 1 ? 1 : 0, column == 2 ? 1 : 0, down, yaw, tilt);
-                for (int row = 0; row < 3; row++) {
-                    turn[column * 3 + row] = (float) to[row];
-                }
+            double[] to = turn(down, yaw, tilt);
+            for (int i = 0; i < turn.length; i++) {
+                turn[i] = (float) to[i];
             }
         }
     }
@@ -295,8 +293,14 @@ final class Dewarp {
         double tilt = Math.toRadians(tiltDegrees);
         for (int i = 0; i < STEPS; i++) {
             double[] seen = seen(view);
-            double yaw = view.yaw + across(seen, on) * PICTURE_ACROSS;
-            double down = view.down + off(seen[1], seen[3], on[1], on[3]) * pictureUpDown;
+            double across = across(seen, on);
+            double off = off(seen[1], seen[3], on[1], on[3]);
+            if (Math.abs(across) < 1e-6 && Math.abs(off) < 1e-6) {
+                // It is there. This runs for every picture, and each round takes as long as finding the view.
+                break;
+            }
+            double yaw = view.yaw + across * PICTURE_ACROSS;
+            double down = view.down + off * pictureUpDown;
             View next = fit(view.across, yaw, down, tilt);
             if (next == null) {
                 break;
@@ -401,10 +405,11 @@ final class Dewarp {
     /** How far the view reaches up (side -1) or down (side 1), as the tangent of the camera's angle. */
     private static double reach(double halfX, double halfY, double yaw, double down, double tilt, int side) {
         double far = -Double.MAX_VALUE;
+        double[] turn = turn(down, yaw, tilt);
         for (int i = 0; i < SIDE; i++) {
             double s = 2.0 * i / (SIDE - 1) - 1;
             // The top or bottom side, and one point of each upright side: its highest and lowest are its ends.
-            double[] d = turned(s * halfX, side * halfY, 1, down, yaw, tilt);
+            double[] d = turned(turn, s * halfX, side * halfY);
             far = Math.max(far, side * d[1] / Math.sqrt(d[0] * d[0] + d[2] * d[2]));
         }
         return far;
@@ -412,10 +417,11 @@ final class Dewarp {
 
     /** True when a side of the view looks past the left or right end of the picture. */
     private static boolean beside(double halfX, double halfY, double yaw, double down, double tilt) {
+        double[] turn = turn(down, yaw, tilt);
         for (int i = 0; i < SIDE; i++) {
             double s = 2.0 * i / (SIDE - 1) - 1;
             for (int side = -1; side <= 1; side += 2) {
-                double[] d = turned(side * halfX, s * halfY, 1, down, yaw, tilt);
+                double[] d = turned(turn, side * halfX, s * halfY);
                 if (d[2] <= 0.002 * Math.abs(d[0])) {
                     return true;
                 }
@@ -457,12 +463,25 @@ final class Dewarp {
                 halfX * shape);
     }
 
-    /** A direction of the view as a direction of the camera: pitch it, turn it, then tilt with the camera. */
-    private static double[] turned(double x, double y, double z, double down, double yaw, double tilt) {
-        double[] p = aboutX(x, y, z, down);
-        double c = Math.cos(yaw);
-        double s = Math.sin(yaw);
-        return aboutX(c * p[0] + s * p[2], p[1], -s * p[0] + c * p[2], -tilt);
+    /**
+     * From a direction of the view to a direction of the camera: pitch it, turn it, then tilt with the camera. Three columns of three.
+     * Worked out once for all points of a view, because sines and cosines are slow on a phone.
+     */
+    private static double[] turn(double down, double yaw, double tilt) {
+        double cd = Math.cos(down);
+        double sd = Math.sin(down);
+        double cy = Math.cos(yaw);
+        double sy = Math.sin(yaw);
+        double ct = Math.cos(tilt);
+        double st = Math.sin(tilt);
+        return new double[] {cy, st * sy, -ct * sy, -sy * sd, ct * cd + st * cy * sd, st * cd - ct * cy * sd, sy * cd,
+                ct * sd - st * cy * cd, st * sd + ct * cy * cd};
+    }
+
+    /** The point `x`, `y` at distance 1, turned. */
+    private static double[] turned(double[] turn, double x, double y) {
+        return new double[] {turn[0] * x + turn[3] * y + turn[6], turn[1] * x + turn[4] * y + turn[7],
+                turn[2] * x + turn[5] * y + turn[8]};
     }
 
     /** Turns a direction so that straight ahead ends up `down` lower. */

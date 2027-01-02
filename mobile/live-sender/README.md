@@ -95,8 +95,9 @@ part of a Soccer-Cam release.
   from side to side. The 20 degrees is a starting value, not a measured one.
 - H.264 or H.265 video and AAC sound. The full picture of a Reolink Duo 3 (7680x2160, H.265) needs a phone whose video chip opens
   it; many stop at 4096 pixels wide, and the app then says so. Its small stream is 1536x432 H.264.
-- When the camera's Wi-Fi or the phone's video chip is too slow, pictures are left out up to the next complete one. The app does not
-  switch to the camera's small stream by itself.
+- When the camera's Wi-Fi or the phone is too slow, the picture arrives later and later. From 5 seconds on the app says so, and at
+  15 seconds it connects to the camera again, which skips what was still on its way. The app does not switch to the camera's small
+  stream by itself.
 - A camera may send more than its settings say, for example up to 35 Mbps with a raised limit. A Pixel 5a kept up with a made-up
   4096x1152 clip of 36 Mbps for two minutes. 7680x2160 at that rate, and the same over Wi-Fi, have not been tried.
 - When the camera's connection drops while the app follows the play, viewers also miss the 5 seconds that were waiting, and the

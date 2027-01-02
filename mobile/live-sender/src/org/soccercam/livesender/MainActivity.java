@@ -1878,6 +1878,9 @@ public final class MainActivity extends Activity {
         if (to == Setup.Link.LOST) {
             wrong.append(wrong.length() == 0 ? "" : "\n").append(getString(R.string.tile_internet)).append(": ").append(now.internet);
         }
+        if (now.late) {
+            wrong.append(wrong.length() == 0 ? "" : "\n").append(getString(R.string.late));
+        }
         if (now.slow) {
             wrong.append(wrong.length() == 0 ? "" : "\n").append(getString(R.string.slow));
         }
