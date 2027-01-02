@@ -78,7 +78,7 @@
   <button id="bConfirm" class="primary" title="Accept the marked hint as the ball">✓ Hint is correct <kbd>C</kbd></button>
   <button id="bNot" class="warn" title="No game ball can be seen: off-screen, hidden, or the marked object is a different ball">No game ball visible <kbd>N</kbd></button>
   <button id="bOut" class="warn">Out of play / off field <kbd>O</kbd></button>
-  <button id="bPlace" class="warn" title="Out of play, then one click where the dead ball is">Out of play, click where <kbd>P</kbd></button>
+  <button id="bPlace" class="warn" style="display:none" title="Out of play, then one click where the dead ball is">Out of play, click where <kbd>P</kbd></button>
   <button id="bObsc" class="warn" title="Ball occluded behind a player - click its best-guess position from the blue/orange ghost path">Obscured <kbd>B</kbd></button>
   <button id="bDist" class="warn" title="Mark each ball-like decoy (bench/sideline/adjacent-field ball) by clicking it — several per frame allowed; press D or Esc to exit">Distractors: click each <kbd>D</kbd></button>
   <span style="display:inline-flex;gap:4px;align-items:center" title="Optional: how well the ball can be seen. Choose before you click; on an answered frame it is added to the answer.">
@@ -106,8 +106,8 @@
   stays visible): green = hint not yet reviewed (amber = the frame has no hint), red = saved (you accepted or placed it; saved rows with a non-human source show purple).
   <b>Click</b> the ball to fix it, or <kbd>C</kbd> to accept the hint (both auto-advance to the next far ball).
   <kbd>N</kbd> no game ball visible (off-screen, hidden, or a different ball), <kbd>O</kbd> out of play.
-  <kbd>P</kbd> out of play <b>and where the dead ball is</b>: saved at once, then click the ball (dashed grey circle). Any answer key,
-  <kbd>P</kbd> or <kbd>Esc</kbd> goes on without a place.
+  <span id="placeHint" style="display:none"><kbd>P</kbd> out of play <b>and where the dead ball is</b>: saved at once, then click the ball (dashed grey circle). Any answer key,
+  <kbd>P</kbd> or <kbd>Esc</kbd> goes on without a place.</span>
   The close-up (right of the frame) shows the native pixels ×4 around the mark, or around the pointer while it is over the frame. <kbd>B</kbd> then click = ball <b>obscured</b> at that spot
   (dashed yellow circle). <kbd>1</kbd>–<kbd>3</kbd> (optional) say how well the ball is seen: barely at all, visible but not fully
   clear, clear and obvious; press it before the click, or on an answered frame to add it. <kbd>D</kbd> toggles <b>distractor</b> mode: click each ball-like decoy (orange ✕,
@@ -151,11 +151,15 @@ let dragging=false, moved=0, sx=0, sy=0, stx=0, sty=0;
 const view=document.getElementById("view"), wrap=document.getElementById("wrap");
 const img=document.getElementById("img"), ov=document.getElementById("ov"), ctx=ov.getContext("2d");
 
+// How a set is marked is fixed when it is made: only a manifest with "marking": 2 has the key P and the
+// longer smallest drag. Any other set is marked as it always was, so its answers stay of one kind.
+function marking2(){ return M.marking===2; }
 async function load(){
   M = await (await fetch(API)).json();
   frames = M.frames; frames.forEach((f,i)=>byIdx[f.frame_idx]=i);
   (M.labels||[]).forEach(l=>labels[l.frame_idx]=l);
   FARY = Math.min(480, M.far_cut||480);
+  for (const id of ["bPlace","placeHint"]) document.getElementById(id).style.display = marking2() ? "" : "none";
   try{
     const r = await fetch(`/static/far_ctx/${SET}/index.json`);
     if (r.ok){ const ix=await r.json(); ctxHave=new Set(ix.frames); ctxBase=`/static/far_ctx/${SET}/`;
@@ -425,9 +429,9 @@ view.addEventListener("pointercancel",()=>{ dragging=false; endSizing(); });
 function endSizing(){ sizing=null; sizeLbl.style.display="none"; if (frames.length) draw(); }
 // drag to pan / click to label
 // Ball / obscured click: press on the ball centre and drag outward to give its size (circle radius =
-// drag distance in source px, so zoom is accounted for). Under SIZE_MIN screen px it is a plain click
+// drag distance in source px, so zoom is accounted for). Under sizeMin() screen px it is a plain click
 // ("no human size"). Pan with Shift+drag or the right/middle button; in distractor mode a drag still pans.
-const SIZE_MIN=6;
+function sizeMin(){ return marking2() ? 6 : 4; }
 let sizing=null;  // {cx,cy (natural px at the press), r (natural px, 0 until a real drag), fidx, action}
 const sizeLbl=document.createElement("div");
 sizeLbl.style.cssText="position:fixed;display:none;z-index:9;pointer-events:none;background:rgba(0,0,0,.75);color:#fff;padding:2px 8px;border-radius:10px;font-size:13px";
@@ -453,7 +457,7 @@ view.addEventListener("pointermove",(e)=>{
   const dx=e.clientX-sx, dy=e.clientY-sy; moved=Math.max(moved, Math.abs(dx)+Math.abs(dy));
   if (sizing){
     const dist=Math.hypot(dx,dy);
-    sizing.r = dist>=SIZE_MIN ? dist/z : 0;   // natural (= source) px
+    sizing.r = dist>=sizeMin() ? dist/z : 0;   // natural (= source) px
     sizing.drag = dist; sizing.zoom = z;       // as drawn: screen px dragged, screen px per source px
     if (sizing.r>0){ draw(); sizeCircle(sizing.cx,sizing.cy,sizing.r);
       sizeLbl.textContent=`Ø ${(2*sizing.r).toFixed(1)} px`; sizeLbl.style.left=(e.clientX+14)+"px"; sizeLbl.style.top=(e.clientY+14)+"px"; sizeLbl.style.display="block"; }
@@ -525,7 +529,7 @@ async function post(action,x,y,size,stay){
 // leaves that wait on the same frame: whatever ends it moves on, so no later click can turn the
 // answer into a ball.
 function markPlace(){
-  if (!ready()) return;
+  if (!marking2() || !ready()) return;
   const old=labels[frame().frame_idx];
   setPending("place");
   const kl=document.getElementById("kindLbl");
