@@ -1,20 +1,19 @@
 """What a person said about the field of a recording: its size and its outline.
 
-Soccer-Cam never assumes how big a field is. ``ball_select`` plans in metres, so the
-runner asks here before that step: :func:`with_answer` puts the recording's answer into
-the step's settings, and while there is none (:func:`size_missing`) the recording waits
-and the Status page asks. Changed settings already make a step run again, so a size given
-later needs no other bookkeeping. See ``docs/FIELD_AND_GAMES.md``.
+Soccer-Cam never waits for the size of a field: a recording is processed without it, and
+the size can be given at any time. ``ball_select`` plans in metres, so the runner looks here
+before that step, and :func:`with_answer` puts the recording's answer into the step's
+settings. Changed settings already make a step run again, so a size given later needs no
+other bookkeeping. See ``docs/FIELD_AND_GAMES.md``.
 """
 
-import json
 import logging
 from hashlib import sha256
 from math import isfinite
 from pathlib import Path
 from typing import Any
 
-from video_grouper.inference.field_size import FORMATS
+from video_grouper.inference.field_size import FORMATS, NO_SIZE_GIVEN
 from video_grouper.models.match_info import MatchInfo
 from video_grouper.pipeline.base import StepSpec
 from video_grouper.pipeline.manifest import MANIFEST_FILENAME
@@ -28,17 +27,8 @@ SETUP_FILENAME = "field_setup.json"
 OUTLINE_FILENAME = "field_outline.json"
 #: The sizes to use again, by team and place, in the video folder.
 REMEMBERED_FILENAME = "field_sizes.json"
-
-#: What a waiting step waits for (its status is ``awaiting_field_size``).
-FIELD_SIZE = "field_size"
-QUESTION = (
-    "How big is the field?",
-    "Soccer-Cam needs the field size to finish a recording. "
-    "Open the Status page to answer.",
-)
-
-#: The same for someone who looks at the recording elsewhere.
-WAITING_FOR = "the field size. Add it on the Status page in Soccer-Cam."
+#: What the camera planner writes beside its plan, with the size it used.
+PLAN_FILENAME = "clip-framer-diagnostics.json"
 
 METERS = {"yards": 0.9144, "feet": 0.3048, "meters": 1.0}
 #: In meters. Smaller or larger is a typing mistake or the wrong unit.
@@ -122,11 +112,10 @@ def same_size(one: dict | None, other: dict | None) -> bool:
 
 
 def read_answer(group_dir: Path) -> dict[str, Any]:
-    """``field_size_m`` or ``without_size``, or neither when nobody has said."""
+    """``field_size_m``, when someone has said."""
     data = read_json(str(Path(group_dir) / SETUP_FILENAME), {})
-    if not isinstance(data, dict):
-        return {}
-    return {k: data[k] for k in ("field_size_m", "without_size") if data.get(k)}
+    size = data.get("field_size_m") if isinstance(data, dict) else None
+    return {"field_size_m": size} if size else {}
 
 
 def place_of(group_dir: Path) -> str | None:
@@ -153,20 +142,15 @@ def remembered_size(storage: Path, place: str | None) -> dict | None:
 
 
 def save_answer(
-    group_dir: Path, storage: Path, size: dict | None, *, remember: bool = False
+    group_dir: Path, storage: Path, size: dict, *, remember: bool = False
 ) -> None:
-    """Keep the answer for this recording; ``None`` is "go on without it"."""
-
-    def mutate(data: dict) -> None:
-        data.pop("field_size_m", None)
-        data.pop("without_size", None)
-        if size is None:
-            data["without_size"] = True
-        else:
-            data["field_size_m"] = size
-
-    update_json(str(Path(group_dir) / SETUP_FILENAME), mutate, strict=True)
-    place = place_of(group_dir) if remember and size else None
+    """Keep the size for this recording."""
+    update_json(
+        str(Path(group_dir) / SETUP_FILENAME),
+        lambda data: data.__setitem__("field_size_m", size),
+        strict=True,
+    )
+    place = place_of(group_dir) if remember else None
     if place:
         update_json(
             str(Path(storage) / REMEMBERED_FILENAME),
@@ -197,8 +181,8 @@ def with_answer(spec: StepSpec, group_dir: Path, storage: Path) -> StepSpec:
         return StepSpec(spec.step_id, spec.type, {**spec.config, **drawn})
     if not uses_size(spec):
         return spec
-    answer = read_answer(group_dir)
-    if not answer:
+    size = read_answer(group_dir).get("field_size_m")
+    if not size:
         size = remembered_size(storage, place_of(group_dir))
         if size is None:
             return spec
@@ -206,35 +190,13 @@ def with_answer(spec: StepSpec, group_dir: Path, storage: Path) -> StepSpec:
         # not alter a game that is already processed.
         save_answer(group_dir, storage, size)
         logger.info("field size of %s: the one kept for its place", group_dir)
-        answer = {"field_size_m": size}
-    settings = (
-        {"select_field_size_m": answer["field_size_m"]}
-        if answer.get("field_size_m")
-        else {"select_without_field_size": True}
+    return StepSpec(
+        spec.step_id, spec.type, {**spec.config, "select_field_size_m": size}
     )
-    return StepSpec(spec.step_id, spec.type, {**spec.config, **settings})
-
-
-def size_missing(spec: StepSpec, outline_path: str | None) -> bool:
-    """*spec* (after :func:`with_answer`) has no size to work with."""
-    if not uses_size(spec) or any(
-        spec.config.get(key)
-        for key in (
-            "select_field_size_m",
-            "select_without_field_size",
-            "select_framer_field_format",
-        )
-    ):
-        return False
-    try:
-        outline = json.loads(Path(outline_path or "").read_bytes())
-    except (OSError, ValueError):
-        return True
-    return not (isinstance(outline, dict) and outline.get("field_size_m"))
 
 
 def asks(specs: list[StepSpec]) -> bool:
-    """Recordings processed with *specs* need the size from someone."""
+    """Recordings processed with *specs* come out better with the size from someone."""
     return any(
         uses_size(spec) and not spec.config.get("select_framer_field_format")
         for spec in specs
@@ -247,11 +209,13 @@ def pipeline_state(group_dir: Path) -> dict[str, Any]:
     return data if isinstance(data, dict) else {}
 
 
-def is_waiting(group_dir: Path) -> bool:
-    """The recording waits for its field size."""
-    if not any(
-        step.get("status") == f"awaiting_{FIELD_SIZE}"
-        for step in pipeline_state(group_dir).get("steps") or []
-    ):
-        return False
-    return not read_answer(group_dir)
+def taken_as_full_size(group_dir: Path) -> bool:
+    """The video was planned without a size, and nobody has given one since."""
+    path = (pipeline_state(group_dir).get("artifacts") or {}).get("trajectory_path")
+    plan = read_json(str(Path(path).with_name(PLAN_FILENAME)), {}) if path else {}
+    size = plan.get("field_size_m")
+    return (
+        isinstance(size, dict)
+        and size.get("source") == NO_SIZE_GIVEN
+        and not read_answer(group_dir)
+    )

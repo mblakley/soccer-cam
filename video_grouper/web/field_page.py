@@ -85,13 +85,6 @@ def size_fields(values: dict[str, str]) -> str:
     )
 
 
-WITHOUT = (
-    "Without the size, Soccer-Cam treats the field as full size. On a smaller field "
-    "the video can show too much or too little, or lose the ball. Once you know the "
-    "size, the game has to be processed again."
-)
-
-
 def render_page(
     name: str,
     when: str,
@@ -105,15 +98,11 @@ def render_page(
     size = answer.get("field_size_m")
     if size:
         now = f"<p>Soccer-Cam uses {html.escape(field_setup.in_words(size))}.</p>"
-    elif answer.get("without_size"):
-        now = (
-            "<p>No field size was set, so Soccer-Cam is treating the field as full "
-            "size.</p>"
-        )
     else:
         now = (
-            "<p>Soccer-Cam needs the field size to follow the ball and to choose how "
-            "much of the field to show.</p>"
+            "<p>Nobody has given the size of this field, so Soccer-Cam takes it as full "
+            "size. If it&rsquo;s smaller, the video can show too much or too little, or "
+            "lose the ball. Add the size to correct that.</p>"
         )
     problem = f'<p class="err" role="alert">{html.escape(error)}</p>' if error else ""
     again = (
@@ -125,16 +114,9 @@ def render_page(
     )
     save = "Save and process again" if finished else "Save"
     path = f"/recordings/{name}/field"
-    without = (
-        f'<form method="post" action="{path}/skip" class="col" style="margin-top: 32px"><h2>Don&rsquo;t know '
-        f'the size?</h2><p>{WITHOUT}</p><div class="row"><button class="btn btn-secondary" '
-        'type="submit">Go on without the size</button></div></form>'
-        if not finished and not answer
-        else ""
-    )
     return (
         f"<p>Recorded {html.escape(when)}.</p>{now}{problem}"
         f'<form method="post" action="{path}" class="col">{size_fields(values)}{again}'
         f'<div class="row"><button class="btn" type="submit">{save}</button>'
-        f'<a class="btn btn-ghost" href="/#games">Back to Status</a></div></form>{without}'
+        f'<a class="btn btn-ghost" href="/#games">Back to Status</a></div></form>'
     )

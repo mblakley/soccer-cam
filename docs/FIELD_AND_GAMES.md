@@ -8,19 +8,23 @@ Status on 2027-01-01: all four parts are built. Part 4 needs a Team Tech Tools t
 
 | Part | What it adds |
 | --- | --- |
-| 1 | The field size is asked for, never assumed |
+| 1 | The field size can be given or corrected, and nothing waits for it |
 | 2 | The field outline can be looked at and corrected |
 | 3 | One recording can hold several games |
 | 4 | Several scheduled games are filled in by Team Tech Tools |
 
 ## The rule
 
-> "We should NOT be assuming a field size, and we should be able to roughly detect the field size
-> from the image. If we can't do that, we need to ask the user questions before we process, or
-> accept that they will need to reprocess after providing the correct info."
+Two things the owner said on 2027-01-01, the second after seeing a first version that waited:
 
-Measuring the size from the picture is separate work. When it exists it becomes one more source of
-`field_size_m`, and the question is only asked when it has no answer.
+> "We should NOT be assuming a field size, and we should be able to roughly detect the field size
+> from the image."
+
+> "The field size should not be required information for soccer-cam to function."
+
+So processing never waits for the size, and a wrong one can always be corrected. Working the size out
+from the picture is separate work, with a design and a change of its own. It becomes one more source
+of `field_size_m`, after what a person said. It has to be able to say that it does not know.
 
 ## 1. Field size
 
@@ -32,13 +36,12 @@ and how fast a ball can move. It used to take 95 x 60 m when nobody had said oth
 1. what a person said for this recording;
 2. what a person asked to have used for this team's games at this place;
 3. `field_size_m` in a field outline file given in the settings;
-4. `select_framer_field_format`, when someone set it. It no longer has a default.
+4. `select_framer_field_format`, when someone set it. It no longer has a default;
+5. full size (11v11, 95 x 60 m), as before. The plan then says `prior:11v11 (no size given)`.
 
-With none of these, processing stops before `ball_select` and waits. The steps before it do not
-need the size and have already run, so an answer given meanwhile costs no time. The Status page asks,
-and one phone message is sent when phone messages are set up; one that could not be sent is tried
-again every hour. Team Tech Tools is told once that the step waits, and for what. The full-field
-video does not wait.
+The last one is right for many fields and wrong for small ones, so it is never hidden: the Status page
+says "Field taken as full size" beside that game, with the way to add the real size. There is no phone
+message about it, since nothing waits for the answer.
 
 **What is asked.** First the kind of field, which most people know: full size (11v11), 9v9, 7v7, or a
 small or indoor pitch (3v3 to 5v5). A small pitch is a kind of its own and is never rounded up to 7v7.
@@ -46,15 +49,13 @@ Then the length and the width, in yards, feet or meters, for those who know them
 than the kind. If only one side is known, the other is worked out from the usual shape of a field of
 that kind. The unit has no preset choice: feet taken for yards would be wrong by three times.
 
-**Going on without it.** The person can choose this, and the page says what it means: Soccer-Cam
-treats the field as full size, the video can be wrong on a smaller one, and the game has to be
-processed again once the size is known. The Status page keeps saying so beside that game, with the
-way to add the size. Saving a size for a finished game processes it again from `ball_select`; the
+**Correcting it.** The size can be given before, during and after processing. Before the camera is
+planned it is simply used. For a finished game it processes the game again from `ball_select`; the
 ball is not searched for again. An ordinary re-run keeps the video that is already on YouTube, so
 this one asks for a new upload (`replace_upload`). The old video stays until the new one plays.
 That the new video replaces the old one holds until it has: also when the run fails, is cancelled or
 is started again, and when the size was given during another run of an uploaded game. The same size
-given again changes nothing.
+given again changes nothing, except that a game that failed or was cancelled is tried again.
 
 **Remembering it.** Only when the person ticks the box, and only for a named place or for home
 games. "Away" is not a place. A place can have fields of several sizes, so this is never done unasked.
@@ -63,7 +64,6 @@ games. "Away" is not a place. A place can have fields of several sizes, so this 
 
 ```json
 {"field_size_m": {"length": 27.4, "width": 18.3, "source": "given"}}
-{"without_size": true}
 ```
 
 `source` is `given`, `given:one side`, or `prior:<kind> (chosen)` for a rough kind. A source that
