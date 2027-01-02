@@ -8,6 +8,17 @@ Each experiment has: hypothesis, method, result, conclusion. Failures are as val
 
 ---
 
+## EXP-SIZE-01: a field's size from the people on it (2027-01-01)
+
+**Question.** Do players' boxes and one known height give the size of the field?
+**Method.** Tilt from people in five development games; points read by eye in three; no measured field exists.
+**Result.** Near touchline steady against the tilt, width not. The detected near corners are off by up to 7.7 degrees.
+Flat ground with an ideal lens does not fit all of the field with one tilt.
+**Conclusion.** Not for the product yet; measure one field first. Numbers, limits and inputs in
+`FIELD_SIZE_ESTIMATE.md` (code 53d7de3a).
+
+---
+
 ## EXP-ARC-01: a gravity arc instead of a straight line across a lost flight (2026-12-21)
 
 **Question.** When the ball flies and the detector loses it, the framer fills the gap with a

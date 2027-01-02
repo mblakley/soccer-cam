@@ -25,6 +25,7 @@ Two things the owner said on 2027-01-01, the second after seeing a first version
 So processing never waits for the size, and a wrong one can always be corrected. Working the size out
 from the picture is separate work, with a design and a change of its own. It becomes one more source
 of `field_size_m`, after what a person said. It has to be able to say that it does not know.
+The first results are in `training/docs/FIELD_SIZE_ESTIMATE.md`; it is not connected.
 
 ## 1. Field size
 
