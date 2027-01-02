@@ -23,6 +23,8 @@ from video_grouper.inference.hare_search import HareSearch
 LOOK = 8  # frames between looks
 PLAYERS_EVERY = 4  # looks between searches for players
 PREVIOUS_FLOOR = 0.2  # a weaker find of the look before points at nothing
+#: the least score a find of the window between two looks may have
+WINDOW_SURE = 0.3
 TOP = 12  # finds a look hands to the framer
 #: a way's name -> how many of the Hare's best finds point at tiles
 WAYS = {"b-hare2s-prev": 2, "b-hare1s-prev-fill": 1}
@@ -56,6 +58,42 @@ def tiles_of_look(
     points += [f for f in best(previous, 1) if f[2] >= PREVIOUS_FLOOR]
     held = {holding(origins, p[0], p[1]) for p in points} - {None}
     return [origins[i] for i in sorted(i for i in held if i is not None)]
+
+
+def between(
+    frames: Frames, search: Any, path: dict[int, tuple[float, float]]
+) -> dict[int, list]:
+    """A position halfway between two looks of a chosen ``path`` (by frame): the surest find of ``WINDOW_SURE`` or more in one
+    crop centred where the path has the ball then. A frame without such a find is left out."""
+    places = {}
+    for t, at in path.items():
+        if (after := path.get(t + LOOK)) is not None:
+            places[t + LOOK // 2] = ((at[0] + after[0]) / 2, (at[1] + after[1]) / 2)
+    offsets = search.offsets
+    of_frame: dict[int, list[int]] = {}
+    for t in places:
+        for o in offsets:
+            of_frame.setdefault(t + o, []).append(t)
+    out: dict[int, list] = {}
+    held: dict[int, np.ndarray] = {}
+    with contextlib.closing(frames(lambda i: i in of_frame)) as reading:
+        for i, bgr in reading:
+            held[i] = bgr
+            t = i - max(offsets)
+            if t in places and all(t + o in held for o in offsets):
+                at = places[t]
+                sure: list[tuple] = [
+                    f
+                    for f in search.window({o: held[t + o] for o in offsets}, at)
+                    if f[2] >= WINDOW_SURE
+                    and max(abs(f[0] - at[0]), abs(f[1] - at[1])) <= search.crop / 2
+                ]
+                if sure:
+                    surest = max(sure, key=lambda f: f[2])
+                    out[t] = list(surest)
+            for old in [j for j in held if j <= i - (max(offsets) - min(offsets))]:
+                del held[old]
+    return out
 
 
 def counted(frames: Frames, counts: list[int]) -> Frames:
