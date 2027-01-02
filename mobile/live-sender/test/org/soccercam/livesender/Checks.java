@@ -64,6 +64,7 @@ final class Checks {
         finishing(samples.resolve("4096x1152.h265"));
         withoutSound(samples.resolve("4096x1152.h265"));
         goals();
+        clockAndCards();
         scoreOnWhole(samples.resolve("1920x1080.h264"));
         changedLive(samples.resolve("1920x1080.h264"));
         System.out.println(passed + " checks passed");
@@ -2186,7 +2187,7 @@ final class Checks {
     }
 
     private static String on(Score score, long pictureMs) {
-        Score.Board board = score.board(pictureMs);
+        Score.Board board = score.board(pictureMs, 0);
         return board == null ? "" : board.home.name + " " + board.home.goals + "-" + board.away.goals + " " + board.away.name;
     }
 
@@ -2250,7 +2251,7 @@ final class Checks {
         score.atHome(false);
         score.kit(true, Kit.NAVY);
         score.kit(false, Kit.YELLOW);
-        Score.Board away = score.board(100_001);
+        Score.Board away = score.board(100_001, 0);
         check(on(score, 100_001).equals("Fairport 1-2 Flash") && away.home.kit == Kit.YELLOW && away.away.kit == Kit.NAVY,
                 "away: on the right, with the goals and the colour");
         score.goal(true, 1, 110_000, day);
@@ -2279,6 +2280,88 @@ final class Checks {
         check(names("Lakefront Soccer Club B2013", null).equals("Lakefront/Them"), "no opponent known");
         check(names("Rochester Flash 2013", "Rochester Flash 2012").equals("Us/Them"), "never the same name twice");
         check(names("Wolverhamptonwanderers", "2013 Girls Soccer Club").equals("Wolverhamptonwa\u2026/2013 Girls"), "one long word, or only common ones");
+    }
+
+    /** The clock and the cards as the video shows them: "34' Us 0-0 Them Y18' / R34'". */
+    private static String full(Score score, long pictureMs) {
+        Score.Board board = score.board(pictureMs, 0);
+        if (board == null) {
+            return "";
+        }
+        StringBuilder all = new StringBuilder(board.minute + " " + on(score, pictureMs));
+        for (Score.Side side : new Score.Side[] {board.home, board.away}) {
+            all.append(side == board.home ? "" : " /");
+            for (Score.Event card : side.cards) {
+                all.append(card.red ? " R" : " Y").append(card.minute);
+            }
+        }
+        return all.toString();
+    }
+
+    /** The game's clock and the cards. Here the calendar and the pictures' clock are the same. */
+    private static void clockAndCards() {
+        long min = 60_000;
+        long start = 1_800_000_000_000L;
+        long late = Score.LATER_MS;
+        Score score = new Score();
+        check(score.clock() == Score.Clock.KICK_OFF && score.newest() == null && score.minute(start).isEmpty(), "before the game");
+        score.card(true, false, start - 5 * min);
+        check(full(score, start).equals(" Us 0-0 Them Y /"), "a card without a kick-off has no minute: " + full(score, start));
+        score.takeBack(start);
+        check(full(score, start).isEmpty() && !score.shown(), "taken back: nothing is shown again");
+
+        score.clock(start);
+        check(score.clock() == Score.Clock.HALF_TIME && score.shown(), "kicked off");
+        check(full(score, start + late - 1).isEmpty() && full(score, start + late).equals("1' Us 0-0 Them /"), "the video shows 0-0 from the kick-off on");
+        check(full(score, start + late + min - 1).startsWith("1'") && full(score, start + late + min).startsWith("2'"), "minutes as they are counted");
+        score.card(false, false, start + 17 * min + 1);
+        check(full(score, start + 17 * min + late).equals("18' Us 0-0 Them /") && full(score, start + 17 * min + late + 1).equals("18' Us 0-0 Them / Y18'"),
+                "a card on pictures from after it was given");
+        score.card(true, true, start + 20 * min);
+        check(score.newest().red && score.newest().ours, "what would be taken back");
+        score.takeBack(start + 20 * min + 1_000);
+        check(full(score, start + 20 * min + 5_000).equals("21' Us 0-0 Them / Y18'"), "a card taken back soon is never on the video");
+
+        // 35 minutes and two more.
+        score.clock(start + 37 * min);
+        check(score.minute(start + 36 * min + 1).equals("37'") && score.minute(start + 40 * min).equals("HT"), "the half runs on until half-time");
+        score.card(true, true, start + 40 * min);
+        check(score.newest().minute.equals("35'"), "a card in the break: " + score.newest().minute);
+        score.takeBack(start + 40 * min);
+        score.takeBack(start + 41 * min);
+        check(score.minute(start + 41 * min).equals("42'") && score.clock() == Score.Clock.HALF_TIME, "half-time taken back: the clock never stopped");
+        score.clock(start + 42 * min);
+        score.takeBack(start + 42 * min);
+        score.clock(start + 37 * min);
+        score.clock(start + 50 * min);
+        check(score.minute(start + 50 * min).equals("36'") && score.minute(start + 60 * min).equals("46'"), "the second half starts after 35: "
+                + score.minute(start + 50 * min));
+        score.atHome(false);
+        score.card(true, true, start + 60 * min);
+
+        Score kept = new Score();
+        kept.restore(score.text());
+        check(full(kept, start + 61 * min).equals(full(score, start + 61 * min)) && full(kept, start + 60 * min + late).equals("46' Them 0-0 Us Y18' / R46'"),
+                "closed and opened again, the clock went on: " + full(kept, start + 60 * min + late));
+        check(kept.clock() == Score.Clock.FULL_TIME && kept.text().equals(score.text()), "and the button too");
+        check(kept.next(null, null, start + 62 * min) == Score.Game.ASK, "a game without goals is asked about too");
+        kept.clock(start + 86 * min);
+        check(kept.minute(start + 99 * min).equals("FT") && kept.clock() == Score.Clock.OVER, "full time");
+        kept.clock(start + 87 * min);
+        kept.card(false, false, start + 88 * min);
+        check(kept.newest().minute.equals("72'") && kept.clock() == Score.Clock.OVER, "a card after the end: " + kept.newest().minute);
+        kept.begin(false, "g9", null, null, null, start + 99 * min);
+        check(kept.clock() == Score.Clock.KICK_OFF && kept.newest() == null && full(kept, start + 99 * min).isEmpty(), "a new game, a new clock");
+
+        for (int half : new int[] {25, 30, 35, 40, 45}) {
+            for (int off = -2; off <= 2; off++) {
+                Score one = new Score();
+                one.clock(start);
+                one.clock(start + (half + off) * min);
+                one.clock(start + 60 * min);
+                check(one.minute(start + 60 * min).equals(half + 1 + "'"), "halves of " + half + ", " + off + " minutes off");
+            }
+        }
     }
 
     private static String names(String us, String them) {
