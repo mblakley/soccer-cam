@@ -1,6 +1,7 @@
 """The field size comes from a person: asked for, kept, and never assumed."""
 
 import json
+from datetime import timedelta
 from pathlib import Path
 from unittest.mock import AsyncMock
 
@@ -10,21 +11,26 @@ from pydantic import BaseModel
 
 from video_grouper import pipeline
 from video_grouper.inference.field_size import FORMATS
+from video_grouper.integrations.recordings.fake import FakeRecordingSink
 from video_grouper.models import MatchInfo
-from video_grouper.pipeline import field_setup
+from video_grouper.pipeline import field_setup, manifest
 from video_grouper.pipeline.base import PipelineStep, StepContext, StepSpec
 from video_grouper.pipeline.config import PipelineConfig, PipelineStepSpec
 from video_grouper.pipeline.field_setup import SizeError, size_from_form
 from video_grouper.pipeline.presets import get_preset
 from video_grouper.pipeline.reprocess import (
+    invalidate_pipeline_from,
     make_video_again,
     read_reprocess_request,
+    restart_progress,
 )
 from video_grouper.pipeline.runner import PipelineRunner
 from video_grouper.pipeline.steps.clip_framer import (
     ClipFramerSettings,
     field_size_for_clip,
 )
+from video_grouper.task_processors.pipeline_processor import PipelineProcessor
+from video_grouper.task_processors.tasks.pipeline.pipeline_task import PipelineTask
 from video_grouper.tray import waiting_games
 from video_grouper.utils.config import Config, StorageConfig, TTTConfig, save_config
 from video_grouper.web.auth_server import create_app
@@ -244,8 +250,10 @@ def steps(monkeypatch):
     return Planner
 
 
-async def _run(group: Path, notify=None):
-    runner = PipelineRunner([StepSpec("search", "t_search", {}), SELECT])
+async def _run(group: Path, notify=None, recordings=None):
+    runner = PipelineRunner(
+        [StepSpec("search", "t_search", {}), SELECT], recordings=recordings
+    )
     ctx = StepContext(
         group_dir=group, team_name=None, storage_path=group.parent, notify=notify
     )
@@ -304,6 +312,88 @@ async def test_a_size_changed_while_it_is_used_plans_again(tmp_path, steps):
     assert (await _run(group)).ok
     assert [name for name, _ in RUNS] == ["search", "plan", "plan"]
     assert RUNS[-1][1]["select_field_size_m"] == SIZE
+
+
+@pytest.mark.asyncio
+async def test_others_are_told_that_it_waits_and_a_failed_message_is_tried_again(
+    tmp_path, steps, monkeypatch
+):
+    group, notify, sink = _recording(tmp_path), AsyncMock(), FakeRecordingSink()
+    notify.return_value = False
+
+    await _run(group, notify, sink)
+    await _run(group, notify, sink)
+
+    waiting = [r for _, r in sink.steps if r.step_type == "ball_select"]
+    assert [r.status for r in waiting] == ["pending"]
+    assert "field size" in str(waiting[0].config)
+    assert restart_progress(group, {})["step"] == "waiting for the field size"
+    notify.assert_awaited_once()
+
+    monkeypatch.setattr(manifest, "QUESTION_RETRY", timedelta(0))
+    notify.return_value = True
+    for _ in range(2):
+        await _run(group, notify, sink)
+    assert notify.await_count == 2
+
+
+def _uploaded(storage: Path, status: str) -> Path:
+    group = _recording(storage, status=status)
+    state = {"status": status, "files": {}, "uploaded_videos": {"processed": "old"}}
+    (group / "state.json").write_text(json.dumps(state))
+    return group
+
+
+def _processor(storage: Path) -> PipelineProcessor:
+    config = Config(storage=StorageConfig(path=str(storage)))
+    return PipelineProcessor(str(storage), config)
+
+
+def _task(group: Path) -> PipelineTask:
+    return PipelineTask(group, str(group / "in.mp4"), str(group / "out.mp4"))
+
+
+@pytest.mark.asyncio
+async def test_the_new_video_still_replaces_the_old_one_after_a_cancel(tmp_path):
+    group = _uploaded(tmp_path, "complete")
+    (group / "reprocess_request.json").write_text(
+        json.dumps({"stabilization_strength": "heavy", "request_id": "old"})
+    )
+    make_video_again(group, requested_by="test")
+    asked = read_reprocess_request(group)
+
+    await _processor(tmp_path)._mark_cancelled(_task(group))
+    kept = read_reprocess_request(group)
+    invalidate_pipeline_from(group, "ball_select", None, requested_by="test")
+    again = read_reprocess_request(group)
+
+    assert asked and kept and again and kept.stabilization_strength is None
+    for request in (kept, again):
+        assert request.replace_upload and request.request_id == asked.request_id
+
+    # Once it has been replaced, an ordinary re-run is ordinary again.
+    state = json.loads((group / "state.json").read_text())
+    state["stabilization_publication"] = {
+        "request_id": asked.request_id,
+        "status": "published",
+    }
+    (group / "state.json").write_text(json.dumps(state))
+    invalidate_pipeline_from(group, "ball_select", None, requested_by="test")
+    request = read_reprocess_request(group)
+    assert request and not request.replace_upload
+
+
+@pytest.mark.asyncio
+async def test_a_size_given_during_another_run_of_an_uploaded_game_is_used(tmp_path):
+    group = _uploaded(tmp_path, "pipeline_queued_reprocess")
+    assert make_video_again(group, requested_by="test") is False
+
+    # The run that was under way ends: its video is not the one that was asked for.
+    await _processor(tmp_path)._handle_successful_completion(_task(group))
+
+    assert _status(group) == "pipeline_queued_reprocess"
+    request = read_reprocess_request(group)
+    assert request and request.replace_upload
 
 
 def test_making_the_video_again_keeps_what_was_asked_before(tmp_path):
@@ -384,6 +474,12 @@ def test_the_status_page_asks_until_it_has_an_answer(tmp_path):
         assert "Waiting for the field size" in page
         assert client.get("/api/waiting-games").json()["field_size"] == [GROUP]
 
+        # An outline someone confirmed is no answer to the size.
+        setup = group / field_setup.SETUP_FILENAME
+        setup.write_text(json.dumps({"outline_confirmed": [[1, 2]]}))
+        page = client.get(f"/recordings/{GROUP}/field").text
+        assert "Go on without the size" in page
+
         client.post(f"/recordings/{GROUP}/field/skip")
 
         page = client.get("/").text
@@ -406,6 +502,21 @@ def test_adding_the_size_to_a_finished_game_processes_it_again(tmp_path):
         client.post(f"/recordings/{GROUP}/field", data={"field_kind": "small"})
     assert _status(group) == "pipeline_queued_reprocess"
     assert field_setup.read_answer(group)["field_size_m"]["length"] == 30.0
+
+
+def test_the_same_size_again_changes_nothing(tmp_path):
+    group = _recording(tmp_path, status="complete")
+    field_setup.save_answer(group, tmp_path, SIZE)
+    url = f"/recordings/{GROUP}/field"
+    same = {"field_length": "30", "field_width": "20", "field_unit": "yards"}
+    with _client(tmp_path) as client:
+        page = client.get(url).text
+        for value in ('value="30"', 'value="20"', 'value="yards" selected'):
+            assert value in page
+        said = client.post(url, data=same | {"field_remember": "1"}).text
+    assert "the same as before" in said
+    assert _status(group) == "complete" and read_reprocess_request(group) is None
+    assert field_setup.remembered_size(tmp_path, "hawks @ home") == SIZE
 
 
 def test_the_size_cannot_change_once_the_recording_is_gone(tmp_path):

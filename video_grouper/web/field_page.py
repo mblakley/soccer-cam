@@ -25,6 +25,28 @@ def size_of(values: dict[str, str]) -> dict | None:
     )
 
 
+def values_of(size: dict | None) -> dict[str, str]:
+    """The form for a size that is known already, in the unit that gives the roundest
+    numbers."""
+    if not size:
+        return {}
+    kind = str(size.get("source")).removeprefix("prior:").removesuffix(" (chosen)")
+    if kind in KINDS:
+        return {"field_kind": kind}
+    sides = {"field_length": float(size["length"]), "field_width": float(size["width"])}
+
+    def uneven(unit: str) -> float:
+        sizes = [side / field_setup.METERS[unit] for side in sides.values()]
+        return sum(abs(size - round(size)) for size in sizes)
+
+    unit = min(field_setup.METERS, key=uneven)
+    shown = {
+        name: f"{side / field_setup.METERS[unit]:.2f}".rstrip("0").rstrip(".")
+        for name, side in sides.items()
+    }
+    return shown | {"field_unit": unit}
+
+
 def size_fields(values: dict[str, str]) -> str:
     def box(name: str, label: str) -> str:
         return (

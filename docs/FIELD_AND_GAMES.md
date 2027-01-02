@@ -36,7 +36,9 @@ and how fast a ball can move. It used to take 95 x 60 m when nobody had said oth
 
 With none of these, processing stops before `ball_select` and waits. The steps before it do not
 need the size and have already run, so an answer given meanwhile costs no time. The Status page asks,
-and one phone message is sent when phone messages are set up. The full-field video does not wait.
+and one phone message is sent when phone messages are set up; one that could not be sent is tried
+again every hour. Team Tech Tools is told once that the step waits, and for what. The full-field
+video does not wait.
 
 **What is asked.** First the kind of field, which most people know: full size (11v11), 9v9, 7v7, or a
 small or indoor pitch (3v3 to 5v5). A small pitch is a kind of its own and is never rounded up to 7v7.
@@ -50,6 +52,9 @@ processed again once the size is known. The Status page keeps saying so beside t
 way to add the size. Saving a size for a finished game processes it again from `ball_select`; the
 ball is not searched for again. An ordinary re-run keeps the video that is already on YouTube, so
 this one asks for a new upload (`replace_upload`). The old video stays until the new one plays.
+That the new video replaces the old one holds until it has: also when the run fails, is cancelled or
+is started again, and when the size was given during another run of an uploaded game. The same size
+given again changes nothing.
 
 **Remembering it.** Only when the person ticks the box, and only for a named place or for home
 games. "Away" is not a place. A place can have fields of several sizes, so this is never done unasked.
@@ -94,9 +99,11 @@ before a file from the settings. It is refused when the line crosses itself, whe
 sides are swapped, or when the planner could not work with it. The camera can be moved between
 games, so an outline is never used for another recording. Saving processes a finished game again
 from `field_detect`, and the ball search runs again, since it looks inside the outline.
+Saving it without having moved a dot only confirms it.
 
 **While the game is being processed**, a size or an outline can still be saved. After the step it is
 on, the pipeline notices that an earlier step would now run with other settings and goes back to it.
+When the game was uploaded before, the new video replaces that one.
 
 **Corners outside the picture.** The point goes where the line leaves the picture, as with outlines
 the model finds. What the planner makes of a field that is cut off like that was not measured.
