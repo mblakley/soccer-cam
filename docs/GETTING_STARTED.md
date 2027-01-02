@@ -247,6 +247,21 @@ first time.
 To change the size of a game you already have, open **Status**, then **Advanced**, and choose
 **Field size** beside it.
 
+### Did It Find the Right Field?
+
+Soccer-Cam looks for the edge of the field in the video. It can be wrong, for example indoors or
+where several fields are side by side, and it can't tell when it is. Before a game is uploaded,
+choose **Check the field outline** beside it on the Status page:
+
+- If the line follows the field you played on, choose **Yes, it does**.
+- If not, drag the four big dots to the corners of the field, and save. Soccer-Cam then uses your
+  outline for this game. It has to find the ball again, which takes about as long as the first time,
+  so this is worth doing early.
+
+If Soccer-Cam finds no field at all, the game stops with **Processing failed**. Choose **Show it the
+field** beside it and do the same. For a game that is already uploaded, the page is under **Advanced**
+on the Status page, as **Field outline**.
+
 ### From Your Schedule
 
 **TeamSnap, PlayMetrics or a calendar** fills in your team, the opponent and the location. It

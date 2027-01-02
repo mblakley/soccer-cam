@@ -230,6 +230,7 @@ class Search(PipelineStep):
 
 
 class Planner(PipelineStep):
+    during_plan = staticmethod(lambda: None)
     name = "t_planner"
     config_model = _Cfg
     produces = ("output_path",)
@@ -237,6 +238,7 @@ class Planner(PipelineStep):
 
     async def run(self, manifest, ctx):
         RUNS.append(("plan", self.config.model_dump()))
+        Planner.during_plan()
         Path(manifest.get("output_path")).write_text("video")
         return True
 
@@ -247,7 +249,9 @@ def steps(monkeypatch):
     monkeypatch.setattr(pipeline, "_STEP_REGISTRY", dict(pipeline._STEP_REGISTRY))
     pipeline.register_step("t_search", Search, _Cfg)
     pipeline.register_step("ball_select", Planner, _Cfg)
+    monkeypatch.setattr(Planner, "during_plan", staticmethod(lambda: None))
     RUNS.clear()
+    return Planner
 
 
 async def _run(group: Path, notify=None):
@@ -279,6 +283,20 @@ async def test_a_game_is_finished_without_a_size_and_planned_again_with_one(
     # The new video goes up in place of the one already there.
     request = read_reprocess_request(group)
     assert request and result.stabilization_request_id == request.request_id
+
+
+@pytest.mark.asyncio
+async def test_a_size_given_while_the_camera_is_planned_plans_again(tmp_path, steps):
+    group = _recording(tmp_path)
+    steps.during_plan = lambda: field_setup.save_answer(group, tmp_path, SIZE)
+
+    result = await _run(group)
+    assert (result.status, result.awaiting_runtime) == ("awaiting", "new_answer")
+
+    steps.during_plan = lambda: None
+    assert (await _run(group)).ok
+    assert [name for name, _ in RUNS] == ["search", "plan", "plan"]
+    assert RUNS[-1][1]["select_field_size_m"] == SIZE
 
 
 def _uploaded(storage: Path, status: str) -> Path:
@@ -424,6 +442,11 @@ def test_the_status_page_says_when_a_field_was_taken_as_full_size(tmp_path):
         page = client.get("/").text
         assert "Assumed full-size field." in page and "Add field size" in page
 
+        # An outline someone confirmed is no answer to the size.
+        setup = group / field_setup.SETUP_FILENAME
+        setup.write_text(json.dumps({"outline_confirmed": [[1, 2]]}))
+        assert "Assumed full-size field." in client.get("/").text
+
         client.post(f"/recordings/{GROUP}/field", data={"field_kind": "11v11"})
 
         assert "Assumed full-size field." not in client.get("/").text
@@ -459,18 +482,8 @@ def test_the_same_size_again_only_helps_a_game_that_failed(tmp_path, status):
     assert field_setup.remembered_size(tmp_path, "hawks @ home") == SIZE
 
 
-@pytest.mark.parametrize(
-    ("status", "steps_reached"),
-    [
-        ("trimmed", {"ball_select": "complete", "render": "running"}),
-        ("archived", {}),
-    ],
-)
-def test_the_size_cannot_change_while_it_is_used_or_gone(
-    tmp_path, status, steps_reached
-):
-    group = _recording(tmp_path, status=status)
-    _reached(group, **steps_reached)
+def test_the_size_cannot_change_once_the_recording_is_gone(tmp_path):
+    group = _recording(tmp_path, status="archived")
     with _client(tmp_path) as client:
         sent = client.post(f"/recordings/{GROUP}/field", data={"field_kind": "small"})
         assert sent.status_code == 409

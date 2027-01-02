@@ -26,8 +26,16 @@ from typing import Any
 
 from pydantic import ValidationError
 
+from video_grouper.pipeline import field_outline
 from video_grouper.utils.config import CameraConfig, Config
-from video_grouper.web import chrome, field_page, game_details, overview, waiting_page
+from video_grouper.web import (
+    chrome,
+    field_page,
+    game_details,
+    outline_page,
+    overview,
+    waiting_page,
+)
 from video_grouper.web.setup.getting_started import render_getting_started
 
 # Representative live state: one connected camera, work in flight, so the
@@ -467,6 +475,16 @@ def render_all() -> dict[str, str]:
             field_page.render_page(
                 group, overview.when(group), {}, {}, finished=finished
             ),
+        )
+    for name, drawn in (("field-outline.html", True), ("field-draw.html", False)):
+        pages[name] = outline_page.page(
+            outline_page.render(
+                group,
+                field_outline.starting_outline(7680, 2160),
+                (7680, 2160),
+                drawn=drawn,
+                finished=True,
+            )
         )
     pages["choose-game.html"] = chrome.notice_page(
         "Soccer Cam",

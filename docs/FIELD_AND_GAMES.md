@@ -4,7 +4,7 @@ Soccer-Cam cannot always work out three things from a recording: how big the fie
 found the right field, and how many games were played. This is how it asks. The people it asks are
 coaches and parents, so every question is in plain words and can be answered from memory, or put off.
 
-Status on 2027-01-01: part 1 is built. Parts 2 to 4 are designed here and come in their own changes.
+Status on 2027-01-01: parts 1 and 2 are built. Parts 3 and 4 are designed here and come in their own changes.
 
 | Part | What it adds |
 | --- | --- |
@@ -83,21 +83,30 @@ changes what they find and has to be measured first.
 **Why confidence is not enough.** On an indoor pitch the model was wrong with a mean confidence of
 0.89, in every one of eight runs. The flat-field fit error does not tell a good outline from a bad
 one either (see `MAX_REPROJ_ERROR_PX` in `world_geometry.py`). So Soccer-Cam cannot know when to
-ask for help, and always offers to show the outline.
+ask for help. It always offers to show the outline until someone has confirmed or corrected it, and
+never waits for that. When no field is found at all, processing stops there, and the Status page
+asks the person to show where the field is.
 
 **The page.** A still from the recording with the outline drawn on it. "Does the line follow the
-edge of the field?" *Yes* settles it. Otherwise the person drags the four corners onto the field's
-corners. The three points along each touchline move with their corners and can be dragged too, since
-the picture is curved. Arrow keys move the chosen point.
+edge of the field?" *Yes* settles it. Otherwise the person drags the four corners. An outline has ten
+points, at the quarters of each touchline. Those between the corners are worked out with the same
+view of the panorama the planner uses, so the lines bow as they do in the picture, and each can be
+moved too. The page also shows other moments, when people hide a line, and works with arrow keys.
 
-**Saving.** The corrected outline goes into the recording's `field_setup.json` with the picture size
-it was drawn on. `field_detect` then uses it for that recording instead of the model. It is refused
-if the near and far sides are swapped or the line crosses itself. The camera can be moved between
-games, so an outline is never used for another recording. Saving processes the game again from
-`field_detect`, since the ball search uses the outline.
+**Saving.** The corrected outline goes into the recording's `field_outline.json`, in the format of
+`field_calibration_path`. `field_detect` then uses it for that recording instead of the model, and
+before a file from the settings. It is refused when the line crosses itself, when the near and far
+sides are swapped, or when the planner could not work with it. The camera can be moved between
+games, so an outline is never used for another recording. Saving processes a finished game again
+from `field_detect`, and the ball search runs again, since it looks inside the outline.
+Saving it without having moved a dot only confirms it.
 
-`field_calibration_path` stays as the setting for everybody's recordings. A recording's own outline
-comes first.
+**While the game is being processed**, a size or an outline can still be saved. After the step it is
+on, the pipeline notices that an earlier step would now run with other settings and goes back to it.
+When the game was uploaded before, the new video replaces that one.
+
+**Corners outside the picture.** The point goes where the line leaves the picture, as with outlines
+the model finds. What the planner makes of a field that is cut off like that was not measured.
 
 ## 3. Several games in one recording
 
@@ -143,6 +152,10 @@ null | {"version": int, "games": [
 - `schedule_version` in the check-in moves when this changes. Soccer-Cam then looks again at once,
   also at recordings for which no game was found before.
 - Without the key, this Team Tech Tools does not know splits, and nothing below is sent.
+- Each read is a request to Team Tech Tools, so there is one when a recording is joined, and after
+  that only when `schedule_version` has moved since the last read of that recording. After a restart
+  there is one for each recording that still waits. Never on a timer, and never as part of the
+  repeated look for a scheduled game. A failed read backs off like the other calls.
 
 **Reporting.** Each part's files are registered with `POST /api/internal/device-link/recordings`. The
 first part keeps the recording's id and `file_group`; its files are sent again. Each other part has

@@ -1,4 +1,4 @@
-"""What a person said about the field of a recording.
+"""What a person said about the field of a recording: its size and its outline.
 
 Soccer-Cam never waits for the size of a field: a recording is processed without it, and
 the size can be given at any time. ``ball_select`` plans in metres, so the runner looks here
@@ -8,6 +8,7 @@ other bookkeeping. See ``docs/FIELD_AND_GAMES.md``.
 """
 
 import logging
+from hashlib import sha256
 from math import isfinite
 from pathlib import Path
 from typing import Any
@@ -22,6 +23,8 @@ logger = logging.getLogger(__name__)
 
 #: The recording's own answer, in its folder.
 SETUP_FILENAME = "field_setup.json"
+#: The outline a person drew for the recording (see :mod:`field_outline`).
+OUTLINE_FILENAME = "field_outline.json"
 #: The sizes to use again, by team and place, in the video folder.
 REMEMBERED_FILENAME = "field_sizes.json"
 #: What the camera planner writes beside its plan, with the size it used.
@@ -111,7 +114,8 @@ def same_size(one: dict | None, other: dict | None) -> bool:
 def read_answer(group_dir: Path) -> dict[str, Any]:
     """``field_size_m``, when someone has said."""
     data = read_json(str(Path(group_dir) / SETUP_FILENAME), {})
-    return data if isinstance(data, dict) else {}
+    size = data.get("field_size_m") if isinstance(data, dict) else None
+    return {"field_size_m": size} if size else {}
 
 
 def place_of(group_dir: Path) -> str | None:
@@ -166,6 +170,15 @@ def uses_size(spec: StepSpec) -> bool:
 
 def with_answer(spec: StepSpec, group_dir: Path, storage: Path) -> StepSpec:
     """*spec* with this recording's answer in its settings, if there is one."""
+    if spec.type == "field_detect":
+        outline = Path(group_dir) / OUTLINE_FILENAME
+        if not outline.is_file():
+            return spec
+        drawn = {
+            "field_calibration_path": str(outline),
+            "field_calibration_sha256": sha256(outline.read_bytes()).hexdigest(),
+        }
+        return StepSpec(spec.step_id, spec.type, {**spec.config, **drawn})
     if not uses_size(spec):
         return spec
     size = read_answer(group_dir).get("field_size_m")
@@ -190,34 +203,19 @@ def asks(specs: list[StepSpec]) -> bool:
     )
 
 
-def _step_statuses(group_dir: Path) -> list[tuple[str, str]]:
-    """Type and status of each step that has been reached."""
+def pipeline_state(group_dir: Path) -> dict[str, Any]:
+    """The recording's pipeline manifest, or nothing."""
     data = read_json(str(Path(group_dir) / MANIFEST_FILENAME), {})
-    steps = data.get("steps") if isinstance(data, dict) else None
-    return [
-        (str(step.get("type")), str(step.get("status")))
-        for step in steps or []
-        if isinstance(step, dict)
-    ]
+    return data if isinstance(data, dict) else {}
 
 
 def taken_as_full_size(group_dir: Path) -> bool:
     """The video was planned without a size, and nobody has given one since."""
-    data = read_json(str(Path(group_dir) / MANIFEST_FILENAME), {})
-    path = (data.get("artifacts") or {}).get("trajectory_path")
+    path = (pipeline_state(group_dir).get("artifacts") or {}).get("trajectory_path")
     plan = read_json(str(Path(path).with_name(PLAN_FILENAME)), {}) if path else {}
     size = plan.get("field_size_m")
     return (
         isinstance(size, dict)
         and size.get("source") == NO_SIZE_GIVEN
         and not read_answer(group_dir)
-    )
-
-
-def size_in_use(group_dir: Path) -> bool:
-    """The video is being made right now with the size as it is."""
-    steps = _step_statuses(group_dir)
-    return any(status == "running" for _, status in steps) and any(
-        kind == "ball_select" and status in ("running", "complete")
-        for kind, status in steps
     )
