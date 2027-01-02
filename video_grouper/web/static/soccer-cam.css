@@ -782,6 +782,36 @@ input[type='radio'] {
   height: 16px;
 }
 
+/* A password field and the button that shows it (added by chrome.py). */
+.secret {
+  display: flex;
+  gap: 6px;
+  align-items: stretch;
+}
+
+.secret input {
+  flex: 1;
+  min-width: 0;
+}
+
+.secret-eye {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  min-width: 44px;
+  color: var(--color-text-secondary);
+  background: var(--color-bg-input);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-sm);
+  cursor: pointer;
+}
+
+.secret-eye:hover {
+  color: var(--color-text-primary);
+  border-color: var(--color-accent);
+}
+
 /* Paths and identifiers read as data, not prose */
 input.mono,
 .field-control.mono {
