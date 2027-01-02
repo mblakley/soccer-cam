@@ -4,15 +4,14 @@ game starts and ends, set on a slider with a picture of that moment."""
 import html
 import json
 import math
-from datetime import datetime, timedelta
+from datetime import datetime
 
 from video_grouper.task_processors.services.split_recording import (
     MAX_GAMES,
     MIN_SECONDS,
+    Span,
+    length_of,
 )
-
-#: From when, until when, and where that starts in the joined video (seconds).
-Span = tuple[datetime, datetime, float]
 
 CSS = """
 .games-strip { position: relative; height: 28px; border-radius: var(--radius-sm);
@@ -168,22 +167,6 @@ JS = """
 """.replace("SHORTEST", str(MIN_SECONDS)).replace("MOST", str(MAX_GAMES))
 
 _STEPS = ((-60, "&minus;1 min"), (-5, "&minus;5 sec"), (5, "+5 sec"), (60, "+1 min"))
-
-
-def length_of(spans: list[Span]) -> float:
-    """How long the joined video is."""
-    if not spans:
-        return 0.0
-    start, end, position = spans[-1]
-    return position + (end - start).total_seconds()
-
-
-def moment_at(spans: list[Span], position: float) -> datetime:
-    """When the picture at *position* in the joined video was filmed."""
-    start, _, video_start = next(
-        (s for s in reversed(spans) if s[2] <= position), spans[0]
-    )
-    return start + timedelta(seconds=position - video_start)
 
 
 def shown_again(text: str) -> str:

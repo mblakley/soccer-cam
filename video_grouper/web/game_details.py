@@ -8,52 +8,19 @@ import re
 from datetime import datetime, time, timedelta
 from pathlib import Path
 
-from video_grouper.models import DirectoryState, MatchInfo
+from video_grouper.models import MatchInfo
 from video_grouper.models.match_info import TEST_MATCH_DETAILS
-from video_grouper.utils.paths import get_combined_video_path, get_match_info_path
-from video_grouper.utils.recording_timeline import camera_spans
+from video_grouper.task_processors.services.split_recording import (
+    Span,
+    group_start,
+)
+from video_grouper.utils.paths import get_match_info_path
 from video_grouper.web import field_page, games_picker
 
 GROUP_NAME = re.compile(r"\d{4}\.\d{2}\.\d{2}-\d{2}\.\d{2}\.\d{2}")
 
 #: Seconds kept before the kickoff.
 BEFORE_KICKOFF = 60
-
-Span = games_picker.Span
-
-
-def group_start(name: str) -> datetime:
-    return datetime.strptime(name, "%Y.%m.%d-%H.%M.%S")
-
-
-def recorded_spans(
-    group: Path, storage: Path, duration: float | None = None
-) -> list[Span]:
-    """When the joined video was filmed, in the camera's local time. *duration* is
-    its length, for a recording whose file times are gone."""
-    files = [
-        f
-        for f in DirectoryState(str(group), str(storage)).files.values()
-        if f.start_time and not f.skip and f.status != "skipped"
-    ]
-    spans: list[Span] = []
-    for span in camera_spans(get_combined_video_path(str(group), str(storage)), files):
-        start = datetime.fromisoformat(span["file_start"]).replace(tzinfo=None)
-        start += timedelta(seconds=span["source_offset"])
-        end = start + timedelta(seconds=span["duration"])
-        spans.append((start, end, span["video_start"]))
-    if spans:
-        return spans
-    position = 0.0
-    for f in sorted(files, key=lambda f: f.start_time):
-        start = f.start_time.replace(tzinfo=None)
-        end = (f.end_time or f.start_time).replace(tzinfo=None)
-        spans.append((start, end, position))
-        position += (end - start).total_seconds()
-    if not spans and duration:
-        start = group_start(group.name)
-        spans.append((start, start + timedelta(seconds=duration), 0.0))
-    return spans
 
 
 def start_offset(spans: list[Span], kickoff: time) -> str | None:

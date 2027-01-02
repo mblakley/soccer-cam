@@ -4,7 +4,7 @@ Soccer-Cam cannot always work out three things from a recording: how big the fie
 found the right field, and how many games were played. This is how it asks. The people it asks are
 coaches and parents, so every question is in plain words and can be answered from memory, or put off.
 
-Status on 2027-01-01: parts 1, 2 and 3 are built. Part 4 is designed here and comes in its own change.
+Status on 2027-01-01: all four parts are built. Part 4 needs a Team Tech Tools that knows `confirmed_games`.
 
 | Part | What it adds |
 | --- | --- |
@@ -177,6 +177,12 @@ its own `file_group`. Every row carries
   Its `game_id` is the one that counts: the manager may have changed the part's game since, or the
   game was canceled (null).
 - All parts are registered before anything is cut, in any order. The first one fixes the split.
+
+**While it is under way.** Once games are confirmed, no schedule, phone answer or whistle decides for
+that recording. If a part cannot be registered, nothing is cut, and Soccer-Cam reads and tries again
+with a growing wait. Games set on Soccer-Cam's own page are made even when Team Tech Tools does not
+answer; then those videos are reported without a part of their own. If other games were confirmed in
+Team Tech Tools, the page says so and those are made.
 
 **Who can split.** The check-in's `p_health` carries `"can_split_recordings": true`. Team Tech Tools
 offers a split only when the computer that registered the recording sends it. It also stands for

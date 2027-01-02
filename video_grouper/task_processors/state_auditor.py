@@ -22,6 +22,7 @@ from .services import (
     MatchInfoService,
     NtfyService,
 )
+from .services.confirmed_games import ConfirmedGamesService
 from .services.mock_services import create_playmetrics_service, create_teamsnap_service
 from .video_processor import VideoProcessor
 
@@ -100,6 +101,8 @@ class StateAuditor(PollingProcessor):
         # Attribute-injected by SoccerCamApp after construction. None in
         # the tray and in tests, where nothing archives.
         self.archive_processor = None
+        # The same, for installs signed in to Team Tech Tools.
+        self.confirmed_games: ConfirmedGamesService | None = None
 
         # Initialize API services using mock service factory functions
         self.teamsnap_service = create_teamsnap_service(config.teamsnap)
@@ -325,6 +328,11 @@ class StateAuditor(PollingProcessor):
                             f"marking as not_a_game"
                         )
                         await dir_state.update_group_status("not_a_game")
+                        return
+
+                    if self.confirmed_games and await self.confirmed_games.follow(
+                        group_dir
+                    ):
                         return
 
                     if self.match_info_service.requires_schedule_choice is True:

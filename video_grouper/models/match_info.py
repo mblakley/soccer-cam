@@ -577,18 +577,23 @@ def enter_match_info(
     location: str,
     start_time_offset: str,
     total_duration: str | None = None,
+    ttt_game: dict[str, str] | None = None,
 ) -> None:
     """Save the details someone gave for a waiting recording. With *total_duration*
-    its video ends there."""
+    its video ends there. *ttt_game*: the ``ttt_game_id``, ``ttt_team_id`` and
+    ``ttt_endpoint`` of its game, or empty for none; left out, a game found before
+    stays while the opponent is the same."""
     path = get_match_info_path(group_dir, storage_path)
     config = _read_config(path)
     if "MATCH" not in config:
         config["MATCH"] = {}
     match = config["MATCH"]
-    if (match.get("opponent_team_name") or "").strip() != opponent_team_name:
+    other = (match.get("opponent_team_name") or "").strip() != opponent_team_name
+    if other or ttt_game is not None:
         # Another game than the schedule named: don't attach the video to that one.
         for key in ("ttt_game_id", "ttt_team_id", "ttt_endpoint"):
             match.pop(key, None)
+    match.update(ttt_game or {})
     if total_duration is not None:
         match["total_duration"] = total_duration
         match["end_entered"] = "true"
