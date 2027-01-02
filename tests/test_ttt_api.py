@@ -370,6 +370,19 @@ class TestTTTApiClient(unittest.TestCase):
             },
         )
 
+    def test_auto_match_video_sends_the_typed_opponent(self):
+        self.client._http.request = Mock(
+            return_value=_mock_response(200, {"matched": False, "message": "ok"})
+        )
+        self.client.auto_match_video(
+            "team-1",
+            "https://youtu.be/abc",
+            "2026-03-08T15:00:00Z",
+            entered_opponent="Tigers",
+        )
+        body = self.client._http.request.call_args[1]["json"]
+        self.assertEqual(body["entered_opponent"], "Tigers")
+
     def test_auto_match_video_full_field_only_omits_video_url(self):
         self.client._http.request = Mock(
             return_value=_mock_response(200, {"matched": True, "message": "ok"})

@@ -91,6 +91,8 @@ class MatchInfo:
     # Someone gave the details on the status page. They stand: no schedule, phone
     # answer or whistle found later changes them, and the video keeps its end.
     entered: bool = False
+    # Of those, the opponent was typed in too (not filled in for a test recording).
+    opponent_entered: bool = False
 
     def __hash__(self):
         """Make MatchInfo hashable so it can be used in sets and as dictionary keys."""
@@ -144,6 +146,10 @@ class MatchInfo:
                 ttt_team_id=config.get("MATCH", "ttt_team_id", fallback=""),
                 ttt_endpoint=config.get("MATCH", "ttt_endpoint", fallback=""),
                 entered=config.get("MATCH", "entered", fallback="").lower() == "true",
+                opponent_entered=config.get(
+                    "MATCH", "opponent_entered", fallback=""
+                ).lower()
+                == "true",
                 date=_match_date(config.get("MATCH", "date", fallback="")),
             )
         except (configparser.Error, KeyError) as e:
@@ -581,7 +587,7 @@ def enter_match_info(
     match = config["MATCH"]
     if (match.get("opponent_team_name") or "").strip() != opponent_team_name:
         # Another game than the schedule named: don't attach the video to that one.
-        for key in ("ttt_game_id", "ttt_team_id", "ttt_endpoint"):
+        for key in ("ttt_game_id", "ttt_team_id", "ttt_endpoint", "full_capture"):
             match.pop(key, None)
     for key, value in {
         "my_team_name": my_team_name,
@@ -589,6 +595,7 @@ def enter_match_info(
         "location": location,
         "start_time_offset": start_time_offset,
         "entered": "true",
+        "opponent_entered": "true",
     }.items():
         match[key] = value.replace("%", "%%")  # "%" is special in this format
     _write_config(path, config)

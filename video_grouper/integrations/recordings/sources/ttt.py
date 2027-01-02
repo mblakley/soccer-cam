@@ -630,6 +630,7 @@ class TTTRecordingSink(IRecordingSink):
             checkpoint_required = bool(path)
             registered_endpoint = scope.get("endpoint") if scope else None
             game_id = state.ttt_publication_game_id
+            entered_opponent = ""
             exact_game = game_id is not None
             if exact_game:
                 if (
@@ -659,6 +660,8 @@ class TTTRecordingSink(IRecordingSink):
                         f"The scheduled TTT destination for {group_dir} was not saved before upload"
                     )
                 game_id = (match.ttt_game_id or None) if match else None
+                if match and match.opponent_entered:
+                    entered_opponent = match.opponent_team_name.strip()
             queued_unregistered = False
             if path and registered_endpoint and scope:
                 # The original destination remains authoritative even if the
@@ -703,6 +706,10 @@ class TTTRecordingSink(IRecordingSink):
             }
             if state.ttt_recording_id:
                 request["recording_id"] = state.ttt_recording_id
+            if entered_opponent:
+                # Someone's own word: a game at that time against another
+                # opponent isn't this recording's.
+                request["entered_opponent"] = entered_opponent
             if exact_game:
                 request["exact_game"] = True
             if playback_spans:

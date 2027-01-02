@@ -184,6 +184,7 @@
       "reason"
     ],
     "POST /api/internal/device-link/auto-match-video": [
+      "entered_opponent",
       "full_field_playback_timeline",
       "full_field_video_url",
       "game_id",
@@ -195,6 +196,7 @@
       "video_url"
     ],
     "POST /api/internal/device-link/auto-match-video/exact-game": [
+      "entered_opponent",
       "full_field_playback_timeline",
       "full_field_video_url",
       "game_id",
