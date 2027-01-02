@@ -2695,8 +2695,8 @@ def create_app(
             + (
                 "The game is being processed again."
                 if again
-                else "If Soccer-Cam is working on this game, it finishes the step it "
-                "is on and then uses the new size."
+                else "If Soccer-Cam is working on this game, it will finish the "
+                "step it's on, then use the new size."
             ),
         )
         return RedirectResponse(f"/?flash={token}#games", status_code=303)

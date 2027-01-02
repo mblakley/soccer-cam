@@ -94,7 +94,7 @@ _JS = """
           });
           draw();
         }
-      } catch (e) { wrong.textContent = 'Soccer-Cam did not answer. Is it running?'; }
+      } catch (e) { wrong.textContent = "Soccer-Cam isn't responding. Check that it's running and try again."; }
     } while (again);
     asking = false;
   }
@@ -164,10 +164,10 @@ def render(
         for i in range(10)
     )
     again = (
-        "Soccer-Cam looks for the ball again with the new outline, so this takes "
+        "Soccer-Cam will find the ball again with this outline, so it will take "
         "about as long as the first time."
         if finished
-        else "Soccer-Cam uses it for this recording."
+        else "Soccer-Cam will use this outline for this recording."
     )
     ask = (
         "<p>Does the line follow the edge of the field?</p>"
@@ -233,8 +233,8 @@ def build_router(
         if video is None or not field_outline.state(group):
             raise HTTPException(
                 409,
-                "The field outline can be changed once Soccer-Cam has looked for the "
-                "field, and while the video is still on this computer.",
+                "You can change the field outline once Soccer-Cam has looked for the "
+                "field, while the video is still on the computer.",
             )
         return group, video, stills.video_size(video)
 
@@ -292,7 +292,7 @@ def build_router(
         if field_outline.outline_of(group) is None:
             return shown(name, error="Show Soccer-Cam where the field is first.")
         field_outline.confirm(group)
-        token = add_flash("ok", "Thank you. Soccer-Cam keeps this field outline.")
+        token = add_flash("ok", "Thanks. Soccer-Cam will keep this field outline.")
         return RedirectResponse(f"/?flash={token}#games", status_code=303)
 
     @router.post("/recordings/{name}/outline")
@@ -304,7 +304,7 @@ def build_router(
                 points = field_outline.checked(json.loads(outline), *size)
             except ValueError as exc:
                 raise OutlineError(
-                    "The outline is not complete. Load the page again."
+                    "The field outline isn't complete. Reload the page."
                 ) from exc
             field_outline.check_shape(points, *size)
         except OutlineError as exc:
@@ -317,8 +317,8 @@ def build_router(
             + (
                 "The game is being processed again."
                 if again
-                else "If Soccer-Cam is working on this game, it finishes the step it "
-                "is on and then uses the new outline."
+                else "If Soccer-Cam is working on this game, it will finish the "
+                "step it's on, then use the new outline."
             ),
         )
         return RedirectResponse(f"/?flash={token}#games", status_code=303)
