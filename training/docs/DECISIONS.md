@@ -6,6 +6,12 @@ Append-only. Never delete entries — if a decision is reversed, add a new entry
 third-party detector file names use the generic `ball_detector` name. Text-only rename; no entry's
 content or decision changed.*
 
+## 2027-01-01: Nothing read from a real recording goes into the public repository
+
+**Decided** (owner). The rule is under "Public repository" in CLAUDE.md. Experiment and status entries name games by a
+neutral label and keep positions, outlines, counts, dates and data hashes in the private artifacts folder.
+`scripts/check_recording_data.py` runs on every pull request against what it adds. It catches accidents only.
+
 ## 2027-01-01: Games are kept for testing by one register, and the tools enforce it
 
 **Decision.** `HOLDOUT-POLICY.md` is the one rule for which games may be looked at, developed on, measured and trained
