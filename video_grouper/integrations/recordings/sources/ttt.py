@@ -27,6 +27,8 @@ from hashlib import sha256
 from pathlib import Path
 from typing import Any
 
+import httpx
+
 from video_grouper.api_integrations.ttt_api import (
     TTTApiError,
     managed_team_choices,
@@ -885,8 +887,9 @@ class TTTRecordingSink(IRecordingSink):
                             asked=asked,
                         )
                     )
-                except TTTApiError as e:
-                    if pause is None or (e.status_code and e.status_code < 500):
+                except (TTTApiError, httpx.HTTPError) as e:
+                    refused = getattr(e, "status_code", None) or 500
+                    if pause is None or refused < 500:
                         raise
                     await asyncio.sleep(pause)
             raise AssertionError("unreachable")

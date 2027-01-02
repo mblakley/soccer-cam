@@ -129,8 +129,11 @@ def _note(group_dir: Path, key: str, value: float | bool | None) -> None:
 
 def set_to_show(group_dir: Path, still: bool) -> None:
     """Kept from before the field step counts as done until it was shown, so that a restart in
-    between doesn't skip it."""
-    _note(group_dir, "to_show", still)
+    between doesn't skip it. Without it the game goes on all the same."""
+    try:
+        _note(group_dir, "to_show", still)
+    except Exception as exc:
+        logger.warning("could not note that %s is to be shown: %s", group_dir, exc)
 
 
 def still_to_show(group_dir: Path) -> bool:

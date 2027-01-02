@@ -9,6 +9,7 @@ from unittest.mock import AsyncMock, MagicMock
 
 import av
 import cv2
+import httpx
 import numpy as np
 import pytest
 from fastapi.testclient import TestClient
@@ -488,14 +489,25 @@ async def test_without_a_place_for_it_nothing_is_sent_or_waited_for(tmp_path, an
 
 
 @pytest.mark.asyncio
+async def test_a_file_that_cannot_be_read_does_not_stop_the_game(tmp_path, steps, sink):
+    group = _new(tmp_path)
+    (group / "field_setup.json").write_text("{")
+    assert (await _run(group, sink)).status == "complete"
+    assert RUNS == ["field", "ball"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "away", [TTTApiError("HTTP 503", 503), httpx.ConnectError("no network")]
+)
 async def test_someone_hears_of_a_missing_field_also_without_a_picture(
-    tmp_path, monkeypatch
+    tmp_path, monkeypatch, away
 ):
     """And when the first try gets no answer."""
     monkeypatch.setattr(
         "video_grouper.integrations.recordings.sources.ttt._FIELD_REPORT_PAUSES", (0,)
     )
-    sink, client, group = _ttt(tmp_path, TTTApiError("HTTP 503", 503))
+    sink, client, group = _ttt(tmp_path, away)
     look = FieldLook("draw", None, W, H)
     picture = MagicMock(side_effect=ValueError("no picture"))
     assert await sink.field(str(group), look, picture) == 0
