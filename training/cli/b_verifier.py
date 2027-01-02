@@ -374,6 +374,7 @@ def main():
     if sorted(dense) != ["h1", "h2"] or sorted(crops) != ["h1", "h2"]:
         raise SystemExit("give h1 and h2 for both --dense and --crops")
     exclude = tuple(int(v) for v in args.exclude.split(":"))
+    game_use.require(args.game_json, "train")
     game = json.loads(args.game_json.read_bytes())
     tile_games = set(args.tile_games.split(","))
     check_holdout(holdout, game.get("game_id"), tile_games, crops)

@@ -54,9 +54,9 @@ def ingest_annotations(
     if not results_path.exists():
         raise FileNotFoundError(f"No annotation results found at {results_path}")
 
+    game_use.check(packet_dir)  # every game its manifest names
     with open(manifest_path) as f:
         manifest = json.load(f)
-    game_use.check(manifest["game_id"])
     with open(results_path) as f:
         results = json.load(f)
 

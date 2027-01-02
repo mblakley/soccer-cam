@@ -12,7 +12,10 @@ Every tool that opens a recording, or something made from one, calls :func:`requ
 
 **Whose is it?** Everything a call names must be placed, each item of a list and each origin a
 ``manifest.json`` gives: one that cannot be placed refuses the whole call. What is placed in several
-ways belongs to all those recordings and takes the strictest status.
+ways belongs to all those recordings and takes the strictest status. A :class:`~pathlib.Path` is a
+path; a string is one when it holds a separator or something of that name is there; any other string
+is a game's or a set's name. Names are a convention, not proof: a recording that lies in another
+game's folder under an ordinary name is taken for that game's.
 
 **Where the register is.** It is private and this repository is public, so nothing here says where it
 is or how real recordings are named. This computer's ``place.json`` in :data:`HOME` says it::
@@ -20,10 +23,11 @@ is or how real recordings are named. This computer's ``place.json`` in :data:`HO
     {"register": "<path>", "head": "<sha256 of a line>"}
 
 ``head`` is given by hand and must be a line of the register, and so must every last line this
-computer has seen since. So a register that was replaced, or cut off before a line seen here, is
-noticed. A tail cut off after the last line seen here is not: the writer notices that at the next
-entry. A computer that cannot reach the register may be given a copy by its writer and then says
+computer has seen since; when it cannot write down what it has seen, nothing may be used. So a
+register that was replaced, or cut off before a line seen here, is noticed. A tail cut off after the
+last line seen here is not: the writer notices that at the next entry. A computer that cannot reach the register may be given a copy by its writer and then says
 ``"copy"`` in place of ``"register"``. The copy is as new as its delivery, and no permit counts there.
+Nothing here can tell a copy that was called the register.
 ``GAME_USE_REGISTER`` or ``GAME_USE_COPY``, with ``GAME_USE_HEAD``, say the same for one program.
 Nothing else is ever used: without them, or when the file cannot be read, no game may be used.
 
@@ -40,7 +44,8 @@ with the fields in :data:`FIELDS` and no others:
   (first and last start of the camera's files). Status moves only down :data:`STATUSES`; a name
   belongs to one recording for good, and so does a range of files.
 - ``permit``: one use that the status alone does not allow, for one ``recording``, ``use`` and
-  ``scope`` (see :data:`PERMITS`), under ``rule``, by ``who``. ``end`` is true on the line that ends it.
+  ``scope`` (see :data:`PERMITS`), under ``rule``, by ``who``, ``once`` or not. ``end`` is true on the
+  line that ends it; a new status of the recording ends it too.
 - ``derived``: ``name`` of a folder or file made from ``recordings``.
 - ``use``, ``exposure``, ``finding``, ``eligibility``: the record of what happened; they allow nothing.
 
@@ -77,17 +82,35 @@ ALLOWED = {
     "count": ("DEVELOPMENT", "TRAINING"),
 }
 #: What a permit can allow, and on which statuses. None of them implies another.
-#: ``mark``: the owner marks the moments of one set; its scope is the set's folder name.
+#: ``mark``: the owner marks the moments of one set; its scope is :data:`BLIND_PAGE`, a slash and the
+#: set's folder name. Only that page can show a set without what was found or said about it before.
 #: ``prepare``: one input is set; its scope is ``outline`` or ``times``.
-#: ``count``: one count, without any picture; its scope is the name of its committed rule.
+#: ``count``: one count, without any picture; its scope is its committed rule, and ``rule`` is the same.
 PERMITS = {
     "mark": ("MEASUREMENT",),
     "prepare": ("SEALED", "MEASUREMENT"),
     "count": ("MEASUREMENT",),
 }
 INPUTS = ("outline", "times")
+BLIND_PAGE = "far-label"
 FIRST = "0" * 64
-VIDEO = (".mp4", ".mkv", ".mov", ".avi", ".dav", ".ts", ".h264", ".h265", ".hevc")
+#: The endings of what is made from recordings or kept beside them: such a file is its folder's. A file
+#: with any other ending may be a recording, and its own name must say whose.
+MADE = frozenset(
+    ".json .jsonl .txt .csv .tsv .md .yaml .yml .ini .log .lock .npy .npz .pack .db .pt .pth .onnx "
+    ".jpg .jpeg .png .excluded".split()
+)
+#: The fields of a set's ``manifest.json`` that say what it was made from.
+ORIGINS = (
+    "game_id",
+    "game",
+    "games",
+    "clip",
+    "clips",
+    "video",
+    "videos",
+    "source_video",
+)
 
 #: This computer's own folder for the guard: ``place.json`` and the last lines it has seen.
 HOME = Path.home() / ".soccer-cam" / "game-use"
@@ -103,11 +126,21 @@ FIELDS: dict[str, tuple[dict[str, str], dict[str, str]]] = {
         {"eligible": _YES, "names": _TEXTS, "files": _TEXTS},
     ),
     "permit": (
-        {"recording": _TEXT, "use": _TEXT, "scope": _TEXT, "rule": _TEXT, "who": _TEXT},
-        {"once": _YES, "end": _YES},
+        {
+            "recording": _TEXT,
+            "use": _TEXT,
+            "scope": _TEXT,
+            "rule": _TEXT,
+            "who": _TEXT,
+            "once": _YES,
+        },
+        {"end": _YES},
     ),
     "derived": ({"name": _TEXT, "recordings": _TEXTS}, {}),
-    "use": ({"recordings": _TEXTS, "use": _TEXT, "purpose": _TEXT}, {"version": _TEXT}),
+    "use": (
+        {"recordings": _TEXTS, "use": _TEXT, "purpose": _TEXT, "version": _TEXT},
+        {},
+    ),
     "exposure": ({"recordings": _TEXTS, "note": _TEXT}, {}),
     "finding": ({"recordings": _TEXTS, "note": _TEXT}, {"said": _TEXTS, "who": _TEXT}),
     "eligibility": ({"recording": _TEXT, "eligible": _YES, "note": _TEXT}, {}),
@@ -143,6 +176,7 @@ class Register:
     inside: re.Pattern = re.compile(r"(?!)")
     writer: str = ""
     heads: list[str] = field(default_factory=list)  # the hash of every line, in order
+    told: dict[str, frozenset[str]] = field(default_factory=dict)  # names looked up
 
     @property
     def head(self) -> str:
@@ -234,6 +268,8 @@ def _take_status(reg: Register, row: dict) -> None:
         raise RegisterError(f"unknown status {status!r}")
     if STATUSES.index(status) < STATUSES.index(reg.status_of(recording)):
         raise RegisterError(f"{recording}: a status never moves back up")
+    if status != reg.status.get(recording):  # a permit was given for the status before
+        reg.permits = {p for p in reg.permits if p[0] != recording}
     reg.status[recording] = status
     for name in map(str.lower, row.get("names", ())):
         if reg.names.setdefault(name, recording) != recording or name in reg.derived:
@@ -259,6 +295,10 @@ def _take_permit(reg: Register, row: dict) -> None:
         raise RegisterError(f"no permit exists for {use!r}")
     if use == "prepare" and scope not in INPUTS:
         raise RegisterError(f"the scope of 'prepare' is one of {INPUTS}")
+    if use == "mark" and not re.fullmatch(rf"{BLIND_PAGE}/[^\\/]+", scope):
+        raise RegisterError(f"the scope of 'mark' is {BLIND_PAGE}/ and the set's name")
+    if use == "count" and scope != row["rule"]:
+        raise RegisterError("the scope of 'count' is its rule, word for word")
     if row.get("end"):
         if (recording, use, scope) not in reg.permits:
             raise RegisterError("there is no such permit to end")
@@ -342,6 +382,8 @@ def _check(raw: bytes) -> Register:
 def current(where: Place | None = None) -> Register:
     """The register, read now and checked against what this computer knows of it."""
     where = where or place()
+    # read before the register is, which may grow in between
+    known = _seen() | {where.head}
     for wait in (0.2, 0.5, 1.0, None):
         try:
             reg = _check(where.path.read_bytes())
@@ -352,36 +394,48 @@ def current(where: Place | None = None) -> Register:
             if wait is None:
                 raise
             time.sleep(wait)  # somebody may be writing just now
-    _know(reg, where.head)
+    if not known <= set(reg.heads):
+        raise RegisterError("it lacks a line this computer knows: cut or replaced")
+    if reg.head not in known:
+        _remember(reg.head)
     return reg
 
 
-def _know(reg: Register, given: str) -> None:
-    """Every line this computer was given or has seen last must be in ``reg``. Each is a file of its
-    own, so that programs running at the same time never undo what another has seen."""
-    seen = HOME / "seen"
+def _seen() -> set[str]:
+    """The last lines this computer has seen. Each is a file of its own, so that programs running at
+    the same time never undo what another has seen."""
     try:
-        known = {given, *(p.name for p in seen.iterdir())}
+        return {p.name for p in (HOME / "seen").iterdir() if len(p.name) == 64}
     except FileNotFoundError:
-        known = {given}
+        return set()
     except OSError:
         raise RegisterError(
             "what this computer has seen of it cannot be read"
         ) from None
-    if not known <= set(reg.heads):
-        raise RegisterError("it lacks a line this computer knows: cut or replaced")
-    if reg.head in known:
-        return
-    with contextlib.suppress(OSError):  # then the line given by hand still holds
-        seen.mkdir(parents=True, exist_ok=True)
-        (seen / reg.head).touch()
+
+
+def _remember(head: str) -> None:
+    """Without this, a register cut off again after ``head`` would pass later."""
+    try:
+        (HOME / "seen").mkdir(parents=True, exist_ok=True)
+        (HOME / "seen" / head).touch()
+    except OSError:
+        raise RegisterError(
+            "this computer cannot write down what it has seen of it"
+        ) from None
 
 
 # ---- whose is it
 
 
-def _in_name(reg: Register, name: str) -> set[str]:
+def _in_name(reg: Register, name: str) -> frozenset[str]:
     """The recordings one folder or file name speaks of."""
+    if name not in reg.told:
+        reg.told[name] = frozenset(_look_up(reg, name))
+    return reg.told[name]
+
+
+def _look_up(reg: Register, name: str) -> set[str]:
     low = name.lower()
     found = set(reg.derived.get(low, ()))
     if low in reg.names:
@@ -407,16 +461,22 @@ def _parts(text: str) -> list[str]:
     return [p for p in re.split(r"[\\/]+", text) if p not in ("", ".")]
 
 
-def _told(reg: Register, text: str) -> set[str]:
-    """The recordings a name or a path speaks of. A video is not its folder's only because it lies
-    there: its own name must say so, or be one of the ordinary names that say nothing."""
-    parts = _parts(text)
-    found = {r for p in parts for r in _in_name(reg, p)}
-    last = parts[-1] if parts else ""
-    if last.lower().endswith(VIDEO) and not _in_name(reg, last):
-        if not reg.inside.fullmatch(last):
+def _may_be_a_recording(path: str, name: str) -> bool:
+    """A file of no known kind. What is a folder is one only on the disk; the name cannot tell."""
+    ending = os.path.splitext(name)[1].lower()
+    if ending in MADE or os.path.isdir(path):
+        return False
+    return bool(re.fullmatch(r"\.[a-z]\w*", ending)) or os.path.isfile(path)
+
+
+def _told(reg: Register, path: str) -> set[str]:
+    """The recordings a path speaks of. What may be a recording is not its folder's only because it
+    lies there: its own name must say so, or be one of the ordinary names that say nothing."""
+    parts = _parts(path)
+    if parts and _may_be_a_recording(path, parts[-1]):
+        if not _in_name(reg, parts[-1]) and not reg.inside.fullmatch(parts[-1]):
             return set()
-    return found
+    return {r for p in parts for r in _in_name(reg, p)}
 
 
 class _Unplaced(Exception):
@@ -424,41 +484,55 @@ class _Unplaced(Exception):
 
 
 def _origins(reg: Register, doc, folder: str, above: bool) -> set[str]:
-    """The recordings a set's ``manifest.json`` names, in any of its parts: a set can mix games.
-    ``above``: whether an enclosing part already names one."""
+    """The recordings a set's ``manifest.json`` names, in any of its parts: a set can mix games. The
+    fields in :data:`ORIGINS` must name one; any other text counts when it does. ``above``: whether an
+    enclosing part already names one."""
+    if isinstance(doc, str):
+        return {r for p in _parts(doc) for r in _in_name(reg, p)}
     found: set[str] = set()
-    if isinstance(doc, dict):
-        silent = False
-        for key in ("game_id", "clip"):
-            if (said := doc.get(key)) in (None, "") or said == folder:
-                continue
-            told = _told(reg, str(said))
-            if told:
-                found |= told
-            elif key == "clip" and reg.inside.fullmatch(str(said)):
-                silent = True  # an ordinary file name: it says nothing
-            else:
-                raise _Unplaced(f"its manifest names {said!r}")
-        above = above or bool(found)
-        if silent and not above:
-            raise _Unplaced("its manifest names a file, but no game")
-        for value in doc.values():
-            found |= _origins(reg, value, folder, above)
-    elif isinstance(doc, list):
-        each = [
-            _origins(reg, v, folder, above) for v in doc if isinstance(v, dict | list)
-        ]
+    if isinstance(doc, list):
+        each = [_origins(reg, part, folder, above) for part in doc]
         if any(each) and not all(each) and not above:
             raise _Unplaced("its manifest names a game for some parts only")
-        found = set().union(*each)
+        return found.union(*each)
+    if not isinstance(doc, dict):
+        return found
+    silent = False
+    for key in ORIGINS:
+        if key not in doc or (key == "source_video" and doc[key] is None):
+            continue
+        if not doc[key] or not isinstance(doc[key], str | list | dict):
+            raise _Unplaced(f"its manifest's {key!r} is {doc[key]!r}")
+        for said in doc[key] if isinstance(doc[key], list) else [doc[key]]:
+            if said == folder:  # a packet's own name
+                continue
+            if isinstance(said, dict):
+                told = _origins(reg, said, folder, above)
+            elif isinstance(said, str):
+                told = _told(reg, said)
+            else:
+                told = set()
+            if not told and isinstance(said, str) and reg.inside.fullmatch(said):
+                silent = True  # an ordinary file name: it says nothing
+            elif not told:
+                raise _Unplaced(f"its manifest's {key!r} names {said!r}")
+            found |= told
+    above = above or bool(found)
+    if silent and not above:
+        raise _Unplaced("its manifest names a file, but no game")
+    for key, value in doc.items():
+        found |= _in_name(reg, key) | _origins(reg, value, folder, above)
     return found
 
 
 def _beside(reg: Register, path: Path) -> set[str]:
     """The recordings named by a ``game.json`` or a labelling set's ``manifest.json`` at or beside
-    ``path``. One that is there and cannot be read or understood places nothing."""
+    ``path``, or up to two folders further up when neither holds one. One that is there and cannot be
+    read or understood places nothing."""
     found: set[str] = set()
-    for folder in (path, path.parent):
+    for up, folder in enumerate((path, *path.parents)[:4]):
+        if found and up > 1:
+            break
         for name in ("game.json", "manifest.json"):
             try:
                 raw = (folder / name).read_bytes()
@@ -470,12 +544,11 @@ def _beside(reg: Register, path: Path) -> set[str]:
                 doc = json.loads(raw.decode("utf-8-sig"))
             except ValueError:
                 raise _Unplaced(f"{name} cannot be read") from None
+            if not isinstance(doc, dict):
+                raise _Unplaced(f"{name} is no record of a game or a set")
             if name == "game.json":
-                told = (
-                    _told(reg, str(doc.get("game_id") or ""))
-                    if isinstance(doc, dict)
-                    else set()
-                )
+                said = doc.get("game_id")
+                told = _told(reg, said) if isinstance(said, str) else set()
                 if not told:
                     raise _Unplaced("its game.json names no game")
                 found |= told
@@ -485,19 +558,28 @@ def _beside(reg: Register, path: Path) -> set[str]:
 
 
 def recordings_of(reg: Register, what) -> set[str]:
-    """Every recording ``what`` (a game id or a path) belongs to, by all the signs it carries. Empty,
-    or :class:`_Unplaced`, when they do not tell."""
-    text = str(what or "")
-    found = _told(reg, text)
-    if not re.search(r"[\\/]", text):
-        return found
-    beside = _beside(reg, Path(text))
-    last = _parts(text)[-1:]
-    if not found and last and last[0].lower().endswith(VIDEO):
-        if not reg.inside.fullmatch(last[0]):
+    """Every recording ``what`` (a name or a path) belongs to, by all the signs it carries. Empty, or
+    :class:`_Unplaced`, when they do not tell."""
+    text = os.fspath(what) if isinstance(what, str | os.PathLike) else None
+    if not isinstance(text, str) or not text.strip():
+        raise _Unplaced("it is neither a name nor a path")
+    if isinstance(what, str) and not re.search(r"[\\/]", text):
+        if not os.path.lexists(text):
+            return set(_in_name(reg, text))
+    found: set[str] = set()
+    here = os.path.abspath(text)
+    # a link speaks for itself and for what it leads to, and neither covers for the other
+    for path in dict.fromkeys((here, os.path.realpath(text))):
+        last = _parts(path)[-1:]
+        told = _told(reg, path)
+        if not told and last and _may_be_a_recording(path, last[0]):
+            if not reg.inside.fullmatch(last[0]):
+                return set()
+        told |= _beside(reg, Path(path))
+        if not told:
             return set()
-    real = os.path.realpath(text)  # a link speaks for what it leads to as well
-    return found | beside | {r for p in _parts(real) for r in _in_name(reg, p)}
+        found |= told
+    return found
 
 
 # ---- asking
@@ -626,8 +708,10 @@ def add(register: Path, rows: list[dict], *, after: str | None) -> Register:
     ``None`` starts a register where no file is. The caller has that hash from the record kept apart
     from the register, so a register that lost its tail is noticed here.
 
-    Nothing in the file is ever written again. If a write broke off, the same call again appends what
-    is missing; if it was finished, the same call again changes nothing."""
+    Nothing in the file is ever written again. If a write broke off, the same call with the same
+    ``rows`` appends what is missing and any other is refused, so the writer keeps them until the end;
+    if it was finished, the same call changes nothing. The name of the writer's computer guards
+    against a mistake, not against somebody who wants to write."""
     if not rows:
         raise RegisterError("there is nothing to add")
     new = chained(rows, after or FIRST)

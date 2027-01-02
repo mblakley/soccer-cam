@@ -19,7 +19,6 @@ from pathlib import Path
 
 from fastapi import Depends, FastAPI, HTTPException, Request
 from fastapi.responses import FileResponse, JSONResponse, RedirectResponse, Response
-from fastapi.routing import APIRoute
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 from starlette.middleware.base import BaseHTTPMiddleware
@@ -37,15 +36,17 @@ LABELS_OUTPUT_DIR = Path("training_data/labels/annotations")
 
 #: What each route serves, for :func:`keep_sealed_games_closed`: the use and, for one input, its scope.
 #: A route that serves a picture, a position, a label or a time of a game and is not here is refused.
-#: ``None``: names of games and sets, and how far each is done; nothing of a recording.
-#: ``inside``: it goes through many games, and what it calls asks about each.
+#: ``None``: nothing of a recording.
+#: ``inside``: it goes through many games and asks about each before it reads anything of it.
+#: ``marking``: a set that a permit can open; then only what :func:`_blind` lets through is shown.
+#: ``set``: a set of a page that shows what was found before, so no permit opens it.
 ROUTES = {
     "/sw.js": None,
     "/": None,
-    "/api/fieldv2/games": None,
+    "/api/fieldv2/games": "inside",
     "/api/fieldv2/{gid}": ("prepare", "outline"),
     "/api/fieldv2/{gid}/bg.jpg": ("prepare", "outline"),
-    "/api/phasesv2/games": None,
+    "/api/phasesv2/games": "inside",
     "/api/phasesv2/{gid}": ("prepare", "times"),
     "/api/phasesv2/{gid}/frame": ("prepare", "times"),
     "/api/game-phases": "inside",
@@ -53,23 +54,23 @@ ROUTES = {
     "/api/game-phases/{game_id}/thumb/{segment}/{frame_idx}": ("develop", None),
     "/api/game-phases/{game_id}/samples": ("develop", None),
     "/api/game-phases/{game_id}/frame/{segment}/{frame_idx}": ("develop", None),
-    "/api/field-boundary": None,
+    "/api/field-boundary": "inside",
     "/api/field-boundary/{game_id}": ("develop", None),
     "/api/field-boundary/{game_id}/panoramic": ("develop", None),
-    "/api/packets": None,
+    "/api/packets": "inside",
     "/api/packets/{game_id}": "packet",
     "/api/packets/{game_id}/crops/{frame_idx}": "packet",
     "/api/packets/{game_id}/results": "packet",
     "/api/packets/{game_id}/skip": "packet",
     "/api/packets/{game_id}/thumb/{frame_idx}": "packet",
-    "/api/gap-reviews": None,
+    "/api/gap-reviews": "inside",
     "/api/gap-reviews/{packet_id}": "packet",
     "/api/gap-reviews/{packet_id}/tile/{tile_stem:path}": "packet",
     "/api/gap-reviews/{packet_id}/filmstrip/{tile_stem:path}": "packet",
     "/api/gap-reviews/{packet_id}/result": "packet",
     "/api/stats": "all packets",
     "/api/exclusions": "all packets",
-    "/api/generate-progress": None,
+    "/api/generate-progress": "all packets",
     "/api/generate-packet": "inside",
     "/api/ingest": "inside",
     "/api/tracking-lab": "lab",
@@ -82,26 +83,25 @@ ROUTES = {
     "/api/ball-verify/crop/{candidate_id}": "verify",
     "/api/ball-verify/full/{candidate_id}": "verify",
     "/api/ball-verify/result": "verify",
-    "/api/far-label": None,
-    "/api/far-label/{set_id}": "set",
-    "/api/far-label/{set_id}/strip/{frame_idx}": "set",
-    "/api/far-label/{set_id}/result": "set",
-    "/api/viewport-label": None,
+    "/api/far-label": "inside",
+    "/api/far-label/{set_id}": "marking",
+    "/api/far-label/{set_id}/strip/{frame_idx}": "marking",
+    "/api/far-label/{set_id}/result": "marking",
+    "/api/viewport-label": "inside",
     "/api/viewport-label/{set_id}": "set",
     "/api/viewport-label/{set_id}/strip/{frame_idx}": "set",
     "/api/viewport-label/{set_id}/result": "set",
-    "/api/player-label": None,
+    "/api/player-label": "inside",
     "/api/player-label/{set_id}": "set",
     "/api/player-label/{set_id}/image/{name}": "set",
     "/api/player-label/{set_id}/result": "set",
-    "/api/ball-pick": None,
+    "/api/ball-pick": "inside",
     "/api/ball-pick/{set_id}": "set",
     "/api/ball-pick/{set_id}/image/{name}": "set",
     "/api/ball-pick/{set_id}/result": "set",
 }
 #: Where the sets of each labelling page lie, by the name of the page's directory setting.
 SET_PAGES = {
-    "far-label": "FAR_LABEL_DIR",
     "viewport-label": "VIEWPORT_LABEL_DIR",
     "player-label": "PLAYER_LABEL_DIR",
     "ball-pick": "BALL_PICK_DIR",
@@ -125,6 +125,51 @@ def _refuse(what, use: str, scope: str | None = None) -> None:
         raise HTTPException(403, why)
 
 
+def _closed(what, use: str = "develop", scope: str | None = None) -> bool:
+    """Whether a list leaves this out. Without a readable register the whole list is refused."""
+    return game_use.refusal(what, use, scope) is not None
+
+
+def _mark_scope(set_id: str) -> str:
+    return f"{game_use.BLIND_PAGE}/{set_id}"
+
+
+def _own(folder: Path, file: Path) -> None:
+    """Refuse ``file`` unless it really lies in ``folder``, which was asked about: a name with ``..``
+    or a link leads to something nobody has asked about."""
+    if not file.resolve().is_relative_to(folder.resolve()):
+        logger.warning("refused %s: it does not lie in %s", file, folder)
+        raise HTTPException(403, "This picture does not lie in its set.")
+
+
+#: All a page may show of a set that only a permit opens: its moments and its own numbers, and
+#: nothing anybody or any model has found or said about them.
+BLIND_SET = ("set", "n_frames", "priority", "view_w", "far_cut", "review_all")
+BLIND_FRAME = ("frame_idx", "crop_x0", "crop_y0", "crop_w", "crop_h")
+BLIND_CONTEXT = re.compile(r"index\.json|g\d+\.jpg")
+
+
+def _by_permit_only(set_id: str) -> bool:
+    return game_use.refusal(FAR_LABEL_DIR / set_id) is not None
+
+
+def _blind(manifest: dict) -> dict:
+    nothing = {"hint_x": None, "hint_y": None, "seeded": False}
+    return {k: manifest[k] for k in BLIND_SET if k in manifest} | {
+        "frames": [
+            {k: f[k] for k in BLIND_FRAME if k in f} | nothing
+            for f in manifest["frames"]
+        ]
+    }
+
+
+def _one(folder: Path, name: str) -> Path:
+    """The set or packet of that name, which is one plain name."""
+    if not _plain_name(name):
+        raise HTTPException(404, f"Not found: {name}")
+    return folder / name
+
+
 def keep_sealed_games_closed(request: Request) -> None:
     """Every route that serves or saves something of a recording asks the register of game use first
     (``training/docs/HOLDOUT-POLICY.md``). Marking a set, setting an outline, setting times and
@@ -136,14 +181,20 @@ def keep_sealed_games_closed(request: Request) -> None:
         raise HTTPException(403, "Nobody has said what this page serves of a game.")
     serves = ROUTES[path]
     if isinstance(serves, tuple):
-        _refuse(asked.get("gid") or asked["game_id"], *serves)
+        what = [asked.get("gid") or asked["game_id"]]
+        if "gid" in asked and (folder := field_edit_v2._resolve(what[0])[0]):
+            what.append(folder)  # the recording that is opened speaks for itself too
+        _refuse(what, *serves)
+    elif serves == "marking":
+        _refuse(
+            _one(FAR_LABEL_DIR, asked["set_id"]), "mark", _mark_scope(asked["set_id"])
+        )
     elif serves == "set":
         folder = globals()[SET_PAGES[path.split("/")[2]]]
-        _refuse(folder / asked["set_id"], "mark", asked["set_id"])
+        _refuse(_one(folder, asked["set_id"]), "develop")
     elif serves == "packet":
-        _refuse(
-            REVIEW_PACKETS_DIR / (asked.get("packet_id") or asked["game_id"]), "develop"
-        )
+        packet = asked.get("packet_id") or asked["game_id"]
+        _refuse(_one(REVIEW_PACKETS_DIR, packet), "develop")
     elif serves == "all packets" and REVIEW_PACKETS_DIR.exists():
         packets = [
             d for d in REVIEW_PACKETS_DIR.iterdir() if (d / "manifest.json").exists()
@@ -163,23 +214,7 @@ app = FastAPI(
 )
 
 
-class RefusedRequest(APIRoute):
-    """What a route calls may refuse too. That refuses the request; it must not stop the server."""
-
-    def get_route_handler(self):
-        handle = super().get_route_handler()
-
-        async def answer(request: Request):
-            try:
-                return await handle(request)
-            except (game_use.Refused, PermissionError) as e:
-                logger.warning("refused %s: %s", request.url.path, e)
-                raise HTTPException(403, str(e)) from None
-
-        return answer
-
-
-app.router.route_class = RefusedRequest
+app.router.route_class = field_edit_v2.RefusedRequest
 app.include_router(field_edit_v2.router)
 
 
@@ -282,7 +317,7 @@ async def list_packets():
         if not entry.is_dir():
             continue
         manifest_path = entry / "manifest.json"
-        if not manifest_path.exists():
+        if not manifest_path.exists() or _closed(entry):
             continue
 
         with open(manifest_path) as f:
@@ -334,6 +369,7 @@ async def get_crop(game_id: str, frame_idx: int):
         raise HTTPException(status_code=404, detail=f"Frame {frame_idx} not found")
 
     crop_path = _get_packets_dir() / game_id / frame_entry["crop_file"]
+    _own(_get_packets_dir() / game_id, crop_path)
     if not crop_path.exists():
         raise HTTPException(status_code=404, detail="Crop image file not found")
 
@@ -598,6 +634,7 @@ async def get_thumb(game_id: str, frame_idx: int, bx: int = -1, by: int = -1):
         raise HTTPException(status_code=404, detail=f"Frame {frame_idx} not found")
 
     crop_path = _get_packets_dir() / game_id / frame_entry["crop_file"]
+    _own(_get_packets_dir() / game_id, crop_path)
     if not crop_path.exists():
         raise HTTPException(status_code=404, detail="Crop image not found")
 
@@ -747,6 +784,8 @@ async def get_tracking_lab_tile(frame_idx: int, row: int, col: int):
     tile_path = tiles_root / (base + ".jpg")
     if not tile_path.exists():
         tile_path = tiles_root / (base + ".excluded")
+    _refuse([tiles_root, tile_path], "develop")
+    _own(tiles_root, tile_path)
     if not tile_path.exists():
         raise HTTPException(404, f"Tile not found: {base}")
     return FileResponse(
@@ -914,6 +953,7 @@ async def get_ball_verify():
 async def get_ball_verify_crop(candidate_id: int):
     """Serve the cropped image for a candidate."""
     crop_path = BALL_VERIFY_DIR / "crops" / f"crop_{candidate_id:05d}.jpg"
+    _own(BALL_VERIFY_DIR, crop_path)
     if not crop_path.exists():
         raise HTTPException(404, "Crop not found")
     return FileResponse(crop_path, media_type="image/jpeg")
@@ -923,6 +963,7 @@ async def get_ball_verify_crop(candidate_id: int):
 async def get_ball_verify_full(candidate_id: int):
     """Serve the full panoramic frame for a candidate."""
     full_path = BALL_VERIFY_DIR / "full_frames" / f"full_{candidate_id:05d}.jpg"
+    _own(BALL_VERIFY_DIR, full_path)
     if not full_path.exists():
         raise HTTPException(404, "Full frame not found")
     return FileResponse(full_path, media_type="image/jpeg")
@@ -1013,7 +1054,7 @@ def get_gap_reviews():
         if not packet_dir.is_dir() or packet_dir.name.startswith("_"):
             continue
         manifest_path = packet_dir / "manifest.json"
-        if not manifest_path.exists():
+        if not manifest_path.exists() or _closed(packet_dir):
             continue
         with open(manifest_path) as f:
             m = json.load(f)
@@ -1101,6 +1142,7 @@ def get_gap_tile(packet_id: str, tile_stem: str):
     """
     _img_cache = {"Cache-Control": "public, max-age=604800, immutable"}
     tile_path = REVIEW_PACKETS_DIR / packet_id / f"{tile_stem}.jpg"
+    _own(REVIEW_PACKETS_DIR / packet_id, tile_path)
     if tile_path.exists():
         return FileResponse(tile_path, media_type="image/jpeg", headers=_img_cache)
 
@@ -1148,6 +1190,7 @@ def get_gap_filmstrip(packet_id: str, tile_stem: str):
     filmstrip_path = (
         REVIEW_PACKETS_DIR / packet_id / "filmstrips" / f"{tile_stem}_filmstrip.jpg"
     )
+    _own(REVIEW_PACKETS_DIR / packet_id, filmstrip_path)
     if not filmstrip_path.exists():
         raise HTTPException(404, "Filmstrip not found")
     return FileResponse(
@@ -1254,7 +1297,7 @@ async def list_game_phases():
             and pipeline_states.get(game_dir.name, "") not in tiled_states
         ):
             continue
-        if _why_not(game_dir.name, "develop"):  # the list gives the times
+        if _closed(game_dir):  # the list gives the times
             continue
 
         try:
@@ -1625,6 +1668,9 @@ async def list_field_boundaries():
         if not manifest_path.exists():
             continue
 
+        if _closed(game_dir):  # the list says where the outline came from
+            continue
+
         try:
             gm = GameManifest(game_dir)
             gm.open(create=False)
@@ -1673,6 +1719,8 @@ async def list_field_boundaries():
             mp = d / "meta.json"
             if mp.exists():
                 gid = json.loads(mp.read_text()).get("game_id", d.name)
+                if _closed(gid):
+                    continue
                 results.append(
                     {
                         "game_id": gid,
@@ -1930,6 +1978,8 @@ async def list_far_sets():
     for d in sorted(FAR_LABEL_DIR.iterdir()):
         if not (d / "manifest.json").exists():
             continue
+        if _closed(d, "mark", _mark_scope(d.name)):
+            continue
         with open(d / "manifest.json") as f:
             m = json.load(f)
         labels = _load_far_labels(d.name)
@@ -1951,6 +2001,9 @@ async def get_far_set(set_id: str):
     """Manifest + existing labels + progress for a far-label set."""
     m = _load_far_manifest(set_id)
     labels = _load_far_labels(set_id)
+    if _by_permit_only(set_id):  # the person's own answers stay, so that they can go on
+        m = _blind(m)
+        labels = {k: a for k, a in labels.items() if a.get("source") == "human"}
     return {**m, "labels": [labels[k] for k in sorted(labels)], "labeled": len(labels)}
 
 
@@ -1959,6 +2012,11 @@ async def get_far_strip(set_id: str, frame_idx: int):
     """Serve a pre-extracted far-field crop strip (native-res JPEG)."""
     d = _far_set_dir(set_id)
     strip = d / "strips" / f"f{frame_idx:06d}.jpg"
+    _own(d, strip)
+    if _by_permit_only(set_id) and frame_idx not in {
+        f["frame_idx"] for f in _load_far_manifest(set_id)["frames"]
+    }:
+        raise HTTPException(403, "This picture is none of the set's moments.")
     if not strip.exists():
         raise HTTPException(404, f"Strip not found: {frame_idx}")
     return FileResponse(strip, media_type="image/jpeg")
@@ -1990,6 +2048,8 @@ async def submit_far_label(set_id: str, result: dict):
     source = result.get("source", "human")
     if not isinstance(source, str) or not source.strip():
         raise HTTPException(400, "source must name who gave the answer")
+    if source != "human" and _by_permit_only(set_id):
+        raise HTTPException(403, "The permit is for a person's own marks.")
     row = {
         "frame_idx": fi,
         "action": result.get("action") or "none",
@@ -2073,6 +2133,8 @@ async def list_viewport_sets():
     for d in sorted(VIEWPORT_LABEL_DIR.iterdir()):
         if not (d / "manifest.json").exists():
             continue
+        if _closed(d):
+            continue
         with open(d / "manifest.json") as f:
             m = json.load(f)
         labels = _load_vp_labels(d.name)
@@ -2099,6 +2161,7 @@ async def get_viewport_set(set_id: str):
 async def get_viewport_strip(set_id: str, frame_idx: int):
     d = _vp_set_dir(set_id)
     strip = d / "strips" / f"f{frame_idx:06d}.jpg"
+    _own(d, strip)
     if not strip.exists():
         raise HTTPException(404, f"Strip not found: {frame_idx}")
     return FileResponse(strip, media_type="image/jpeg")
@@ -2202,6 +2265,8 @@ async def list_player_sets():
     for d in sorted(PLAYER_LABEL_DIR.iterdir()):
         if not (d / "manifest.json").exists():
             continue
+        if _closed(d):
+            continue
         m = json.loads((d / "manifest.json").read_text(encoding="utf-8"))
         out.append(
             {
@@ -2226,6 +2291,7 @@ async def get_player_image(set_id: str, name: str):
     path = _player_set_dir(set_id) / "images" / name
     if not _plain_name(name) or not path.is_file():
         raise HTTPException(404, f"Image not found: {name}")
+    _own(_player_set_dir(set_id), path)
     return FileResponse(path, media_type="image/jpeg")
 
 
@@ -2317,6 +2383,8 @@ async def list_pick_sets():
     for d in sorted(BALL_PICK_DIR.iterdir()):
         if not (d / "manifest.json").exists():
             continue
+        if _closed(d):
+            continue
         m = _load_pick_manifest(d.name)
         out.append(
             {
@@ -2353,6 +2421,7 @@ async def get_pick_image(set_id: str, name: str):
     path = _pick_set_dir(set_id) / "images" / name
     if not _plain_name(name) or not path.is_file():
         raise HTTPException(404, f"Image not found: {name}")
+    _own(_pick_set_dir(set_id), path)
     return FileResponse(path, media_type="image/jpeg")
 
 
@@ -2428,11 +2497,21 @@ class PagesAndSetPictures(StaticFiles):
 
     async def get_response(self, path: str, scope):
         parts = [p for p in re.split(r"[\\/]+", path) if p not in ("", ".")]
+        here = Path(str(self.directory))
         if len(parts) > 1:
             if parts[0] != "far_ctx" or len(parts) < 3 or ".." in parts:
                 logger.warning("refused static folder %s", parts[0])
                 raise HTTPException(403, "Nobody has said what this folder serves.")
-            _refuse(FAR_LABEL_DIR / parts[1], "mark", parts[1])
+            set_id, name = parts[1], "/".join(parts[2:])
+            _refuse(_one(FAR_LABEL_DIR, set_id), "mark", _mark_scope(set_id))
+            pictures = here / "far_ctx" / set_id
+            if pictures.resolve().name.lower() != set_id.lower():
+                raise HTTPException(403, "This folder leads to another set.")
+            _own(pictures, pictures / name)
+            if not BLIND_CONTEXT.fullmatch(name) and _by_permit_only(set_id):
+                raise HTTPException(403, "This is not one of the set's pictures.")
+        elif parts and (here / parts[0]).is_file():
+            _own(here, here / parts[0])
         return await super().get_response(path, scope)
 
 

@@ -50,7 +50,8 @@ def head_of(raw: bytes) -> str:
 
 
 def permit(game, use, scope, **more) -> dict:
-    said = {"rule": "a committed rule", "who": "the owner"}
+    rule = scope if use == "count" else "a committed rule"
+    said = {"rule": rule, "who": "the owner", "once": False}
     return (
         {"kind": "permit", "recording": game["recording"], "use": use, "scope": scope}
         | said
@@ -115,7 +116,14 @@ def test_a_refusal_is_not_swallowed_as_a_bad_file(register):
         "/work/team_b__2006_vs_New/whole.mp4",
         "/work/store/crops.npy",  # says nothing about where it came from
         "X:/videos/Used game folder/other.mp4",  # lies there, and nothing says it is that game
+        "X:/videos/Used game folder/other.webm",
+        "X:/videos/Used game folder/other.M4V",
+        "X:/videos/Used game folder/other.what",
+        "whole.mp4",  # no folder that says anything
         "",
+        None,
+        7,
+        b"team_a__2001_vs_Used",
     ],
 )
 def test_a_protected_or_unknown_recording_is_refused_wherever_it_lies(register, path):
@@ -158,7 +166,7 @@ def test_something_joined_takes_the_most_restrictive_status(register):
 @pytest.mark.parametrize(
     ("game", "use", "scope", "other"),
     [
-        (COUNTED, "mark", "set_one", "set_two"),
+        (COUNTED, "mark", "far-label/set_one", "far-label/set_two"),
         (COUNTED, "prepare", "outline", "times"),
         (KEPT, "prepare", "times", "outline"),
         (COUNTED, "count", "rule one", "rule two"),
@@ -180,10 +188,17 @@ def test_a_permit_allows_one_named_thing_until_it_ends(
 
 
 def test_a_permit_ends_with_the_status_it_was_given_for(register):
-    """What is no longer sealed needs its own permit, and a permit never outranks the table."""
-    register(permit(KEPT, "prepare", "times"), {**KEPT, "status": "MEASUREMENT"})
-    assert game_use.refusal(KEPT["recording"], "prepare", "times") is None
-    assert game_use.refusal(KEPT["recording"], "count", "times")
+    given, ask = (
+        permit(KEPT, "prepare", "times"),
+        (KEPT["recording"], "prepare", "times"),
+    )
+    opened = {**KEPT, "status": "MEASUREMENT"}
+    register(given, KEPT)  # the same status again changes nothing
+    assert game_use.refusal(*ask) is None
+    register(given, opened)
+    assert game_use.refusal(*ask)
+    register(given, opened, given)  # the new status needs a permit of its own
+    assert game_use.refusal(*ask) is None
 
 
 def test_a_handed_over_copy_serves_without_permits(register, monkeypatch, tmp_path):
@@ -264,6 +279,27 @@ def test_a_tail_this_computer_has_seen_cannot_be_cut_off(register):
         game_use.refusal(TRAINED["recording"])
 
 
+def test_what_was_seen_must_be_written_down(register, monkeypatch):
+    """A computer that cannot remember the end of a permit would later take the register from before
+    it for the whole one."""
+    path = register(permit(COUNTED, "count", "rule"))
+    with_permit = path.read_bytes()
+    ended = {**NOTE, **permit(COUNTED, "count", "rule", end=True)}
+    game_use.add(path, [ended], after=head_of(with_permit))
+
+    def full(*args, **kwargs):
+        raise OSError("the disk is full")
+
+    with monkeypatch.context() as m:
+        m.setattr(Path, "touch", full)
+        with pytest.raises(game_use.RegisterError, match="cannot write down"):
+            game_use.refusal(TRAINED["recording"])
+    assert game_use.refusal(COUNTED["recording"], "count", "rule")
+    path.write_bytes(with_permit)
+    with pytest.raises(game_use.RegisterError, match="this computer knows"):
+        game_use.refusal(COUNTED["recording"], "count", "rule")
+
+
 @pytest.mark.parametrize(
     ("row", "why"),
     [
@@ -280,7 +316,18 @@ def test_a_tail_this_computer_has_seen_cannot_be_cut_off(register):
         ({**PATTERNS, "game": "."}, "first line"),
         (permit(OPEN, "train", "x"), "no permit exists"),
         (permit(KEPT, "count", "x"), "no permit for 'count' on a SEALED"),
-        (permit(KEPT, "mark", "x"), "no permit for 'mark' on a SEALED"),
+        (permit(KEPT, "mark", "far-label/x"), "no permit for 'mark' on a SEALED"),
+        (permit(COUNTED, "mark", "x"), "the scope of 'mark'"),
+        (permit(COUNTED, "mark", "ball-pick/x"), "the scope of 'mark'"),
+        (permit(COUNTED, "count", "rule B", rule="rule A"), "the scope of 'count'"),
+        (
+            {k: v for k, v in permit(COUNTED, "count", "x").items() if k != "once"},
+            "lacks",
+        ),
+        (
+            {"kind": "use", "recordings": ["x"], "use": "look", "purpose": "none"},
+            "lacks",
+        ),
         (permit(KEPT, "prepare", "ball"), "the scope"),
         (permit({"recording": "nobody's"}, "prepare", "times"), "no status line"),
         (permit(COUNTED, "count", "x", end=True), "no such permit"),
@@ -307,7 +354,7 @@ def test_the_patterns_come_first():
 
 
 USE = {**NOTE, "kind": "use", "recordings": [KEPT["recording"]]}
-USE |= {"use": "file facts", "purpose": "a test"}
+USE |= {"use": "file facts", "purpose": "a test", "version": "none"}
 
 
 def test_adding_only_ever_appends(register):
@@ -562,11 +609,84 @@ def test_every_origin_a_set_names_must_be_placed(register, tmp_path):
     assert says({"clip": "whole.mp4"})
     assert says({"frames": [{"game_id": USED}, {"frame": 2}]})
     assert says({"game_id": USED, "frames": [{"game_id": USED}, {"frame": 2}]}) is None
+    for part in ("games", "clips"):
+        assert says({part: [USED, "whole.mp4"]}) is None
+        assert says({part: [USED, "a game nobody knows"]})
+        assert says({part: [USED, 7]})
+    assert says({"games": {USED: {"frames": 3}}}) is None
+    assert says({"games": {SEALED: {"frames": 3}}})
+    assert says({"game_id": USED, "source_video": None}) is None
+    for broken in (None, "", 7, [], [USED, None], {"id": 7}):
+        assert says({"game_id": broken}), broken
+        assert says({"game_id": USED, "clip": broken}), broken
+    # whatever field it stands in
+    assert says({"game_id": USED, "notes": ["as in", SEALED]})
+    assert says({"game_id": USED, "frames": [{"seg": "CAM_20040101_103000"}]})
+    assert says({"game_id": USED, "frames": [{"seg": "CAM_20010101_103000"}]}) is None
+    assert says({"items": [{"game_id": USED}, "another"]})
+    assert says([{"game_id": USED}])
     assert says(b"{not json")
     (where / "manifest.json").unlink()
     assert game_use.refusal(where) is None
     (where / "game.json").write_text("{}")
     assert game_use.refusal(where)
+
+
+def test_a_path_is_read_as_a_path_however_short_it_is(register, tmp_path, monkeypatch):
+    (tmp_path / "picture.jpg").write_bytes(b"")
+    (tmp_path / "manifest.json").write_text(json.dumps({"game_id": SEALED}))
+    monkeypatch.chdir(tmp_path)
+    for what in (Path("picture.jpg"), "picture.jpg", "./picture.jpg"):
+        assert "SEALED" in game_use.refusal(what), what
+
+
+def test_a_file_of_no_known_kind_must_say_whose_it_is(register, tmp_path):
+    folder = tmp_path / "Used game folder"
+    (folder / "2001.01.01-10.00.00").mkdir(parents=True)
+    (folder / "cut.by.hand").mkdir()
+    for name in ("recording", "clip.00"):
+        (folder / name).write_bytes(b"")
+        assert game_use.refusal(folder / name), name
+    for name in ("2001.01.01-10.00.00", "cut.by.hand"):
+        assert game_use.refusal(folder / name) is None, name
+
+
+def test_a_picture_deep_in_a_set_is_as_closed_as_the_set(register, tmp_path):
+    strips = tmp_path / "a_set" / "strips"
+    strips.mkdir(parents=True)
+    for game, refused in ((SEALED, True), (USED, False)):
+        (strips.parent / "manifest.json").write_text(json.dumps({"game_id": game}))
+        assert bool(game_use.refusal(strips / "f000001.jpg")) is refused
+
+
+def test_a_link_speaks_for_what_it_leads_to(register, tmp_path):
+    used, kept = tmp_path / "Used game folder", tmp_path / "Kept folder"
+    used.mkdir()
+    kept.mkdir()
+    (kept / "whole.mp4").write_bytes(b"")
+    (tmp_path / "nobody.mp4").write_bytes(b"")
+    try:
+        (used / "whole.mp4").symlink_to(kept / "whole.mp4")
+        (used / "part.mp4").symlink_to(tmp_path / "nobody.mp4")
+    except OSError:
+        pytest.skip("this computer makes no links")
+    assert "SEALED" in game_use.refusal(used / "whole.mp4")
+    assert "cannot tell" in game_use.refusal(used / "part.mp4")
+
+
+def test_a_register_moves_to_another_writer_by_saying_every_line_again(register):
+    """The way out when the writer's computer is gone: its name stands in the first line for good."""
+    old = register(permit(COUNTED, "count", "rule")).read_bytes()
+    rows = [json.loads(line) for line in old.splitlines()]
+    said = [
+        {k: v for k, v in r.items() if k not in ("prev", "sum", "left")} for r in rows
+    ]
+    said[0]["writer"] = "another computer"
+    before, after = game_use.parse(old), game_use.parse(game_use.chained(said))
+    assert after.writer == "another computer"
+    for part in ("status", "names", "files", "derived", "permits"):
+        assert getattr(before, part) == getattr(after, part), part
+    assert not set(before.heads) & set(after.heads)  # so every computer must be told
 
 
 def test_things_used_together_must_all_be_placed_and_allowed(register):

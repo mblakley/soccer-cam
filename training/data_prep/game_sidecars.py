@@ -693,9 +693,9 @@ def held_set_frames(
     set_dir, holdout: HoldOut, *, registry_path=REGISTRY
 ) -> set[int] | None:
     """For tools that train on a set's own frames: the ``frame_idx`` values to leave out of this
-    set, or ``None`` to leave out the whole set (a test set, or it or its game is held out, or the register of
-    game use keeps its game from training). Raises when a
-    hold-out is given and the set's frames cannot be checked against it."""
+    set, or ``None`` to leave out the whole set (a test set, or it or its game is held out, or the
+    register of game use keeps its game from training); then the caller says that it did. Raises when
+    a hold-out is given and the set's frames cannot be checked against it."""
     set_dir = Path(set_dir)
     if is_test_set(set_dir.name):  # whatever the hold-out says
         return None

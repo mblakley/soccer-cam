@@ -235,6 +235,8 @@ def plan(
     for set_dir in set_dirs:
         name = set_dir.name
         try:
+            if why := game_use.refusal(set_dir):  # before its answers are read
+                raise Refused(why)
             game, game_dir, rows, frames, bad = set_rows(set_dir, registry, inputs)
             if why := game_use.refusal([game["game_id"], set_dir]):
                 raise Refused(why)

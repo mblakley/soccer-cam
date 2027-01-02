@@ -85,29 +85,40 @@ This paragraph was added after adoption. An unresolved exposure affecting one ex
 
 **What the guard does.**
 
-- The tools under `training/` ask one guard before they use a recording or anything made from it. It **stops the program** when the register cannot be read and checked, when any named input or any part of a mixture cannot be placed, or when the use is not authorized. No command-line option overrides it. A worker refuses that job and the labelling server that request; both write it down and go on with the others. A tool that goes through many games may leave a protected one out and say so.
-- **Permits.** Three uses of a protected game can be permitted, each for one recording and one named thing. None implies another.
-  - *Mark:* the owner marks the moments of one set drawn under a committed rule, with no tracker output shown. MEASUREMENT only.
+- The tools under `training/` that open a recording ask one guard first, and so do the tools that build training data and those that start a training, except the ones named below. The guard **stops the program** when the register cannot be read and checked, when something it was asked about cannot be placed, or when the use is not authorized. No command-line option overrides it. A worker refuses that job and the labelling server that request; both write it down and go on with the others. A tool that goes through many games may leave a protected one out; the tool says so in its output or its log. The lists of the labelling server leave it out without a word on the page.
+- **Placing.** The guard judges what it is asked about: each item of a list, each origin field and every other text of a set's manifest, and what a link leads to. An origin field that is empty, malformed or names nothing known is refused. A file that may be a recording must carry its own name or one of the ordinary names.
+- **Permits.** Three uses of a protected game can be permitted, each for one recording and one named thing. None implies another. A permit ends when the register ends it or when the status of its recording changes.
+  - *Mark:* the owner marks the moments of one set drawn under a committed rule. MEASUREMENT only, and only on the one page that can show a set without anything found before: it shows the moments, their pictures, the neighbouring pictures and that set's own earlier answers by a person. No other page opens a protected game.
   - *Prepare:* the owner or the registered independent preparer sets one input, the outline or the playing times, under the frozen instruction. SEALED or MEASUREMENT. The page shows nothing that was saved before.
-  - *Count:* one aggregate count by one named committed rule, without any picture. MEASUREMENT only.
-- **No register, no use.** Nothing is allowed from a cache. A named computer that cannot reach the register may be given a copy by the writer, by the existing way of handing files over. There the copy is the register. It is only as new as its delivery; a recording is never sent to such a computer without a fresh copy delivered first; permits do not count there; opening a game, deciding eligibility and writing are impossible there.
-- **The chain.** Each computer is given the hash of one line by hand and remembers the last line of every state it has seen. All of them must be in the register. So a replaced register is noticed, and one cut off before a line that computer knows. **A tail cut off after the last line it saw is not noticed by a reader.** The writer notices it at the next entry, because that must name the last line, taken from the record kept apart from the register in three places.
+  - *Count:* one aggregate count by one committed rule, without any picture. MEASUREMENT only. The rule named in the permit is the rule the count is asked for, word for word.
+- **No register, no use.** Nothing is allowed from a cache. A named computer that cannot reach the register may be given a copy by the writer, by the existing way of handing files over. There the copy is the register. It is only as new as its delivery; a recording is never sent to such a computer without a fresh copy delivered first. Permits do not count there.
+- **The chain.** Each computer is given the hash of one line by hand and writes down the last line of every state it has seen; when it cannot, nothing may be used. All of these lines must be in the register. So a replaced register is noticed, and one cut off before a line that computer knows. **A tail cut off after the last line it saw is not noticed by a reader.** The writer notices it at the next entry, because that must name the last line, taken from the record kept apart from the register in three places.
 
 **What the guard does not do.**
 
 - It covers the tools under `training/`. The product a customer installs does not contain it. Whoever uses a tool of the product for research on a recording asks the guard first (`python -m training.data_prep.game_use ask`).
 - File facts need no permission from the guard: sizes, frame counts, recording times, joining files. Playing times are not file facts. What section 3 permits is still registered as section 3 says.
-- A picture store or tile set made earlier is judged by the game names in its file names. That is a naming convention, not proof of origin. One whose names carry no game is refused.
-- A test fails when a tool opens a recording without asking the guard first in the same function, or without a named caller that does. Reading pictures and databases cut earlier is checked where training data is built and where training starts, not at each read.
+- **Names are a convention, not proof of origin.** A picture store or tile set made earlier is judged by the game names in its file names, and refused when they carry none. A picture or a data file counts as its folder's. A recording copied into another game's folder under an ordinary name is taken for that game's.
+- **Reads of pictures and databases cut earlier** are checked where training data is built and where a training starts, not at each read. Older training scripts that are handed a ready picture set do not ask; the coverage test lists them by name, and no script is added to that list.
+- **The coverage test finds chosen mistakes in the code's structure,** such as a check that is missing, comes too late, stands on another branch or asks about another input. It does not prove that the guard is asked before every read on every path. The paths that build or start training are also run against a refusal, where opening anything of the game fails the test.
+- **Some of it rests on how a computer is set up, which the guard cannot check:** that a copy is called a copy (one that is set as the register is treated as the register), that the right line was given by hand, and that the file permissions keep everybody but the writer from changing the register or a copy. The guard checks the writer's computer name; that prevents a mistake, not an intrusion.
 - Protected material is kept outside ordinary development search paths and agent workspaces, with separate read permission where practical.
 - Breaches outside the guard's reach are registered like any other.
 
 **What is procedure, carried out by the register's one writer.** The guard does not enforce these:
 
-- The register has one writer: one tool, on one named computer, run by hand on a written word. The writer records on whose word a line is written, whom a permit is for and whether it is used once, and ends the permit when it is used up. The pages have no login, so they cannot check who is there.
+- The register has one writer: one tool, on one named computer, run by hand on a written word. Only the writer's own account may change the file; the labelling service and everybody else may only read it. The writer records on whose word a line is written, whom a permit is for and whether it is used once, and ends the permit when it is used up. The pages have no login, so they cannot check who is there.
+- The writer keeps the lines of an entry until the entry is complete. If a write breaks off, the same lines are given again and nothing else.
+- On computers that work from a copy, no game is opened, no eligibility is decided and nothing is written.
 - All recordings of one day and place get their lines together and are kept consistent.
 - Uses, exposures, findings and eligibility are recorded, and a suspension is observed, by the writer before any permit or change of status.
 - The conditions before an opening are checked by the writer, and the owner's yes is recorded with them. Spending a unit by choice is the owner's alone.
 - After each entry the writer records the new last line in the three places and delivers the copies.
+
+**If the writer's computer is replaced or renamed.** Its name stands in the first line, which cannot change.
+
+1. Nothing is written until the register's last line has been compared with the record kept apart. If the file is lost or differs, it is restored from the kept copy that ends with the recorded line.
+2. The new computer is given the recorded name, and writing goes on.
+3. If that name cannot be used, a new register is started on the written word of the owner or of whoever the owner has put in charge. Its first line names the new writer, and every later line of the old register is entered again, in order and unchanged. The statuses and permits read from both must be the same. The old register is kept as it is, every computer is told the new place and a new line by hand, and what it had seen of the old one is set aside.
 
 Earlier measurement restrictions and the existing stop list remain in force.

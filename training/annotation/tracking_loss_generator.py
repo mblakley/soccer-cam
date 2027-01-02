@@ -492,6 +492,9 @@ def _learn_exclusions(
 
         if not manifest_path.exists() or not results_path.exists():
             continue
+        if why := game_use.refusal(packet_dir):
+            logger.info("Leaving out %s", why)
+            continue
 
         with open(manifest_path) as f:
             manifest = json.load(f)

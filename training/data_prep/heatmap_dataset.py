@@ -359,9 +359,10 @@ class HeatmapCropDataset:
         self.root = Path(root)
         # A store outlives its hold-out list: ask about every game or set its crops were cut from,
         # by the crops' names, before anything else of it is read. A name that says none refuses.
-        named = {crop_source(p.name) for p in (self.root / "crops").glob("*.npy")}
-        for source in sorted(named):
-            game_use.require(source)
+        there = {p.name for p in (self.root / "crops").glob("*.npy")}
+        if not there:
+            raise game_use.Refused(f"refused: {self.root} holds no crops to ask about")
+        game_use.require(sorted({crop_source(name) for name in there}))
         # Provenance is pinned on EVERY construction (EXP-BALL-55: the store was
         # silently mutated between runs). None = freeze + use the current index;
         # an explicit version trains on that exact immutable snapshot.
@@ -378,6 +379,10 @@ class HeatmapCropDataset:
         else:
             self.sigma = float(sigma)
         self.items = [r for r in data["items"] if r["split"] == split]
+        if not {r["file"] for r in self.items} <= there:
+            raise game_use.Refused(
+                f"refused: the index of {self.root} names crops that are not among its files"
+            )
         for source in sorted({crop_source(r["file"]) for r in self.items}):
             game_use.require(source, "train" if split == "train" else "develop")
         # Horizontal-flip augmentation (train only): a mirrored field strip is a valid, different
