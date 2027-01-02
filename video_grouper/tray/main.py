@@ -35,7 +35,7 @@ from video_grouper.utils.paths import get_shared_data_path
 from video_grouper.utils.private_files import can_read as can_read_config
 from video_grouper.utils.tray_presence import TRAY_LOCK_FILENAME, tray_runs_pipeline
 from video_grouper.utils.youtube_upload import authenticate_youtube
-from video_grouper.version import get_full_version, get_version
+from video_grouper.version import get_version
 
 
 def _bootstrap_log_dir() -> Path:
@@ -271,7 +271,6 @@ class SystemTrayIcon(QSystemTrayIcon):
         # Ensure task types are registered for deserialization (safety net)
         register_tray_tasks()
         self.version = get_version()
-        self.full_version = get_full_version()
 
         # Load configuration
         if config_path:
@@ -652,9 +651,7 @@ class SystemTrayIcon(QSystemTrayIcon):
 
     def _show_tooltip(self) -> None:
         paused = recording.TOOLTIP if self._recording == "paused" else ""
-        self.setToolTip(
-            self._folder_problem or paused or f"Soccer-Cam v{self.full_version}"
-        )
+        self.setToolTip(self._folder_problem or paused or f"Soccer-Cam v{self.version}")
 
     def on_waiting_games(self, names: list[str]) -> None:
         title, text, page = waiting_message(names)

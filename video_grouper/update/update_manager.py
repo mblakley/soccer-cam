@@ -26,15 +26,22 @@ INSTALLER_ASSET = "SoccerCamSetup.exe"
 UPDATE_API_URL_ENV = "SOCCER_CAM_UPDATE_API_URL"
 
 # App releases are tagged vX.Y.Z; a dev build served for a local upgrade test is
-# vX.Y.Z.devN (GitHub only ever gets release tags). Other releases in the same
+# vX.Y.Z-dev.N, or vX.Y.Z.devN as 1.0.0 and older read it (GitHub only ever gets
+# release tags). Other releases in the same
 # repository (model releases such as field-outline-v3.0.0) are never app updates.
-_APP_TAG_RE = re.compile(r"v([0-9]+\.[0-9]+\.[0-9]+(?:\.dev[0-9]+)?)")
+_APP_TAG_RE = re.compile(r"v([0-9]+\.[0-9]+\.[0-9]+(?:(?:-dev\.|\.dev)[0-9]+)?)")
 
 
 def app_version(tag_name: str) -> Version | None:
     """The app version a release tag names, or None for a non-app release."""
     m = _APP_TAG_RE.fullmatch(tag_name or "")
     return Version(m.group(1)) if m else None
+
+
+def semver(version: Version) -> str:
+    """How an app version is written: ``1.1.0``, or ``1.1.0-dev.7`` for a dev build."""
+    release = ".".join(map(str, version.release))
+    return release if version.dev is None else f"{release}-dev.{version.dev}"
 
 
 def release_list_url(latest_url: str) -> str | None:
@@ -205,7 +212,7 @@ class UpdateManager:
         remote_version = app_version(tag_name)
         if remote_version is None:
             return False, None
-        version_str = str(remote_version)
+        version_str = semver(remote_version)
 
         try:
             local_version = Version(self.current_version)

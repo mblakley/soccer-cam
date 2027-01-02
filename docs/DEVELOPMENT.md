@@ -247,9 +247,9 @@ run what the service can write.
 Every CI build of `build-windows-service.yml` uploads an artifact,
 `SoccerCam-<VERSION>-<BUILD_NUMBER>`, holding `SoccerCamSetup.exe` and the `version.json`
 it was built as. A tag build is that release. Any other build is a dev build of the next
-patch release after the newest `vX.Y.Z` tag, numbered by its commit count, and reports
-`X.Y.Z.devN` (for example `0.5.15.dev1438`): above the last release, below the next, and in
-commit order between dev builds (`scripts/stamp_version.py`).
+release, numbered by its commit count, and reports `X.Y.Z-dev.N` (for example
+`1.1.0-dev.1660`): above the last release, below the next, and in commit order between dev
+builds (`scripts/stamp_version.py`).
 
 To have an install update itself to such a build through its real updater (download,
 digest check, silent install by the updater service, so no administrator prompt):
@@ -258,7 +258,8 @@ digest check, silent install by the updater service, so no administrator prompt)
    `gh run download <run-id> -n SoccerCam-<VERSION>-<BUILD_NUMBER> -D <folder>`.
 2. Serve it: `uv run python scripts/serve_test_release.py --exe <folder>/SoccerCamSetup.exe`.
    It advertises the installer under its own version from `version.json`, and refuses a
-   `--version` that differs.
+   `--version` that differs. The tag it serves for a dev build is `vX.Y.Z.devN`, because
+   installs up to 1.0.0 don't read `vX.Y.Z-dev.N`.
 3. As an administrator, set the address for both services, then restart `SoccerCamService`:
 
    ```powershell
@@ -282,6 +283,10 @@ which is above `0.0.1`.
 
 ## Release checklist
 
+- Versions follow [SemVer](https://semver.org): fixes only raise the patch, something new raises
+  the minor, and a breaking change raises the major (an old `config.ini`, recording or plugin no
+  longer works). A change that calls for a new minor or major version raises `NEXT_RELEASE` in
+  `scripts/stamp_version.py`, so dev builds name the release they lead up to.
 - An app release is a `vX.Y.Z` tag; `build-windows-service.yml` builds it and publishes
   `SoccerCamSetup.exe`, marked Latest.
 - **Never attach an installer named `VideoGrouperSetup.exe`.** With automatic updates on (the
