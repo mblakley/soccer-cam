@@ -25,6 +25,7 @@ from pathlib import Path
 from typing import Any
 
 from video_grouper.api_integrations.ttt_api import (
+    TTTApiError,
     managed_team_choices,
     select_recording_team,
 )
@@ -37,7 +38,16 @@ from video_grouper.models.match_info import MatchInfo
 from video_grouper.utils.atomic_json import read_json, update_json
 from video_grouper.utils.recording_timeline import CameraSpan, PlaybackSpan, UploadSpans
 
-from ..base import IRecordingSink, PublicationSaveError, StepReport
+from ..base import (
+    ConfirmedGame,
+    ConfirmedGames,
+    IRecordingSink,
+    PublicationSaveError,
+    RecordingPart,
+    RegisteredPart,
+    SplitConflict,
+    StepReport,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -78,6 +88,10 @@ def phases_to_session_fields(payload: dict[str, Any] | None) -> dict[str, Any]:
         if payload.get(flag) is not None:
             fields[f"phase_{flag}"] = bool(payload[flag])
     return fields
+
+
+def _time(value: str | None) -> datetime | None:
+    return datetime.fromisoformat(value) if value else None
 
 
 def _dir_name(group_dir: str) -> str:
@@ -320,19 +334,7 @@ class TTTRecordingSink(IRecordingSink):
             if not team_id:
                 return
             file_group = _dir_name(group_dir)
-            rows = [
-                {
-                    "file_name": os.path.basename(str(f.file_path)),
-                    "file_group": file_group,
-                    # Cameras report it as "size" (the search result the poller
-                    # keeps as the file's metadata).
-                    "file_size_bytes": _file_size(f),
-                    "duration_seconds": None,
-                    "recording_start": recording_time_iso(f.start_time, self._timezone),
-                    "recording_end": recording_time_iso(f.end_time, self._timezone),
-                }
-                for f in files
-            ]
+            rows = [self._row(f, file_group, f.start_time, f.end_time) for f in files]
             registered = await asyncio.to_thread(
                 self._client.register_recordings,
                 camera_id,
@@ -355,6 +357,114 @@ class TTTRecordingSink(IRecordingSink):
                 logger.info("TTT: registered %d file(s) for %s", len(rows), file_group)
         except Exception as e:
             logger.warning("TTT: registering %s failed: %s", group_dir, e)
+
+    def _row(
+        self, file: Any, file_group: str, start: datetime | None, end: datetime | None
+    ) -> dict[str, Any]:
+        return {
+            "file_name": os.path.basename(str(file.file_path)),
+            "file_group": file_group,
+            # Cameras report it as "size" (the search result the poller keeps as
+            # the file's metadata).
+            "file_size_bytes": _file_size(file),
+            "duration_seconds": None,
+            "recording_start": recording_time_iso(start, self._timezone),
+            "recording_end": recording_time_iso(end, self._timezone),
+        }
+
+    async def confirmed_games(self, group_dir: str) -> ConfirmedGames | None:
+        from video_grouper.models import DirectoryState
+
+        state = await asyncio.to_thread(DirectoryState, group_dir, strict=True)
+        scope = state.ttt_recording_scope
+        if (
+            not state.ttt_recording_id
+            or not scope
+            or scope.get("endpoint") != self._endpoint()
+        ):
+            return None
+        if not await self._signed_in():
+            raise ConnectionError("not signed in to Team Tech Tools")
+        row = await asyncio.to_thread(
+            self._client.get_camera_recording, state.ttt_recording_id
+        )
+        if not isinstance(row, dict):
+            raise ValueError("Team Tech Tools did not return the recording")
+        if "confirmed_games" not in row:
+            return None  # a version that doesn't know this yet
+        confirmed = row["confirmed_games"]
+        if confirmed is None:
+            return ConfirmedGames()
+        return ConfirmedGames(
+            confirmed["version"],
+            tuple(
+                ConfirmedGame(
+                    game_id=str(game["game_id"]),
+                    team_name=game.get("team_name") or "",
+                    opponent_name=game.get("opponent_name") or "",
+                    location=game.get("location") or "",
+                    start=_time(game.get("start")),
+                    end=_time(game.get("end")),
+                )
+                for game in confirmed["games"]
+            ),
+        )
+
+    async def register_part(
+        self, group_dir: str, part: RecordingPart
+    ) -> RegisteredPart:
+        from video_grouper.models import DirectoryState
+
+        state = await asyncio.to_thread(DirectoryState, group_dir, strict=True)
+        scope = state.ttt_recording_scope
+        if (
+            not state.ttt_recording_id
+            or not scope
+            or scope.get("endpoint") != self._endpoint()
+        ):
+            raise ValueError(f"{group_dir} is not registered with Team Tech Tools")
+        # The recording itself keeps its files whole; the other parts only have what
+        # was cut for them.
+        whole = part.folder == _dir_name(group_dir)
+        split_from = {
+            "recording_id": state.ttt_recording_id,
+            "version": part.version,
+            "game_id": part.game_id,
+            "start": recording_time_iso(part.start, self._timezone),
+            "end": recording_time_iso(part.end, self._timezone),
+        }
+        rows = []
+        for file in state.files.values():
+            if file.skip or file.status == "skipped" or not file.start_time:
+                continue
+            start = file.start_time.replace(tzinfo=None)
+            end = (file.end_time or file.start_time).replace(tzinfo=None)
+            if start >= part.end or end <= part.start:
+                continue
+            if not whole:
+                start, end = max(start, part.start), min(end, part.end)
+            rows.append(
+                {**self._row(file, part.folder, start, end), "split_from": split_from}
+            )
+        if not rows:
+            raise ValueError(f"no camera files for the game at {part.start}")
+        try:
+            answer = await asyncio.to_thread(
+                self._client.register_recordings,
+                scope["camera_id"],
+                scope["team_id"],
+                rows,
+                self._machine(),
+            )
+        except TTTApiError as exc:
+            if exc.status_code == 409:
+                raise SplitConflict(str(exc)) from exc
+            raise
+        row = answer[0] if answer else {}
+        applied = row.get("split_from")
+        if not row.get("id") or not isinstance(applied, dict):
+            raise ValueError("Team Tech Tools did not take the split")
+        return RegisteredPart(str(row["id"]), dict(scope), applied.get("game_id"))
 
     async def prepare_publication(self, group_dir: str) -> bool:
         from video_grouper.models import DirectoryState

@@ -233,6 +233,4 @@ class TTTJobProcessor(QueueProcessor):
         relative_dir = os.path.relpath(group_dir, self.storage_path)
         task = YoutubeUploadTask(group_dir=relative_dir)
         await self.upload_processor.add_work(task)
-
-        logger.info("TTT_JOBS: Queued YouTube upload for %s", relative_dir)
         return None

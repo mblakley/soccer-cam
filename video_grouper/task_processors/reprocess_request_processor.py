@@ -29,9 +29,11 @@ from pathlib import Path
 
 from ..integrations.work import REPROCESS, IWorkSource, WorkItem
 from ..integrations.work.sources.null import NullWorkSource
+from ..models import MatchInfo
 from ..pipeline.reprocess import (
     apply_restart,
     nudge_to_reprocess,
+    replacement_owed,
     restart_progress,
     restart_receipt,
     write_restart_receipt,
@@ -177,6 +179,7 @@ class ReprocessRequestProcessor(QueueProcessor):
                 "skip_detect": claimed["skip_detect"],
                 "requested_at": claimed.get("created_at"),
                 "requested_by": f"ttt:{claimed.get('requested_by', '')}",
+                "replace_upload": bool(replacement_owed(group_dir)),
             }
             (group_dir / "reprocess_request.json").write_text(
                 json.dumps(local_request), encoding="utf-8"
@@ -257,12 +260,21 @@ class ReprocessRequestProcessor(QueueProcessor):
         """
         ts = kind == "truncated_start"
         combined = group_dir / "combined.mp4"
+        info_path = group_dir / "match_info.ini"
+        info = MatchInfo.from_file(str(info_path)) if info_path.is_file() else None
+        if info and info.end_entered:
+            # The joined video can hold other games, so neither its first picture
+            # nor its last is this game's, and the detector would look at them all.
+            await self._report_failure(
+                request,
+                "Someone set this game's start and end times, so Soccer-Cam can't "
+                "change them automatically.",
+            )
+            return
 
         if ts:
             # Trim at 0 -- nothing to cut off the front of a game already underway.
             try:
-                from video_grouper.models import MatchInfo
-
                 await asyncio.to_thread(
                     MatchInfo.update_game_times,
                     str(group_dir),

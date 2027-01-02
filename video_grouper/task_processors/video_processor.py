@@ -16,6 +16,7 @@ from video_grouper.utils.paths import (
 from .base_queue_processor import QueueProcessor
 from .full_field_lock import full_field_lock
 from .queue_type import QueueType
+from .services.confirmed_games import ConfirmedGamesService
 from .tasks.video import BaseFfmpegTask
 
 logger = logging.getLogger(__name__)
@@ -70,6 +71,8 @@ class VideoProcessor(QueueProcessor):
         self.ntfy_processor = ntfy_processor
         # Where step progress is reported; the app wires the real sink.
         self.recordings: IRecordingSink = NullRecordingSink()
+        # The games confirmed at Team Tech Tools, set by the app when signed up there.
+        self.confirmed_games: ConfirmedGamesService | None = None
 
     @property
     def queue_type(self) -> QueueType:
@@ -215,6 +218,14 @@ class VideoProcessor(QueueProcessor):
         except Exception as e:
             logger.error(f"VIDEO: Error processing task {item}: {e}")
 
+    def is_cutting(self, group_dir: str) -> bool:
+        """The video of this recording is being cut, or is next in line for it."""
+        name = os.path.basename(group_dir)
+        return any(
+            key.startswith("trim:") and os.path.basename(key) == name
+            for key in self._queued_items
+        )
+
     def _already_cut(self, group_dir: str) -> bool:
         """A game whose details were entered on the status page is cut once: a
         schedule or phone answer that was on its way then can ask for it again.
@@ -239,6 +250,8 @@ class VideoProcessor(QueueProcessor):
         try:
             group_dir = str(resolve_path(group_dir, self.storage_path))
             combined_path = get_combined_video_path(group_dir, self.storage_path)
+            if self.confirmed_games and await self.confirmed_games.follow(group_dir):
+                return
 
             # Check if match_info is already fully populated (e.g. pre-set by user)
             from video_grouper.models import MatchInfo
@@ -413,7 +426,6 @@ class VideoProcessor(QueueProcessor):
                 relative_group_dir = os.path.relpath(group_dir, self.storage_path)
                 youtube_task = YoutubeUploadTask(group_dir=relative_group_dir)
                 await self.upload_processor.add_work(youtube_task)
-                logger.info(f"VIDEO: Queued YouTube upload for {group_dir}")
         except Exception as e:
             logger.error(f"VIDEO: Error in post-trim transition for {group_dir}: {e}")
 

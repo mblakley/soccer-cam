@@ -39,6 +39,7 @@ import logging
 import os
 from dataclasses import dataclass, field
 from functools import partial
+from pathlib import Path
 from typing import Any
 
 logger = logging.getLogger(__name__)
@@ -173,6 +174,7 @@ async def recover_pipeline_input(
     from video_grouper.models import DirectoryState, MatchInfo
     from video_grouper.pipeline.manifest import PipelineManifest
     from video_grouper.task_processors.full_field_lock import replacing_full_field
+    from video_grouper.task_processors.services.split_recording import part_of
     from video_grouper.task_processors.tasks.video import TrimTask
     from video_grouper.utils.ffmpeg_utils import (
         combine_videos,
@@ -182,7 +184,8 @@ async def recover_pipeline_input(
     from video_grouper.utils.paths import get_combined_video_path
 
     group_dir = str(group_dir)
-    sources = _source_segments(group_dir)
+    original = part_of(Path(group_dir))  # a game split off has no camera files
+    sources = _source_segments(str(original) if original else group_dir)
     if not sources:
         return RecoveryOutcome(False, reason="no source segments found to re-combine")
 

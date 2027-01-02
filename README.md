@@ -153,6 +153,7 @@ Want to add support for a new camera? See [docs/ADDING_A_CAMERA.md](docs/ADDING_
 | [Hardware Setup](docs/HARDWARE_SETUP.md) | Tripod-mounted camera rig build guide (under $600) |
 | [Troubleshooting](docs/TROUBLESHOOTING.md) | Common issues: camera offline, disk full, upload failures, crash recovery |
 | [Adding a Camera](docs/ADDING_A_CAMERA.md) | Developer guide for contributing new camera type support |
+| [Field and games](docs/FIELD_AND_GAMES.md) | Design: how Soccer-Cam asks about the field and the games in a recording |
 | [Architecture](video_grouper/docs/README.md) | Detailed system architecture for contributors |
 
 ## Development

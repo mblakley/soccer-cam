@@ -92,6 +92,9 @@ class DeviceHealth:
     error_count_24h: int | None = None
     active_job_count: int | None = None
     queue_depth: int | None = None
+    # It makes a video of each game confirmed at the other end, and follows a
+    # single confirmed game.
+    can_split_recordings: bool | None = None
 
 
 @dataclass(frozen=True)

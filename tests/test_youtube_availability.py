@@ -754,6 +754,21 @@ async def test_auditor_requeues_a_blocked_group_only_when_a_check_is_due(tmp_pat
     add_work.assert_awaited_once()
 
 
+@pytest.mark.asyncio
+async def test_auditor_says_an_upload_is_queued_only_when_it_is_added(tmp_path, caplog):
+    storage, group = _make_group(tmp_path)
+    await _prepare_state(group, storage)
+    auditor = _auditor(storage)
+    upload = UploadProcessor(str(storage), auditor.config)
+    auditor.video_processor.upload_processor = upload
+    with caplog.at_level("INFO"):
+        for _ in range(3):
+            await auditor._audit_directory(str(group))
+    assert len([m for m in caplog.messages if "Added item to queue" in m]) == 1
+    assert not [m for m in caplog.messages if "Queued YouTube upload" in m]
+    assert upload._queue is not None and upload._queue.qsize() == 1
+
+
 # --- review follow-ups ------------------------------------------------------------
 
 
@@ -1392,6 +1407,37 @@ async def test_a_video_youtube_no_longer_has_is_uploaded_again(tmp_path):
     await _process(storage, group, youtube)
     assert youtube.uploads == ["TRACKED", "FULLFIELD", "TRACKED"]
     assert _state(group, storage).status == "complete"
+
+
+@pytest.mark.asyncio
+async def test_a_game_queued_again_after_its_upload_is_not_uploaded_again(tmp_path):
+    storage, group = _make_group(tmp_path)
+    await _prepare_state(group, storage)
+    youtube = _YouTube({"TRACKED": PLAYS, "FULLFIELD": PLAYS})
+    await _process(storage, group, youtube)
+    assert _state(group, storage).status == "complete"
+    await _process(storage, group, youtube)
+    assert youtube.uploads == ["TRACKED", "FULLFIELD"]
+
+
+@pytest.mark.asyncio
+async def test_a_game_queued_again_while_youtube_processes_it_is_not_uploaded_again(
+    tmp_path,
+):
+    storage, group = _make_group(tmp_path)
+    await _prepare_state(group, storage)
+    youtube = _YouTube({"TRACKED": TRANSCODING, "FULLFIELD": PLAYS})
+    await _process(storage, group, youtube)
+    assert _state(group, storage).status == "pipeline_complete"
+    await _process(storage, group, youtube)
+    state = _state(group, storage)
+    state.set_youtube_availability(
+        {**state.get_youtube_availability(), "next_check": 0}
+    )
+    youtube.items["TRACKED"] = PLAYS
+    await _process(storage, group, youtube)
+    assert _state(group, storage).status == "complete"
+    assert youtube.uploads == ["TRACKED", "FULLFIELD"]
 
 
 @pytest.mark.asyncio

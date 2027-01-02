@@ -22,6 +22,7 @@ from .services import (
     MatchInfoService,
     NtfyService,
 )
+from .services.confirmed_games import ConfirmedGamesService
 from .services.mock_services import create_playmetrics_service, create_teamsnap_service
 from .video_processor import VideoProcessor
 
@@ -100,6 +101,8 @@ class StateAuditor(PollingProcessor):
         # Attribute-injected by SoccerCamApp after construction. None in
         # the tray and in tests, where nothing archives.
         self.archive_processor = None
+        # The same, for installs signed in to Team Tech Tools.
+        self.confirmed_games: ConfirmedGamesService | None = None
 
         # Initialize API services using mock service factory functions
         self.teamsnap_service = create_teamsnap_service(config.teamsnap)
@@ -327,6 +330,11 @@ class StateAuditor(PollingProcessor):
                         await dir_state.update_group_status("not_a_game")
                         return
 
+                    if self.confirmed_games and await self.confirmed_games.follow(
+                        group_dir
+                    ):
+                        return
+
                     if self.match_info_service.requires_schedule_choice is True:
                         if self.video_processor:
                             await self.video_processor._on_combine_complete(
@@ -358,9 +366,6 @@ class StateAuditor(PollingProcessor):
                     if os.path.exists(match_info_path):
                         match_info = MatchInfo.from_file(match_info_path)
                         if match_info and match_info.is_populated():
-                            logger.info(
-                                f"STATE_AUDITOR: Match info already populated for {group_dir}, queuing trim task"
-                            )
                             # Queue trim task
                             if self.video_processor:
                                 trim_end = getattr(
@@ -561,7 +566,6 @@ class StateAuditor(PollingProcessor):
             relative_group_dir = os.path.relpath(group_dir, self.storage_path)
             youtube_task = YoutubeUploadTask(group_dir=relative_group_dir)
             await self.video_processor.upload_processor.add_work(youtube_task)
-            logger.info(f"STATE_AUDITOR: Queued YouTube upload for {group_dir}")
         else:
             logger.warning(
                 "STATE_AUDITOR: skipping YouTube upload for %s "

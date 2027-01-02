@@ -731,6 +731,7 @@ class SoccerCamApp:
         )
         schedule_service = getattr(self, "_schedule_service", None)
         if schedule_service is not None:
+            from video_grouper.integrations.device_link import SCHEDULE
             from video_grouper.schedule.sources.ttt import TTTScheduleSource
 
             self.state_auditor.match_info_service.add_source(
@@ -744,6 +745,15 @@ class SoccerCamApp:
                 self.video_processor.match_info_service = (
                     self.state_auditor.match_info_service
                 )
+            for service in {
+                self.video_processor.match_info_service,
+                self.state_auditor.match_info_service,
+            }:
+                service.schedule_version = lambda: self.remote_changes.version(SCHEDULE)
+            if not self.config.ttt.shared_team_ids:
+                # With shared teams a recording is registered only once its game is
+                # chosen here, so nobody can confirm its games before that.
+                self._follow_confirmed_games()
         # Recovery net for archiving: the upload task pushes finished groups
         # onto the archive queue directly, so this only catches groups that
         # missed that path (a crash between upload and enqueue, or a group
@@ -972,6 +982,7 @@ class SoccerCamApp:
                     else None,
                     on_local_action=self.remote_changes.request_check_in,
                     tag_clips=self.tag_clip_processor,
+                    confirmed_games=self.video_processor.confirmed_games,
                 )
 
                 page_server = PageServer(
@@ -1145,6 +1156,27 @@ class SoccerCamApp:
                 return True
         poller = getattr(self, "ttt_poller", None)
         return bool(poller is not None and poller.has_work_in_flight())
+
+    def _follow_confirmed_games(self) -> None:
+        from video_grouper.task_processors.services.confirmed_games import (
+            ConfirmedGamesService,
+        )
+
+        phone, schedule = self.ntfy_processor, self._schedule_service
+        self.video_processor.confirmed_games = ConfirmedGamesService(
+            Path(self.storage_path),
+            self.integrations.recordings,
+            self.remote_changes,
+            timezone=self.config.app.timezone,
+            resume=self.video_processor._on_combine_complete,
+            cancel_questions=phone.cancel_questions if phone else None,
+            allow_questions=phone.allow_questions if phone else None,
+            notify=phone.tell if phone else None,
+            cutting=self.video_processor.is_cutting,
+            several=schedule.several_games,
+        )
+        self.state_auditor.confirmed_games = self.video_processor.confirmed_games
+        self.device_link_processor.can_split_recordings = True
 
     def _in_game_window(self) -> bool:
         """A game on the cached TTT schedule is near or on."""

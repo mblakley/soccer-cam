@@ -7,6 +7,7 @@ import logging
 import os
 import re
 import time
+from collections.abc import Callable
 from datetime import datetime, timedelta
 from typing import Any
 
@@ -63,6 +64,16 @@ class MatchInfoService:
         self._clock = time.monotonic
         # A source couldn't answer during the last find_game.
         self._lookup_failed = False
+        # The schedule counter of the device link, set by the app.
+        self.schedule_version: Callable[[], object] = lambda: None
+        self._known_version: object = None
+
+    def _forget_waits_on_change(self) -> None:
+        """The schedule changed: a recording without a game is looked up again now."""
+        version = self.schedule_version()
+        if version != self._known_version and self._known_version is not None:
+            self._no_game.clear()
+        self._known_version = version
 
     def add_source(self, source: IScheduleSource) -> None:
         """Add a source that starts later (the TTT schedule, after sign-in)."""
@@ -278,6 +289,7 @@ class MatchInfoService:
         Returns:
             True if match info was populated, False otherwise
         """
+        self._forget_waits_on_change()
         known = self._no_game.get(group_dir) if periodic else None
         if (
             known

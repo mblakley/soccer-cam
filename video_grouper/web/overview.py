@@ -12,6 +12,8 @@ _UPLOADED = {"complete", "archived"}
 _READY = {"pipeline_complete", "ball_tracking_complete"}
 _FAILED = {"download_failed", "pipeline_failed", "upload_blocked"}
 _NO_GAME = {"skipped", "not_a_game"}
+# Its video is no longer here to process.
+_GONE = _NO_GAME | {"archived"}
 
 
 @dataclass(frozen=True)
@@ -197,8 +199,25 @@ def games_list(
         action = ""
         if need:
             action = f'<a class="btn btn-sm" href="{html.escape(need.href)}">{html.escape(need.label)}</a>'
+        elif g.get("outline") == "draw" and status == "pipeline_failed":
+            action = (
+                '<span class="hint">Soccer-Cam didn&rsquo;t find the field.</span>'
+                f'<a class="btn btn-sm" href="/recordings/{html.escape(g["name"])}/outline">'
+                "Show it the field</a>"
+            )
+        elif g.get("taken_as_full_size") and status not in _GONE:
+            action = (
+                '<span class="hint">Assumed full-size field.</span>'
+                f'<a class="btn btn-sm btn-secondary" href="/recordings/{html.escape(g["name"])}/field">'
+                "Add field size</a>"
+            )
         elif status in _FAILED or status == "pipeline_cancelled":
             action = '<a class="btn btn-sm btn-secondary" href="#game-controls">Try again</a>'
+        if g.get("outline") == "check" and status not in _UPLOADED | _GONE:
+            action += (
+                f'<a class="btn btn-sm btn-ghost" href="/recordings/{html.escape(g["name"])}/outline">'
+                "Check the field outline</a>"
+            )
         rows += (
             f"<tr><td>{html.escape(when(g['name']))}</td>"
             f'<td><div class="btn-row">{html.escape(label(g, labels))}{action}</div></td></tr>'

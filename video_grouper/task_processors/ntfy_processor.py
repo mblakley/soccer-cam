@@ -17,6 +17,7 @@ from typing import Any
 from video_grouper.models import MatchInfo
 from video_grouper.models.match_info import details_entered
 from video_grouper.task_processors.services.match_info_service import MatchInfoService
+from video_grouper.task_processors.services.split_recording import held
 from video_grouper.utils.config import Config
 from video_grouper.utils.paths import get_combined_video_path, resolve_path
 
@@ -185,6 +186,21 @@ class NtfyProcessor(QueueProcessor):
             self.ntfy_service.mark_as_processed(known)
             self._signal_response_event(known)
 
+    def allow_questions(self, group_dir: str) -> None:
+        """The phone may be asked about this recording again."""
+        wanted = os.path.normcase(os.path.abspath(group_dir))
+        for known in self.ntfy_service.get_processed_directories():
+            if os.path.normcase(os.path.abspath(known)) == wanted:
+                self.ntfy_service.forget_processed(known)
+
+    async def tell(self, title: str, message: str) -> bool:
+        """A message without a question. False when it could not be sent."""
+        return bool(
+            await self.ntfy_service.send_notification(
+                message=message, title=title, priority=4
+            )
+        )
+
     def get_item_key(self, item: BaseNtfyTask) -> str:
         """Get a stable dedup key for a BaseNtfyTask.
 
@@ -292,6 +308,11 @@ class NtfyProcessor(QueueProcessor):
             logger.warning(
                 f"NTFY_QUEUE: Match info service not available for {group_dir}"
             )
+            self._signal_response_event(group_dir)
+            return
+
+        if held(group_dir):
+            logger.info(f"NTFY_QUEUE: {group_dir} waits for its games; not cutting it")
             self._signal_response_event(group_dir)
             return
 
@@ -498,8 +519,8 @@ class NtfyProcessor(QueueProcessor):
         start_handled = await maybe_resolve_phase_game_start(
             group_dir, combined_video_path, self.config, self.storage_path
         )
-        if details_entered(group_dir):
-            # Given on the status page while the detector ran.
+        if details_entered(group_dir) or held(group_dir):
+            # Given on the status page or in Team Tech Tools while the detector ran.
             self.ntfy_service.mark_as_processed(group_dir)
             return False
         if start_handled:
