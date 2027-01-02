@@ -442,7 +442,15 @@ class TTTPoller(PollingProcessor):
                 item.id,
             )
             return
-        if item.kind == REPROCESS and item.status != "pending":
+        if (
+            item.kind == REPROCESS
+            and item.status != "pending"
+            # Handled in one go: still in flight means that this didn't finish.
+            and not (
+                item.status in ("claimed", "running")
+                and item.payload.get("kind") == "field_setup"
+            )
+        ):
             if item.status in ("claimed", "running"):
                 if item.payload.get("kind") == "restart":
                     await self._restart_in_flight(item, processor)

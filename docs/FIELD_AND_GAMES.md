@@ -58,6 +58,19 @@ That the new video replaces the old one holds until it has: also when the run fa
 is started again, and when the size was given during another run of an uploaded game. The same size
 given again changes nothing, except that a game that failed or was cancelled is tried again.
 
+**From Team Tech Tools.** A camera manager or admin of the team can also give the size on the
+recording's page there, from a phone. The check-in's `p_health` carries `"can_set_field_size": true`
+when this computer processes games in a way that uses the size; without it the page doesn't ask. What
+was said arrives as a reprocess request of kind `field_setup`, with `phases` like this:
+
+```json
+{"size": {"kind": "9v9", "length": 75, "width": 50, "unit": "yards", "remember": false}}
+```
+
+It goes through the same check and the same saving as the page here (`field_setup.set_size`). A size
+that can't be is answered with the reason, which the person sees. An idle computer makes no extra
+requests for this: the request comes with the others that are waiting.
+
 **Remembering it.** Only when the person ticks the box, and only for a named place or for home
 games. "Away" is not a place. A place can have fields of several sizes, so this is never done unasked.
 
