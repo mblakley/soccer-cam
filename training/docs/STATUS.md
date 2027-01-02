@@ -1,5 +1,14 @@
 # Current Status
 
+## 2027-01-01 — A field's size from the recording: in a simulation half of fields within 10% at best
+
+- Length from the near touchline needs both corners to half a degree, and the true lens angle: 1% off is 6 to 7% of the
+  length. The detected outline misses near corners by 1 to 8 degrees. Following the painted line found 3 of 5 read by eye.
+- Width from the usual shape is within 10% for about 6 in 10 mapped pitches (© OpenStreetMap contributors), even with
+  the exact length.
+- Not connected to the product. No field has been measured, so there is no accuracy on real recordings and nothing
+  confirms the scale. The tool gives one decision and declined all five recordings tried. `FIELD_SIZE_ESTIMATE.md`.
+
 ## 2027-01-01 — The tools refuse games that are kept for testing
 
 - Every tool under `training/` that uses a recording's pictures now asks the register of game use first and stops when the game is

@@ -8,6 +8,18 @@ Each experiment has: hypothesis, method, result, conclusion. Failures are as val
 
 ---
 
+## EXP-SIZE-01: a field's size from the people on it (2027-01-01)
+
+**Question.** Do players' boxes and one known height give length and width to within 10%?
+**Method.** Tilt from people in five recordings; points read by eye in three; the needed accuracy on made-up cameras;
+the usual shape from published sizes and 2,680 mapped pitches (© OpenStreetMap contributors). No measured field exists.
+**Result.** The length hangs on the near corners and the lens angle. The width from the usual shape is within 10% for
+6 fields in 10. Both together, in a simulation with assumed errors, at best for half of the fields.
+**Conclusion.** Not for the product yet. Measure one field, which also gives the lens angle. Details in
+`FIELD_SIZE_ESTIMATE.md`.
+
+---
+
 ## EXP-ARC-01: a gravity arc instead of a straight line across a lost flight (2026-12-21)
 
 **Question.** When the ball flies and the detector loses it, the framer fills the gap with a

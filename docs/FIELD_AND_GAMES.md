@@ -25,6 +25,7 @@ Two things the owner said on 2027-01-01, the second after seeing a first version
 So processing never waits for the size, and a wrong one can always be corrected. Working the size out
 from the picture is separate work, with a design and a change of its own. It becomes one more source
 of `field_size_m`, after what a person said. It has to be able to say that it does not know.
+The first results are in `training/docs/FIELD_SIZE_ESTIMATE.md`; it is not connected.
 
 ## 1. Field size
 
@@ -80,8 +81,7 @@ changes what they find and has to be measured first.
 
 ## 2. Field outline
 
-**Why confidence is not enough.** On an indoor pitch the model was wrong with a mean confidence of
-0.89, in every one of eight runs. The flat-field fit error does not tell a good outline from a bad
+**Why confidence is not enough.** On an indoor pitch the model was wrong with a high confidence. The flat-field fit error does not tell a good outline from a bad
 one either (see `MAX_REPROJ_ERROR_PX` in `world_geometry.py`). So Soccer-Cam cannot know when to
 ask for help. It always offers to show the outline until someone has confirmed or corrected it, and
 never waits for that. When no field is found at all, processing stops there, and the Status page

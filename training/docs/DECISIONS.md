@@ -49,8 +49,7 @@ game whose own joined video is gone can only be made again while the recording's
 ## 2027-01-01: A person can correct the field outline, and is always offered to
 
 **Decided.** The Status page offers the outline of every recording until someone confirmed or corrected it. No
-confidence threshold decides that: on an indoor pitch the model was wrong with a mean confidence of 0.89, in all of
-eight runs, and the planar fit error does not separate good outlines from wrong ones. It does not hold processing
+confidence threshold decides that: on an indoor pitch the model was wrong with a high confidence, and the planar fit error does not separate good outlines from wrong ones. It does not hold processing
 back, because most outlines are right.
 
 **Chosen.** The person places four corners. The six points between them are worked out with the panorama projection of
