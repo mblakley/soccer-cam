@@ -485,6 +485,14 @@ class PipelineProcessor(QueueProcessor):
                 if not queue_upload:
                     return
             else:
+                from video_grouper.pipeline.reprocess import replacement_owed
+
+                if replacement_owed(group_dir):
+                    # Asked for while this run was under way: the next run makes it.
+                    logger.info(
+                        "PIPELINE: %s is made again with what changed", group_name
+                    )
+                    return
                 _edit_state(
                     state_file,
                     lambda state_data: state_data.update(status="pipeline_complete"),
@@ -509,8 +517,11 @@ class PipelineProcessor(QueueProcessor):
         Leaving ``reprocess_request.json`` in place after a cancel would
         re-queue the same config the user just abandoned. Deleting it
         means a cancelled reprocess returns the recording to a stable
-        "use whatever's already on disk" state.
+        "use whatever's already on disk" state. Only that the next video
+        replaces the uploaded one is kept, until one has.
         """
+        from video_grouper.pipeline.reprocess import ReprocessRequest, replacement_owed
+
         state_file = item.group_dir / "state.json"
         if state_file.exists():
             try:
@@ -530,10 +541,17 @@ class PipelineProcessor(QueueProcessor):
         # the config that was just cancelled.
         reproc = item.group_dir / "reprocess_request.json"
         if reproc.exists():
+            owed = replacement_owed(item.group_dir)
             try:
-                reproc.unlink()
+                if owed:
+                    reproc.write_text(
+                        ReprocessRequest(**owed).model_dump_json(exclude_none=True),
+                        encoding="utf-8",
+                    )
+                else:
+                    reproc.unlink()
             except OSError as e:
-                logger.warning("PIPELINE: could not delete %s: %s", reproc, e)
+                logger.warning("PIPELINE: could not clear %s: %s", reproc, e)
 
     async def _mark_failed(self, item: PipelineTask, error: str | None) -> None:
         """Record a pipeline failure on the group's state.json (non-fatal).

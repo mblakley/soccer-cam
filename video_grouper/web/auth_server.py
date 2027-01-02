@@ -50,6 +50,7 @@ from video_grouper.models.directory_state import (
     list_stuck_downloads,
     skip_download,
 )
+from video_grouper.pipeline import field_setup
 from video_grouper.utils import older_recordings
 from video_grouper.utils.config import TTTConfig
 from video_grouper.utils.private_files import write_private
@@ -58,6 +59,7 @@ from video_grouper.utils.tray_presence import tray_is_running, tray_lock_path
 from video_grouper.web import (
     camera_edit,
     camera_names,
+    field_page,
     folder_list,
     game_details,
     overview,
@@ -394,6 +396,7 @@ def _scan_games(storage_path: Path) -> list[dict]:
                 "current_strength": current_strength,
                 "running": is_pipeline_running(child),
                 "pipeline_steps": pipeline_step_statuses(child),
+                "taken_as_full_size": field_setup.taken_as_full_size(child),
                 "has_schedule_choice": bool(data.get("ttt_shared_game")),
                 "game_review_required": bool(data.get("ttt_game_review_required")),
                 "match_info_populated": data.get("status") == "combined"
@@ -1216,6 +1219,20 @@ def _configured_pipeline_steps(config_path: Path | None) -> list[str]:
     return ids
 
 
+def _asks_field_size(config_path: Path | None) -> bool:
+    """Games are processed in a way that uses the size of the field."""
+    if config_path is None or not Path(config_path).exists():
+        return False
+    try:
+        from video_grouper.utils.config import load_config
+
+        pipeline = load_config(config_path).pipeline
+        return pipeline.is_active() and field_setup.asks(pipeline.ordered_steps())
+    except Exception as exc:  # noqa: BLE001 -- the page must still render
+        logger.debug("could not read the pipeline from %s: %s", config_path, exc)
+        return False
+
+
 def _pipeline_step_choices(
     manifest_steps: list[dict], configured_steps: list[str]
 ) -> list[str]:
@@ -1366,6 +1383,7 @@ def _render_games_section(
     *,
     shared_routing: bool = False,
     uploads_on: bool = True,
+    asks_size: bool = False,
 ) -> str:
     if not games:
         return '<p class="muted">No game groups in storage yet.</p>'
@@ -1402,6 +1420,11 @@ def _render_games_section(
                 '<button type="submit" class="btn btn-sm btn-ghost" title="No game was '
                 "scheduled for this recording. Process it from its first frame "
                 'as a camera test.">Process as a test</button></form>' + actions
+            )
+        if asks_size and status not in ("archived", "skipped", "not_a_game"):
+            actions = (
+                f'<a class="btn btn-sm btn-ghost" href="/recordings/'
+                f'{html.escape(g["name"])}/field">Field size</a>' + actions
             )
         if not running:
             actions += _render_restart_controls(
@@ -1982,6 +2005,7 @@ def create_app(
                 _configured_pipeline_steps(config_path),
                 shared_routing=shared_routing,
                 uploads_on=uploads_on,
+                asks_size=_asks_field_size(config_path),
             ),
         }
         body = _fill_dashboard(parts, stuck)
@@ -2448,7 +2472,13 @@ def create_app(
             _chrome.notice_page(
                 "Soccer Cam",
                 "Process this game",
-                game_details.render_form(group_dir.name, spans, values, error),
+                game_details.render_form(
+                    group_dir.name,
+                    spans,
+                    values,
+                    error,
+                    ask_size=_asks_field_size(config_path),
+                ),
             ),
             status_code=422 if error else 200,
         )
@@ -2487,6 +2517,11 @@ def create_app(
         opponent: str = Form(""),
         location: str = Form("Home"),
         kickoff: str = Form(""),
+        field_length: str = Form(""),
+        field_width: str = Form(""),
+        field_unit: str = Form(""),
+        field_kind: str = Form(""),
+        field_remember: str = Form(""),
     ) -> Response:
         """Process a waiting recording as the game someone describes here."""
         from video_grouper.models.match_info import enter_match_info
@@ -2497,7 +2532,13 @@ def create_app(
             "opponent": " ".join(opponent.split())[:100],
             "location": " ".join(location.split())[:200] or "Home",
             "kickoff": kickoff.strip(),
+            "field_length": field_length.strip()[:10],
+            "field_width": field_width.strip()[:10],
+            "field_unit": field_unit,
+            "field_kind": field_kind,
+            "field_remember": field_remember,
         }
+        size: dict | None = None
         spans = await _spans(group_dir)
         error, offset = "", "00:00:00"
         if any(v.lower() in ("", "unknown") for v in list(values.values())[:2]):
@@ -2515,22 +2556,130 @@ def create_app(
                         "or leave it empty to process the whole recording."
                     )
                 offset = found or offset
+        if not error:
+            try:
+                size = field_page.size_of(values)
+            except field_setup.SizeError as exc:
+                error = str(exc)
         # Looked up last: from here to the saved details nothing else runs.
         if _shares_teams() or not game_details.is_waiting(group_dir, storage):
             return _not_waiting()
         if error:
             return _details_page(group_dir, spans, values, error)
-        return await _go_on(
-            group_dir,
-            lambda: enter_match_info(
+
+        def save() -> None:
+            enter_match_info(
                 str(group_dir),
                 str(storage),
                 my_team_name=values["my_team"],
                 opponent_team_name=values["opponent"],
                 location=values["location"],
                 start_time_offset=offset,
+            )
+            if size:
+                field_setup.save_answer(
+                    group_dir, storage, size, remember=bool(field_remember)
+                )
+
+        return await _go_on(group_dir, save)
+
+    def _field_page(
+        group_dir: Path, values: dict[str, str], error: str = ""
+    ) -> Response:
+        """The size of one recording's field, or why it can't be changed now."""
+        from video_grouper.pipeline.reprocess import REQUEUE_TERMINAL_STATUSES
+
+        status = DirectoryState(str(group_dir), str(storage)).status
+        reason = ""
+        if status in ("archived", "skipped", "not_a_game"):
+            reason = (
+                "<p>This recording can't be processed anymore, so its field size "
+                "can't be changed.</p>"
+            )
+        elif field_setup.size_in_use(group_dir):
+            reason = (
+                "<p>Soccer-Cam is making this video right now. Change the field size "
+                "when it is done, or cancel it on the Status page first.</p>"
+            )
+        if reason:
+            return HTMLResponse(
+                _chrome.notice_page(
+                    "Soccer Cam",
+                    "Field size",
+                    f'{reason}<a class="btn" href="/#games">Back to Status</a>',
+                ),
+                status_code=409,
+            )
+        answer = field_setup.read_answer(group_dir)
+        return HTMLResponse(
+            _chrome.notice_page(
+                "Soccer Cam",
+                "Field size",
+                field_page.render_page(
+                    group_dir.name,
+                    overview.when(group_dir.name),
+                    answer,
+                    values,
+                    finished=status in REQUEUE_TERMINAL_STATUSES,
+                    error=error,
+                ),
             ),
+            status_code=422 if error else 200,
         )
+
+    @app.get("/recordings/{name}/field")
+    def field_size_page(name: str) -> Response:
+        group_dir = _recording(name)
+        size = field_setup.read_answer(group_dir).get("field_size_m")
+        return _field_page(group_dir, field_page.values_of(size))
+
+    @app.post("/recordings/{name}/field")
+    def save_field_size(
+        name: str,
+        field_length: str = Form(""),
+        field_width: str = Form(""),
+        field_unit: str = Form(""),
+        field_kind: str = Form(""),
+        field_remember: str = Form(""),
+    ) -> Response:
+        """Keep the size, and make the video again when it was made with another."""
+        from video_grouper.pipeline.reprocess import make_video_again
+
+        group_dir = _recording(name)
+        values = {
+            "field_length": field_length.strip()[:10],
+            "field_width": field_width.strip()[:10],
+            "field_unit": field_unit,
+            "field_kind": field_kind,
+            "field_remember": field_remember,
+        }
+        try:
+            size = field_page.size_of(values)
+            error = "" if size else "Enter a length or a width, or choose the kind."
+        except field_setup.SizeError as exc:
+            size, error = None, str(exc)
+        page = _field_page(group_dir, values, error)
+        if page.status_code != 200:
+            return page
+        known = field_setup.read_answer(group_dir).get("field_size_m")
+        status = DirectoryState(str(group_dir), str(storage)).status
+        if field_setup.same_size(known, size):
+            size = known
+        # A run with this size that failed or was cancelled made no video with it.
+        if size is known and status not in ("pipeline_failed", "pipeline_cancelled"):
+            then = "It's the same as before, so the video stays as it is."
+        else:
+            then = ""
+        field_setup.save_answer(group_dir, storage, size, remember=bool(field_remember))
+        if not then:
+            again = make_video_again(group_dir, requested_by="dashboard:field")
+            then = (
+                "The game is being processed again."
+                if again
+                else "Soccer-Cam goes on by itself."
+            )
+        token = _add_flash("ok", f"The field size is saved. {then}")
+        return RedirectResponse(f"/?flash={token}#games", status_code=303)
 
     @app.post("/recordings/{name}/test-recording")
     async def process_as_test(name: str) -> Response:
@@ -2570,7 +2719,10 @@ def create_app(
         # running here, the user must Cancel first — the runner can't
         # mid-flight swap configs cleanly and a queued "next config"
         # would silently shadow whatever the in-flight run produces.
-        from video_grouper.pipeline.reprocess import is_pipeline_running
+        from video_grouper.pipeline.reprocess import (
+            is_pipeline_running,
+            replacement_owed,
+        )
 
         if is_pipeline_running(group_dir):
             raise HTTPException(
@@ -2594,6 +2746,7 @@ def create_app(
             "skip_detect": skip_detect,
             "requested_at": datetime.now(UTC).isoformat(),
             "requested_by": "tray",
+            "replace_upload": bool(replacement_owed(group_dir)),
         }
         (group_dir / "reprocess_request.json").write_text(
             json.dumps(payload), encoding="utf-8"

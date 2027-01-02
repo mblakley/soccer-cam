@@ -14,6 +14,14 @@
 - A "not a game" answer, a restart and a reprocess now change `state.json` under its lock and replace it whole. A restart
   that could not open the file used to start it over without its files.
 
+## 2027-01-01 — The size of the field can be given and corrected
+
+- "Process this game" and the Status page take the size of the field, and the camera planner uses it. Nothing waits for
+  it: without one the field is taken as 95 x 60 m, as before, and the Status page says so beside the game. A size given
+  for a finished game plans the camera again and replaces the uploaded video. DECISIONS, same date; design and the next
+  parts (outline, several games in one recording) in `docs/FIELD_AND_GAMES.md`.
+- Tested with made-up recordings and stand-in steps. No film of a real recording was made with a given size yet.
+
 ## 2027-01-01 — A recording made close to the near line can be planned
 
 - The camera planner refused a field outline that fails the planar fit ("Invalid field geometry"), and the recording

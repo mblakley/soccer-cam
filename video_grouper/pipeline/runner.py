@@ -34,7 +34,7 @@ from typing import TYPE_CHECKING, Any
 from pydantic import TypeAdapter, ValidationError
 
 from video_grouper.integrations.recordings import StepReport
-from video_grouper.pipeline import create_step, get_step_meta
+from video_grouper.pipeline import create_step, field_setup, get_step_meta
 from video_grouper.pipeline.base import StepContext, StepSpec
 from video_grouper.pipeline.manifest import PipelineManifest
 
@@ -216,6 +216,9 @@ class PipelineRunner:
                     failed_step=spec.step_id,
                     error="cancelled by user request",
                 )
+            # Looked up here, not before the first step, so a size given while the
+            # ball was being searched for still counts.
+            spec = field_setup.with_answer(spec, ctx.group_dir, ctx.storage_path)
             fp = fingerprint(spec)
 
             # Resume: skip an unchanged, already-complete step whose outputs survive.
@@ -388,7 +391,10 @@ class PipelineRunner:
             stabilization_request_id=(
                 req.request_id
                 if req is not None
-                and any(spec.type == "motion_analysis" for spec in specs)
+                and (
+                    req.replace_upload
+                    or any(spec.type == "motion_analysis" for spec in specs)
+                )
                 else None
             ),
         )

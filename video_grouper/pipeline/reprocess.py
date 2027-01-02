@@ -43,6 +43,7 @@ import os
 from datetime import UTC
 from pathlib import Path
 from typing import Any
+from uuid import uuid4
 
 from pydantic import BaseModel
 
@@ -151,6 +152,9 @@ class ReprocessRequest(BaseModel):
     requested_at: str | None = None
     requested_by: str | None = None  # e.g. "tray" or "ttt:user-uuid"
     request_id: str | None = None
+
+    # The video made by this request replaces the one already uploaded.
+    replace_upload: bool = False
 
 
 REFUSED_REQUEST_FILENAME = "reprocess_request.refused.json"
@@ -450,6 +454,56 @@ def nudge_to_reprocess(group_dir: Path) -> bool:
     return False
 
 
+def _video_uploaded(group_dir: Path) -> bool:
+    from video_grouper.pipeline.stabilization_publication import KEY
+    from video_grouper.utils.atomic_json import read_json
+
+    state = read_json(str(Path(group_dir) / "state.json"), {})
+    return bool((state.get("uploaded_videos") or {}).get("processed") or state.get(KEY))
+
+
+def replacement_owed(group_dir: Path) -> dict[str, Any]:
+    """The fields of the recording's request that make its next video replace the
+    uploaded one, until that has happened. A run that failed or was cancelled, or a
+    restart, doesn't change that the uploaded video is out of date."""
+    from video_grouper.pipeline.stabilization_publication import read_publication
+
+    request = read_reprocess_request(group_dir)
+    if request is None or not request.replace_upload:
+        return {}
+    publication = read_publication(Path(group_dir)) or {}
+    if (
+        publication.get("request_id") == request.request_id
+        and publication.get("status") == "published"
+    ):
+        return {}
+    return {"request_id": request.request_id, "replace_upload": True}
+
+
+def make_video_again(group_dir: Path, *, requested_by: str) -> bool:
+    """Process a finished recording again and upload the new video in place of the
+    old one. Returns False for a recording that is not finished: it picks up what
+    changed by itself, and its video still replaces one that was uploaded before. What
+    was asked for earlier, such as steadier video, stays."""
+    finished = _read_status(group_dir) in REQUEUE_TERMINAL_STATUSES
+    earlier = read_reprocess_request(group_dir) or ReprocessRequest()
+    if not (finished or earlier.replace_upload or _video_uploaded(group_dir)):
+        return False
+    request = earlier.model_copy(
+        update={
+            "request_id": f"local-{uuid4().hex}",
+            "replace_upload": True,
+            "requested_at": _now_iso(),
+            "requested_by": requested_by,
+        }
+    )
+    (Path(group_dir) / REPROCESS_REQUEST_FILENAME).write_text(
+        request.model_dump_json(exclude_none=True), encoding="utf-8"
+    )
+    # Looked at again: it may have finished since.
+    return nudge_to_reprocess(group_dir)
+
+
 def invalidate_pipeline_from(
     group_dir: Path,
     step_id: str,
@@ -497,7 +551,11 @@ def invalidate_pipeline_from(
             config_preset,
         )
 
-    local_request: dict = {"requested_at": None, "requested_by": requested_by}
+    local_request: dict = {
+        "requested_at": None,
+        "requested_by": requested_by,
+        **replacement_owed(group_dir),
+    }
     if config_preset:
         local_request["config_preset"] = config_preset
     (group_dir / REPROCESS_REQUEST_FILENAME).write_text(

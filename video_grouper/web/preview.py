@@ -27,7 +27,7 @@ from typing import Any
 from pydantic import ValidationError
 
 from video_grouper.utils.config import CameraConfig, Config
-from video_grouper.web import chrome, waiting_page
+from video_grouper.web import chrome, field_page, game_details, overview, waiting_page
 from video_grouper.web.setup.getting_started import render_getting_started
 
 # Representative live state: one connected camera, work in flight, so the
@@ -239,7 +239,6 @@ def render_all() -> dict[str, str]:
     from video_grouper.web import (
         auth_server,
         config_editor,
-        overview,
         stitch_calibration,
     )
     from video_grouper.web.setup import router as setup_router
@@ -447,6 +446,28 @@ def render_all() -> dict[str, str]:
     group = "2026.08.22-09.30.00"
     from video_grouper.web.auth_server import _scheduled_game_form
 
+    details = {
+        "my_team": "Northside U12",
+        "opponent": "",
+        "location": "Home",
+        "kickoff": "",
+    }
+    pages["process-this-game.html"] = chrome.notice_page(
+        "Soccer Cam",
+        "Process this game",
+        game_details.render_form(group, [], details, ask_size=True),
+    )
+    for name, finished in (
+        ("field-size.html", False),
+        ("field-size-finished.html", True),
+    ):
+        pages[name] = chrome.notice_page(
+            "Soccer Cam",
+            "Field size",
+            field_page.render_page(
+                group, overview.when(group), {}, {}, finished=finished
+            ),
+        )
     pages["choose-game.html"] = chrome.notice_page(
         "Soccer Cam",
         "Choose a game",
