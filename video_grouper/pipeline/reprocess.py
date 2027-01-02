@@ -682,7 +682,7 @@ def _restart_part(group_dir: Path) -> dict:
         if not source.exists():
             raise ValueError(
                 f"This game is part of the recording {original.name}, and that "
-                "recording's joined video is no longer on this computer."
+                "recording's video is no longer on the computer."
             )
         link_video(source, combined)
     write_group_status(group_dir, "combined")

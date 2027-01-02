@@ -205,12 +205,18 @@ def test_sending_it_twice_makes_the_games_once(tmp_path):
         ([TWO[0], {**TWO[1], "start": 4000}], "Games 1 and 2 overlap."),
         ([TWO[1], {**TWO[0], "end": 5401}], "Games 1 and 2 overlap."),
         ([TWO[0], {**TWO[1], "end": 5410}], "Game 2 needs to end at least a minute"),
-        ([TWO[0], {**TWO[1], "end": 99999}], "Game 2 is not inside this recording."),
-        ([{**TWO[0], "start": -5}, TWO[1]], "Game 1 is not inside this recording."),
-        ([{"opponent": "x"}], "The games are not complete."),
-        ([{**TWO[0], "start": float("inf")}], "The games are not complete."),
+        (
+            [TWO[0], {**TWO[1], "end": 99999}],
+            "Game 2 starts or ends outside this recording.",
+        ),
+        (
+            [{**TWO[0], "start": -5}, TWO[1]],
+            "Game 1 starts or ends outside this recording.",
+        ),
+        ([{"opponent": "x"}], "Some game info is missing."),
+        ([{**TWO[0], "start": float("inf")}], "Some game info is missing."),
         ([], "Enter between 1 and 10 games."),
-        ("nonsense", "The games are not complete."),
+        ("nonsense", "Some game info is missing."),
     ],
 )
 def test_a_mistake_is_explained_and_nothing_is_made(tmp_path, games, problem):
@@ -283,7 +289,7 @@ def test_starting_a_game_again_takes_the_recordings_video(tmp_path, step):
 
     (second / "combined.mp4").unlink()
     (group / "combined.mp4").unlink()
-    with pytest.raises(ValueError, match="no longer on this computer"):
+    with pytest.raises(ValueError, match="no longer on the computer"):
         apply_restart(second, step, None, storage_path=tmp_path, requested_by="t")
 
 

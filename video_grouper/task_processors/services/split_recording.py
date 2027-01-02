@@ -58,14 +58,16 @@ def read_games(text: str, length: float) -> list[Game]:
             for entry in json.loads(text)
         ]
     except (KeyError, OverflowError, TypeError, ValueError) as exc:
-        raise SplitError("The games are not complete. Load the page again.") from exc
+        raise SplitError("Some game info is missing. Reload the page.") from exc
     if not 1 <= len(games) <= MAX_GAMES:
         raise SplitError(f"Enter between 1 and {MAX_GAMES} games.")
     for number, game in enumerate(games, 1):
         if game.opponent.lower() in ("", "unknown"):
-            raise SplitError(f"Enter the opponent of game {number}.")
+            raise SplitError(f"Enter the opponent for game {number}.")
         if game.start < 0 or game.end > length + 1:
-            raise SplitError(f"Game {number} is not inside this recording.")
+            raise SplitError(
+                f"Game {number} starts or ends outside this recording. Check its times."
+            )
         if game.end - game.start < MIN_SECONDS:
             raise SplitError(
                 f"Game {number} needs to end at least a minute after it starts."
