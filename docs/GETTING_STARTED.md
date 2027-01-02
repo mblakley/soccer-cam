@@ -218,8 +218,9 @@ Soccer-Cam notifies you once when a recording is waiting for details. Click the 
 1. Enter your team and the opponent, and choose Home or Away.
 2. Enter the kickoff time if you know it, using the time of day (for example, 10:00). The video
    starts one minute before kickoff. Leave it empty to process the whole recording.
-3. Choose the kind of field, and add its length or width if you know them. Soccer-Cam only asks when
-   it makes the video that follows the ball, not when AutoCam does.
+3. If you know how big the field is, choose the kind of field and add its length or width. You can
+   leave this out. Soccer-Cam only asks when it makes the video that follows the ball, not when
+   AutoCam does.
 4. Select **Process this game**.
 
 Soccer-Cam keeps what you enter, even if a schedule or phone reply comes in later. For a camera test
@@ -230,18 +231,18 @@ instead (see Step 6).
 
 ### How Big Is the Field?
 
-Soccer-Cam needs the field size to follow the ball and to choose how much of the field to show. It
-never guesses. When it doesn't know the size, it finds the ball first and then waits, and the Status
-page shows **Waiting for the field size**. The full-field video doesn't wait.
+Soccer-Cam uses the field size to follow the ball and to choose how much of the field to show. You
+don't have to give it. Without it, Soccer-Cam takes the field as full size. On a smaller field the
+video can then show too much or too little, or lose the ball.
 
-Choose **Add the field size** beside the recording:
+The Status page shows **Field taken as full size** beside such a game. To correct it, choose **Add
+the real size**:
 
 - Measuring helps most on a small or indoor field, because those differ a lot. Pacing it out is fine.
 - If the team plays there again, tick **Use this size for this team's other games at this place**.
-- If you don't know the size, choose **Go on without the size**. Soccer-Cam treats the field as full
-  size, so on a smaller field the video can show too much or too little, or lose the ball. Add the
-  size later to process the game again. It doesn't have to find the ball again, so that's quicker
-  than the first time.
+
+Soccer-Cam then makes the video again. It doesn't have to find the ball again, so that's quicker than
+the first time.
 
 To change the size of a game you already have, open **Status**, then **Advanced**, and choose
 **Field size** beside it.

@@ -20,7 +20,7 @@ from __future__ import annotations
 
 import logging
 import os
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime
 from typing import Any
 
 from video_grouper.utils.atomic_json import read_json, write_json
@@ -28,9 +28,6 @@ from video_grouper.utils.atomic_json import read_json, write_json
 logger = logging.getLogger(__name__)
 
 MANIFEST_FILENAME = "pipeline_state.json"
-
-#: A message that a step waits for an answer, and that couldn't be sent, is tried again.
-QUESTION_RETRY = timedelta(hours=1)
 MANIFEST_VERSION = 1
 
 
@@ -209,22 +206,6 @@ class PipelineManifest:
         rec = self._upsert(step_id, step_type)
         rec["status"] = f"awaiting_{runtime}"
         self.save()
-
-    def question_due(self, step_id: str) -> bool:
-        """The person hasn't had the message that *step_id* waits for an answer, and it
-        wasn't tried in the last hour."""
-        asked = (self._find(step_id) or {}).get("question") or {}
-        try:
-            tried = datetime.fromisoformat(asked.get("tried_at") or "")
-        except ValueError:
-            return True
-        return not asked.get("sent") and datetime.now(UTC) - tried >= QUESTION_RETRY
-
-    def question_asked(self, step_id: str, sent: bool) -> None:
-        rec = self._find(step_id)
-        if rec is not None:
-            rec["question"] = {"sent": sent, "tried_at": _now()}
-            self.save()
 
     def runtime_missing_for(self, step_id: str, missing: bool) -> float:
         """Seconds the awaited runtime has been missing, without a break; 0 if present.

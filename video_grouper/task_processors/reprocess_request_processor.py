@@ -32,6 +32,7 @@ from ..integrations.work.sources.null import NullWorkSource
 from ..pipeline.reprocess import (
     apply_restart,
     nudge_to_reprocess,
+    replacement_owed,
     restart_progress,
     restart_receipt,
     write_restart_receipt,
@@ -177,6 +178,7 @@ class ReprocessRequestProcessor(QueueProcessor):
                 "skip_detect": claimed["skip_detect"],
                 "requested_at": claimed.get("created_at"),
                 "requested_by": f"ttt:{claimed.get('requested_by', '')}",
+                "replace_upload": bool(replacement_owed(group_dir)),
             }
             (group_dir / "reprocess_request.json").write_text(
                 json.dumps(local_request), encoding="utf-8"
