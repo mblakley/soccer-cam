@@ -2626,7 +2626,7 @@ def create_app(
         reason = ""
         if status in ("archived", "skipped", "not_a_game"):
             reason = (
-                "<p>This recording is no longer here to process, so its field size "
+                "<p>This recording can't be processed anymore, so its field size "
                 "can't be changed.</p>"
             )
         if reason:
@@ -2711,8 +2711,8 @@ def create_app(
             field_setup.save_answer(group_dir, storage, None)
         token = _add_flash(
             "ok",
-            "Soccer-Cam goes on and treats the field as full size. Add the size on "
-            "this page when you know it, and the game is processed again.",
+            "Soccer-Cam will go on and treat the field as full size. Add the field size "
+            "here when you know it to process the game again.",
         )
         return RedirectResponse(f"/?flash={token}#games", status_code=303)
 

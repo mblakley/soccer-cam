@@ -174,8 +174,8 @@ def render_form(
     named = 'required maxlength="100" autocomplete="off"'
     size = (
         f"{field_page.size_fields(values)}"
-        '<p class="hint">If you leave the size empty, Soccer-Cam finds the ball first '
-        "and then asks you again, unless you saved a size for this place.</p>"
+        '<p class="hint">If you leave this blank, Soccer-Cam finds the ball first '
+        "and asks again, unless you saved a size for this team at this place.</p>"
         if ask_size
         else ""
     )
